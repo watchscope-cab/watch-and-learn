@@ -1,0 +1,56 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mergeSolvedOverrides, partitionLocalSolveList } from './solveList.ts';
+import type { MathSolution } from '../types/math';
+
+test('partitionLocalSolveList solves mixed arithmetic, algebra, fractions, and keeps unknown items in place', () => {
+  const input = [
+    '1. 2x + 4 = 10',
+    '2. 24 + 12 ÷ 3',
+    '3. A mysterious dragon walked around a castle in unknown loops',
+    '4. 3/4 + 1/2',
+  ].join('\n');
+
+  const result = partitionLocalSolveList(input, 'Class 7');
+  assert.equal(result.items.length, 4);
+  assert.equal(result.solvedCount, 3);
+  assert.deepEqual(result.unresolvedIndices, [2]);
+
+  assert.equal(result.items[0].questionNumber, 'Q1');
+  assert.equal(result.items[0].answer, 'x = 3');
+  assert.equal(result.items[1].questionNumber, 'Q2');
+  assert.equal(result.items[1].answer, '28');
+  assert.equal(result.items[2].questionNumber, 'Q3');
+  assert.equal(result.items[2].steps.length, 0);
+  assert.equal(result.items[2].answer, '');
+  assert.equal(result.items[3].questionNumber, 'Q4');
+  assert.match(result.items[3].answer, /5\/4/);
+});
+
+test('mergeSolvedOverrides places server solutions at exact unresolved indices while keeping Q labels', () => {
+  const base = partitionLocalSolveList(
+    ['1. 2x + 4 = 10', '2. Solve complex riddle one', '3. 3/4 + 1/2'].join('\n'),
+  );
+  const apiSolved: MathSolution[] = [
+    {
+      questionNumber: 'Q1',
+      topic: 'Word Problem',
+      question: 'Solve complex riddle one',
+      steps: [{ lhs: 'Answer', op: '=', rhs: '42', note: 'Worked out' }],
+      answer: '42',
+    },
+  ];
+
+  const { merged, newlySolvedCount, stillUnsolvedCount } = mergeSolvedOverrides(
+    base.items,
+    base.unresolvedIndices,
+    apiSolved,
+  );
+
+  assert.equal(newlySolvedCount, 1);
+  assert.equal(stillUnsolvedCount, 0);
+  assert.equal(merged[0].answer, 'x = 3');
+  assert.equal(merged[1].questionNumber, 'Q2');
+  assert.equal(merged[1].answer, '42');
+  assert.match(merged[2].answer, /5\/4/);
+});

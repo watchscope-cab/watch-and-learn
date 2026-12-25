@@ -1,0 +1,532 @@
+import type { MathSolution, PracticeProblem } from '../types/math';
+import { formatBookishExponentsHtml, parseBookishExponents } from './exponentParser';
+import { parseBookishFractions } from './fractionParser';
+import { parseBookishRadicals } from './radicalParser';
+
+export function escapeHtml(str: unknown): string {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+/**
+ * Normalizes a student's math answer for flexible comparison:
+ * - strips spaces, commas in numbers, and leading variable assignment ("x = 5" -> "5")
+ * - normalizes unicode operators (× -> *, ÷ -> /, − -> -)
+ */
+export function normalizeMathAnswer(raw: string): string {
+  let cleaned = String(raw ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/×/g, '*')
+    .replace(/÷/g, '/')
+    .replace(/[−–—]/g, '-')
+    .replace(/,/g, '')
+    .replace(/\s+/g, ' ');
+
+  // Remove trailing period
+  cleaned = cleaned.replace(/\.+$/, '').trim();
+
+  // Strip simple single-variable prefix like "x = 5" -> "5"
+  const eqMatch = cleaned.match(/^[a-z]\s*=\s*(.+)$/);
+  if (eqMatch) {
+    cleaned = eqMatch[1].trim();
+  }
+
+  // Collapse spaces around arithmetic operators and slashes
+  cleaned = cleaned
+    .replace(/\s*\/\s*/g, '/')
+    .replace(/\s*\*\s*/g, '*')
+    .replace(/\s*\+\s*/g, '+')
+    .replace(/\s*-\s*/g, '-')
+    .replace(/\s*:\s*/g, ':')
+    .replace(/\s*=\s*/g, '=');
+
+  return cleaned;
+}
+
+/**
+ * Evaluates simple numeric / fraction / mixed-number strings into a finite number
+ * when possible (e.g. "17/12", "1 5/12", "0.75", "40%", "-3.5").
+ */
+export function parseNumericValue(expr: string): number | null {
+  const s = normalizeMathAnswer(expr);
+  if (!s) return null;
+
+  // Percentage like "25%"
+  const pctMatch = s.match(/^(-?\d+(?:\.\d+)?)%$/);
+  if (pctMatch) {
+    return Number(pctMatch[1]);
+  }
+
+  // Mixed number like "1 5/12" or "-1 5/12"
+  const mixedMatch = s.match(/^(-?\d+)\s+(\d+)\/(\d+)$/);
+  if (mixedMatch) {
+    const whole = Number(mixedMatch[1]);
+    const num = Number(mixedMatch[2]);
+    const den = Number(mixedMatch[3]);
+    if (den === 0) return null;
+    const sign = whole < 0 ? -1 : 1;
+    return whole + sign * (num / den);
+  }
+
+  // Simple fraction like "17/12" or "-3/4"
+  const fracMatch = s.match(/^(-?\d+(?:\.\d+)?)\/(-?\d+(?:\.\d+)?)$/);
+  if (fracMatch) {
+    const num = Number(fracMatch[1]);
+    const den = Number(fracMatch[2]);
+    if (den === 0) return null;
+    return num / den;
+  }
+
+  // Plain decimal / integer
+  if (/^-?\d+(?:\.\d+)?$/.test(s)) {
+    const n = Number(s);
+    return Number.isFinite(n) ? n : null;
+  }
+
+  return null;
+}
+
+/**
+ * Checks whether a student's answer matches any accepted answer
+ * via normalized string comparison OR numeric/fraction equivalence.
+ */
+export function checkPracticeAnswer(
+  userAnswer: string,
+  acceptedAnswers: string[],
+): boolean {
+  const normalizedUser = normalizeMathAnswer(userAnswer);
+  if (!normalizedUser) return false;
+
+  const userCompact = normalizedUser.replace(/\s+/g, '');
+
+  for (const accepted of acceptedAnswers) {
+    const normalizedAccepted = normalizeMathAnswer(accepted);
+    if (normalizedUser === normalizedAccepted) {
+      return true;
+    }
+    if (userCompact === normalizedAccepted.replace(/\s+/g, '')) {
+      return true;
+    }
+
+    const userNum = parseNumericValue(userAnswer);
+    const acceptedNum = parseNumericValue(accepted);
+    if (
+      userNum !== null &&
+      acceptedNum !== null &&
+      Math.abs(userNum - acceptedNum) < 1e-4
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+export function computeTopicProgress(
+  problems: PracticeProblem[],
+  completedIds: string[],
+): { completed: number; total: number; percent: number } {
+  const total = problems.length;
+  if (total === 0) return { completed: 0, total: 0, percent: 0 };
+  const set = new Set(completedIds);
+  const completed = problems.filter((p) => set.has(p.id)).length;
+  return {
+    completed,
+    total,
+    percent: Math.round((completed / total) * 100),
+  };
+}
+
+export function ensureQuestionNumbers(solutions: MathSolution[]): MathSolution[] {
+  return solutions.map((sol, idx) => {
+    const raw = (sol.questionNumber || '').trim();
+    return {
+      ...sol,
+      questionNumber: raw || `Q${idx + 1}`,
+    };
+  });
+}
+
+export function formatSolutionPlainText(solutions: MathSolution[]): string {
+  const lines: string[] = [];
+  solutions.forEach((prob, idx) => {
+    if (idx > 0) {
+      lines.push('');
+      lines.push('----------------------------------------');
+      lines.push('');
+    }
+    const qLabel = prob.questionNumber ? `${prob.questionNumber} · ` : '';
+    if (prob.topic) lines.push(`${qLabel}${prob.topic}`);
+    if (prob.definition) {
+      lines.push(`Definition: ${prob.definition}`);
+    }
+    if (prob.explanation) {
+      lines.push(`Explanation: ${prob.explanation}`);
+    }
+    if (prob.keyFormula) {
+      lines.push(`Key Formula: ${prob.keyFormula}`);
+    }
+    lines.push(`${prob.kind === 'topic' ? 'Example' : 'Question'}: ${prob.question}`);
+    lines.push('');
+    lines.push('Solution:');
+    (prob.steps || []).forEach((step) => {
+      const eq = [step.lhs, step.op, step.rhs].filter(Boolean).join(' ');
+      const note = step.note ? `   (${step.note})` : '';
+      lines.push(`  ${eq}${note}`);
+    });
+    lines.push('');
+    lines.push(`Final Answer: ${prob.answer}`);
+  });
+  return lines.join('\n');
+}
+
+export type QuestionListFilter = 'all' | 'unsolved' | 'solved';
+
+export interface QuestionListItem {
+  index: number;
+  problem: MathSolution;
+  solved: boolean;
+}
+
+export function isSolutionSolved(
+  prob: MathSolution,
+  unsolvedIndices?: Set<number>,
+  index?: number,
+): boolean {
+  if (unsolvedIndices && index !== undefined && unsolvedIndices.has(index)) {
+    return false;
+  }
+  return Boolean(prob.answer?.trim() && Array.isArray(prob.steps) && prob.steps.length > 0);
+}
+
+export function partitionQuestionList(
+  problems: MathSolution[],
+  unsolvedIndices?: Set<number>,
+): {
+  total: number;
+  solvedCount: number;
+  unsolvedCount: number;
+  items: QuestionListItem[];
+} {
+  let solvedCount = 0;
+  let unsolvedCount = 0;
+  const items = problems.map((problem, index) => {
+    const solved = isSolutionSolved(problem, unsolvedIndices, index);
+    if (solved) solvedCount++;
+    else unsolvedCount++;
+    return { index, problem, solved };
+  });
+  return {
+    total: problems.length,
+    solvedCount,
+    unsolvedCount,
+    items,
+  };
+}
+
+export function filterQuestionList(
+  items: QuestionListItem[],
+  filter: QuestionListFilter,
+): QuestionListItem[] {
+  if (filter === 'solved') return items.filter((item) => item.solved);
+  if (filter === 'unsolved') return items.filter((item) => !item.solved);
+  return items;
+}
+
+export function formatAnswerKeyList(
+  solutions: MathSolution[],
+  sourceLabel?: string | null,
+  unsolvedIndices?: Set<number>,
+): string {
+  const { solvedCount, unsolvedCount, items } = partitionQuestionList(solutions, unsolvedIndices);
+  const lines: string[] = [];
+  const baseTitle = sourceLabel?.trim()
+    ? `Question List — ${sourceLabel.trim()}`
+    : 'Question List';
+  lines.push(`${baseTitle} (${solutions.length} total · ${solvedCount} solved · ${unsolvedCount} unsolved)`);
+  lines.push('');
+  items.forEach(({ index, problem: prob, solved }) => {
+    const label = (prob.questionNumber || `Q${index + 1}`).trim();
+    const qText = (prob.question || '').replace(/\s+/g, ' ').trim();
+    const ans = solved ? (prob.answer || '').trim() : '[Unsolved]';
+    lines.push(`${index + 1}. ${label}: ${qText}  ->  ${ans}`);
+  });
+  return lines.join('\n');
+}
+
+function renderWordFractionHtml(num: string, den: string, nested = false, depth = 0): string {
+  const numHtml = formatBookishRadicalsAndExponentsHtml(num, depth + 1);
+  const denHtml = formatBookishRadicalsAndExponentsHtml(den, depth + 1);
+  const fontSize = nested ? '80%' : '86%';
+  const pad = nested ? '0 2px' : '0 4px';
+  return `<span style="display:inline-table; vertical-align:middle; text-align:center; border-collapse:collapse; margin:0 2px; font-size:${fontSize}; line-height:1.05;"><span style="display:table-row;"><span style="display:table-cell; border-bottom:1.25px solid currentColor; padding:${pad} 1px ${pad}; white-space:nowrap;">${numHtml}</span></span><span style="display:table-row;"><span style="display:table-cell; padding:1px ${pad} 0 ${pad}; white-space:nowrap;">${denHtml}</span></span></span>`;
+}
+
+function renderWordRadicalHtml(index: string | null, radicand: string, depth: number): string {
+  const innerHtml =
+    depth >= 3
+      ? formatBookishExponentsHtml(escapeHtml(radicand))
+      : formatBookishMathHtmlInternal(radicand, depth + 1);
+  const prefix = index
+    ? `<sup style="font-size:65%; vertical-align:super; line-height:0; margin-right:-1px;">${escapeHtml(index)}</sup>`
+    : '';
+  return `<span style="white-space:nowrap;">${prefix}<span style="font-size:108%; vertical-align:baseline;">&#8730;</span><span style="border-top:1.25px solid currentColor; padding:0 2px; display:inline-block; line-height:1.12;">${innerHtml}</span></span>`;
+}
+
+function formatBookishExponentsSegmentHtml(value: string, depth: number): string {
+  const expParts = parseBookishExponents(value);
+  if (!expParts.some((ep) => ep.type === 'sup')) {
+    return escapeHtml(value);
+  }
+  return expParts
+    .map((ep) => {
+      if (ep.type === 'text') return escapeHtml(ep.value);
+      if (ep.value.includes('/')) {
+        const inner = parseBookishFractions(ep.value);
+        if (inner.some((ip) => ip.type === 'fraction')) {
+          const innerHtml = inner
+            .map((ip) =>
+              ip.type === 'text'
+                ? escapeHtml(ip.value)
+                : renderWordFractionHtml(ip.num, ip.den, true, depth + 1),
+            )
+            .join('');
+          return `<sup style="font-size:70%; vertical-align:super; line-height:0;">${innerHtml}</sup>`;
+        }
+      }
+      return `<sup style="font-size:70%; vertical-align:super; line-height:0;">${escapeHtml(ep.value)}</sup>`;
+    })
+    .join('');
+}
+
+function formatBookishRadicalsAndExponentsHtml(value: string, depth: number): string {
+  if (depth < 3 && /[√∛∜]|(?:sqrt|cbrt)\s*\(/i.test(value)) {
+    const radParts = parseBookishRadicals(value);
+    if (radParts.some((rp) => rp.type === 'radical')) {
+      return radParts
+        .map((rp) =>
+          rp.type === 'text'
+            ? formatBookishExponentsSegmentHtml(rp.value, depth)
+            : renderWordRadicalHtml(rp.index, rp.radicand, depth),
+        )
+        .join('');
+    }
+  }
+  return formatBookishExponentsSegmentHtml(value, depth);
+}
+
+function formatBookishMathHtmlInternal(raw: string, depth: number): string {
+  const parts = parseBookishFractions(raw);
+  if (parts.length === 0) return '';
+
+  return parts
+    .map((part) => {
+      if (part.type === 'fraction') {
+        return renderWordFractionHtml(part.num, part.den, depth > 0, depth);
+      }
+      return formatBookishRadicalsAndExponentsHtml(part.value, depth);
+    })
+    .join('');
+}
+
+/**
+ * Converts raw math text into HTML with safe escaping, textbook stacked fractions,
+ * textbook superscript exponents, and textbook radical signs with overbars for exported MS Word documents.
+ */
+export function formatBookishMathHtml(value: unknown): string {
+  return formatBookishMathHtmlInternal(String(value ?? ''), 0);
+}
+
+export function buildWordDocumentHtml(solutions: MathSolution[]): string {
+  const fmt = (value: unknown) => formatBookishMathHtml(value);
+
+  const body = solutions
+    .map((prob, idx) => {
+      const stepsHtml = (prob.steps || [])
+        .map((step) => {
+          const eq = [step.lhs, step.op, step.rhs].filter(Boolean).join(' ');
+          const note = step.note
+            ? `<span style="color:#475569; font-size:10.5pt; margin-left:14px;">(${fmt(step.note)})</span>`
+            : '';
+          return `<div style="margin:8px 0 8px 18px; font-size:12.5pt; font-weight:600; color:#0f172a;">${fmt(eq)}${note}</div>`;
+        })
+        .join('');
+
+      const separator =
+        idx > 0
+          ? `<div style="margin:26px 0 18px 0; border-top:2px dashed #cbd5e1;"></div>`
+          : '';
+
+      const topicBlock =
+        prob.definition || prob.explanation || prob.keyFormula
+          ? `
+          <div style="margin:8px 0 12px 0; padding:10px 14px; background:#eff6ff; border-left:4px solid #1d4ed8; border-radius:4px; font-size:11pt; color:#0f172a;">
+            ${prob.definition ? `<div style="margin-bottom:4px;"><strong>Definition:</strong> ${fmt(prob.definition)}</div>` : ''}
+            ${prob.explanation ? `<div style="margin-bottom:4px;"><strong>Explanation:</strong> ${fmt(prob.explanation)}</div>` : ''}
+            ${prob.keyFormula ? `<div><strong>Key Formula:</strong> ${fmt(prob.keyFormula)}</div>` : ''}
+          </div>`
+          : '';
+
+      return `
+        ${separator}
+        <div style="font-family:Calibri, Cambria, Arial, sans-serif; color:#0f172a; line-height:1.6;">
+          <div style="font-size:10pt; text-transform:uppercase; letter-spacing:0.06em; color:#64748b; font-weight:700; margin-bottom:4px;">
+            ${escapeHtml(
+              prob.questionNumber
+                ? `${prob.questionNumber} · ${prob.topic || ''}`
+                : prob.topic || `Question ${idx + 1}`,
+            )}
+          </div>
+          ${topicBlock}
+          <div style="font-size:13pt; font-weight:700; margin-bottom:12px; padding-bottom:8px; border-bottom:1.5px solid #cbd5e1;">
+            ${prob.kind === 'topic' ? 'Worked Example' : 'Question'}: ${fmt(prob.question)}
+          </div>
+          <div style="font-size:12pt; font-weight:700; text-decoration:underline; margin-bottom:8px;">
+            Solution:
+          </div>
+          ${stepsHtml}
+          <div style="margin-top:16px; padding:10px 14px; border:2px solid #15803d; background:#f0fdf4; color:#14532d; border-radius:6px; font-size:12.5pt; font-weight:700;">
+            Final Answer: ${fmt(prob.answer)}
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+
+  return `
+    <html xmlns:o="urn:schemas-microsoft-com:office:office"
+          xmlns:w="urn:schemas-microsoft-com:office:word"
+          xmlns="http://www.w3.org/TR/REC-html40">
+    <head>
+      <meta charset="utf-8" />
+      <title>Math Solution</title>
+      <style>
+        @page { margin: 0.75in; }
+        body { font-family: Calibri, Cambria, Arial, sans-serif; color: #0f172a; }
+      </style>
+    </head>
+    <body>
+      ${body}
+    </body>
+    </html>
+  `;
+}
+
+export function validateSolveInput(query: string, hasAttachment: boolean): string | null {
+  if (!query.trim() && !hasAttachment) {
+    return 'Please type a math problem or attach an image, PDF, or Word document.';
+  }
+  if (query.trim().length > 16000) {
+    return 'Please keep the problem text under 16,000 characters.';
+  }
+  return null;
+}
+
+/**
+ * Parses pasted or typed unsolved questions into numbered MathSolution items
+ * with empty steps/answer so the board tracks them as Unsolved on the right-side list.
+ */
+export function parseUnsolvedQuestionList(
+  rawText: string,
+  topicLabel?: string,
+): MathSolution[] {
+  const cleaned = String(rawText ?? '')
+    .replace(/\r\n/g, '\n')
+    .replace(/^---\s+.+?\s+---\s*$/gm, '')
+    .trim();
+  if (!cleaned) return [];
+
+  const rawLines = cleaned
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean);
+
+  // Split short semicolon-separated lists (e.g. "2x + 4 = 10; 3/4 + 1/2; 24 + 6")
+  // while keeping prose sentences with semicolons intact.
+  const lines: string[] = [];
+  for (const rawLine of rawLines) {
+    if (rawLine.includes(';')) {
+      const parts = rawLine
+        .split(';')
+        .map((p) => p.trim())
+        .filter(Boolean);
+      const looksLikeShortMathList =
+        parts.length >= 2 &&
+        parts.every((p) => p.length <= 60 && /\d|[xyz]/i.test(p) && !/[.?!]\s+[A-Z]/.test(p));
+      if (looksLikeShortMathList) {
+        lines.push(...parts);
+        continue;
+      }
+    }
+    lines.push(rawLine);
+  }
+
+  const items: MathSolution[] = [];
+  let currentParentQ = '';
+
+  const fallbackTopic = (topicLabel || '').trim() || 'Unsolved Question';
+
+  for (const line of lines) {
+    // Require either a "Q"/"Question" prefix OR an explicit delimiter (., ), :)
+    // so plain numeric expressions like "24 + 12 ÷ 3" stay intact.
+    const parentMatch = line.match(
+      /^(?:Q(?:uestion)?\.?\s*(\d+)[.):]?\s+|(\d+)[.):]\s+)(.+)$/i,
+    );
+    const subMatch = line.match(/^\(?([a-h]|[ivx]{1,4})[).:]\s+(.+)$/i);
+    const bulletMatch = line.match(/^[-*•]\s+(.+)$/);
+
+    if (parentMatch) {
+      const qNum = parentMatch[1] || parentMatch[2];
+      const body = parentMatch[3].trim();
+      if (
+        /:\s*$/.test(body) &&
+        lines.length > 1 &&
+        /(solve|find|evaluate|simplify|calculate|draw|answer|classify|convert)/i.test(body) &&
+        !/\d/.test(body)
+      ) {
+        currentParentQ = `Q${qNum}`;
+        continue;
+      }
+      currentParentQ = `Q${qNum}`;
+      items.push({
+        questionNumber: `Q${qNum}`,
+        topic: fallbackTopic,
+        question: body,
+        steps: [],
+        answer: '',
+      });
+      continue;
+    }
+
+    if (subMatch) {
+      const subLabel = subMatch[1].toLowerCase();
+      const body = subMatch[2].trim();
+      const numLabel = currentParentQ ? `${currentParentQ}(${subLabel})` : `(${subLabel})`;
+      items.push({
+        questionNumber: numLabel,
+        topic: fallbackTopic,
+        question: body,
+        steps: [],
+        answer: '',
+      });
+      continue;
+    }
+
+    const text = bulletMatch ? bulletMatch[1].trim() : line;
+    if (!text) continue;
+    items.push({
+      questionNumber: `Q${items.length + 1}`,
+      topic: fallbackTopic,
+      question: text,
+      steps: [],
+      answer: '',
+    });
+  }
+
+  return items;
+}
+

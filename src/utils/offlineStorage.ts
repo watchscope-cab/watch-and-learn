@@ -1,0 +1,274 @@
+import type {
+  MathSolution,
+  WorkspaceTab,
+} from '../types/math';
+import type {
+  ClassroomAnnouncement,
+  ClassroomCourse,
+  ClassroomCourseWork,
+  ClassroomCourseWorkMaterial,
+  ClassroomStudent,
+  ClassroomSubmission,
+  ClassroomTeacher,
+  ClassroomTopic,
+} from './classroomApi';
+
+export const STORAGE_BOARD_SESSION_KEY = 'mathboard_board_session_v1';
+export const STORAGE_SOLVE_CACHE_KEY = 'mathboard_solve_cache_v1';
+export const STORAGE_CLASSROOM_CACHE_KEY = 'mathboard_classroom_cache_v1';
+const MAX_SOLVE_CACHE_ENTRIES = 120;
+
+export interface SavedBoardSession {
+  activeTab: WorkspaceTab;
+  selectedTopicId: string;
+  boardProblems: MathSolution[];
+  activeProblemIndex: number;
+  visibleStepCount: number;
+  boardSourceLabel: string | null;
+  boardDefaultShowList: boolean;
+  boardStartUnsolved: boolean;
+  savedAt: string;
+}
+
+export interface SolveCacheEntry {
+  key: string;
+  problems: MathSolution[];
+  savedAt: number;
+}
+
+export interface CachedCourseDetails {
+  courseWork: ClassroomCourseWork[];
+  announcements: ClassroomAnnouncement[];
+  materials: ClassroomCourseWorkMaterial[];
+  topics: ClassroomTopic[];
+  teachers: ClassroomTeacher[];
+  students: ClassroomStudent[];
+  submissions: ClassroomSubmission[];
+  savedAt: string;
+}
+
+export interface CachedClassroomSnapshot {
+  courses: ClassroomCourse[];
+  selectedCourseId: string;
+  detailsByCourseId: Record<string, CachedCourseDetails>;
+  savedAt: string;
+}
+
+interface StorageLike {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+}
+
+function getDefaultStorage(): StorageLike | null {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      return window.localStorage;
+    }
+  } catch {
+    // Ignore storage access errors (private browsing / restricted iframes)
+  }
+  return null;
+}
+
+const VALID_TABS = new Set<WorkspaceTab>([
+  'topics',
+  'practice',
+  'solver',
+  'figures',
+  'classroom',
+]);
+
+export function normalizeOfflineCacheKey(query: string): string {
+  return String(query || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ');
+}
+
+export function isValidMathSolution(value: unknown): value is MathSolution {
+  if (!value || typeof value !== 'object') return false;
+  const candidate = value as Partial<MathSolution>;
+  return (
+    typeof candidate.question === 'string' &&
+    typeof candidate.topic === 'string' &&
+    Array.isArray(candidate.steps) &&
+    typeof candidate.answer === 'string'
+  );
+}
+
+export function loadBoardSession(
+  storage: StorageLike | null = getDefaultStorage(),
+): SavedBoardSession | null {
+  if (!storage) return null;
+  try {
+    const raw = storage.getItem(STORAGE_BOARD_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<SavedBoardSession>;
+    if (!parsed || typeof parsed !== 'object') return null;
+    const problems = Array.isArray(parsed.boardProblems)
+      ? parsed.boardProblems.filter(isValidMathSolution)
+      : [];
+    const activeTab: WorkspaceTab =
+      parsed.activeTab && VALID_TABS.has(parsed.activeTab)
+        ? parsed.activeTab
+        : 'topics';
+    const selectedTopicId =
+      typeof parsed.selectedTopicId === 'string' && parsed.selectedTopicId.trim()
+        ? parsed.selectedTopicId.trim()
+        : 'linear';
+    const clampedIdx =
+      problems.length > 0
+        ? Math.min(Math.max(0, Number(parsed.activeProblemIndex) || 0), problems.length - 1)
+        : 0;
+    const maxSteps = problems[clampedIdx]?.steps.length ?? 0;
+    const visibleStepCount =
+      maxSteps > 0
+        ? Math.min(Math.max(0, Number(parsed.visibleStepCount) || 0), maxSteps)
+        : 0;
+    return {
+      activeTab,
+      selectedTopicId,
+      boardProblems: problems,
+      activeProblemIndex: clampedIdx,
+      visibleStepCount,
+      boardSourceLabel:
+        typeof parsed.boardSourceLabel === 'string' ? parsed.boardSourceLabel : null,
+      boardDefaultShowList: Boolean(parsed.boardDefaultShowList),
+      boardStartUnsolved: Boolean(parsed.boardStartUnsolved),
+      savedAt: typeof parsed.savedAt === 'string' ? parsed.savedAt : '',
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveBoardSession(
+  session: Omit<SavedBoardSession, 'savedAt'>,
+  storage: StorageLike | null = getDefaultStorage(),
+): void {
+  if (!storage) return;
+  try {
+    const payload: SavedBoardSession = {
+      ...session,
+      savedAt: new Date().toISOString(),
+    };
+    storage.setItem(STORAGE_BOARD_SESSION_KEY, JSON.stringify(payload));
+  } catch {
+    // Ignore quota errors
+  }
+}
+
+function readSolveCache(storage: StorageLike | null): SolveCacheEntry[] {
+  if (!storage) return [];
+  try {
+    const raw = storage.getItem(STORAGE_SOLVE_CACHE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is SolveCacheEntry =>
+        Boolean(
+          item &&
+            typeof item.key === 'string' &&
+            Array.isArray(item.problems) &&
+            item.problems.length > 0 &&
+            item.problems.every(isValidMathSolution),
+        ),
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function saveCachedSolution(
+  query: string,
+  problems: MathSolution[],
+  storage: StorageLike | null = getDefaultStorage(),
+): void {
+  if (!storage || !Array.isArray(problems) || problems.length === 0) return;
+  const key = normalizeOfflineCacheKey(query);
+  if (!key) return;
+  const cleanProblems = problems.filter(isValidMathSolution);
+  if (cleanProblems.length === 0) return;
+
+  try {
+    const existing = readSolveCache(storage).filter((entry) => entry.key !== key);
+    const updated: SolveCacheEntry[] = [
+      { key, problems: cleanProblems, savedAt: Date.now() },
+      ...existing,
+    ].slice(0, MAX_SOLVE_CACHE_ENTRIES);
+    storage.setItem(STORAGE_SOLVE_CACHE_KEY, JSON.stringify(updated));
+  } catch {
+    // Ignore quota errors
+  }
+}
+
+export function lookupCachedSolution(
+  query: string,
+  storage: StorageLike | null = getDefaultStorage(),
+): MathSolution[] | null {
+  const key = normalizeOfflineCacheKey(query);
+  if (!key) return null;
+  const entries = readSolveCache(storage);
+  const found = entries.find((entry) => entry.key === key);
+  return found ? found.problems : null;
+}
+
+export function loadClassroomCache(
+  storage: StorageLike | null = getDefaultStorage(),
+): CachedClassroomSnapshot | null {
+  if (!storage) return null;
+  try {
+    const raw = storage.getItem(STORAGE_CLASSROOM_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<CachedClassroomSnapshot>;
+    if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.courses)) {
+      return null;
+    }
+    return {
+      courses: parsed.courses,
+      selectedCourseId:
+        typeof parsed.selectedCourseId === 'string' ? parsed.selectedCourseId : '',
+      detailsByCourseId:
+        parsed.detailsByCourseId &&
+        typeof parsed.detailsByCourseId === 'object' &&
+        !Array.isArray(parsed.detailsByCourseId)
+          ? parsed.detailsByCourseId
+          : {},
+      savedAt: typeof parsed.savedAt === 'string' ? parsed.savedAt : '',
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveClassroomCache(
+  snapshot: CachedClassroomSnapshot,
+  storage: StorageLike | null = getDefaultStorage(),
+): void {
+  if (!storage) return;
+  try {
+    storage.setItem(STORAGE_CLASSROOM_CACHE_KEY, JSON.stringify(snapshot));
+  } catch {
+    // Ignore quota errors
+  }
+}
+
+/**
+ * Returns true when an error was caused by being offline / unreachable server
+ * rather than a validation or application error.
+ */
+export function isNetworkOfflineError(err: unknown): boolean {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return true;
+  }
+  if (!err) return false;
+  if (err instanceof TypeError) {
+    return /fetch|network|load failed/i.test(err.message);
+  }
+  const msg = err instanceof Error ? err.message : String(err);
+  return /failed to fetch|networkerror|network request failed|load failed|offline|internet connection/i.test(
+    msg,
+  );
+}

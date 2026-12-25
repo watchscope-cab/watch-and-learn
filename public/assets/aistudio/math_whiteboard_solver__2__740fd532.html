@@ -1,0 +1,1542 @@
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#1d4ed8" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="Math Board" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <title>Classroom Math Whiteboard — Step-by-Step Solver</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- html2pdf.js for direct clean PDF export -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+  <!-- mammoth.js for MS Word (.docx) text extraction -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js"></script>
+  <!-- pdf.js for PDF text extraction & scanned PDF page rendering -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <!-- Google Fonts: Inter for UI, Patrick Hand & Kalam for authentic marker/chalk handwriting -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Kalam:wght@400;700&family=Patrick+Hand&family=JetBrains+Mono:wght@500;600&display=swap" rel="stylesheet" />
+
+  <style>
+    /* ================================
+       BASE & THEME VARIABLES
+       ================================ */
+    :root {
+      --board-bg: #fcfcfa;
+      --board-text: #1e293b;
+      --board-accent: #1d4ed8;
+      --board-note: #475569;
+      --board-rule: rgba(59, 130, 246, 0.14);
+      --board-grid: rgba(148, 163, 184, 0.22);
+      --answer-bg: rgba(22, 163, 74, 0.08);
+      --answer-border: #15803d;
+      --answer-text: #14532d;
+      --frame-outer: linear-gradient(145deg, #cbd5e1 0%, #94a3b8 40%, #64748b 100%);
+      --frame-inner-shadow: inset 0 4px 16px rgba(15, 23, 42, 0.12), inset 0 0 0 2px rgba(255, 255, 255, 0.7);
+      --tray-bg: linear-gradient(180deg, #e2e8f0 0%, #94a3b8 100%);
+    }
+
+    body.theme-chalkboard {
+      --board-bg: #1c3a2b;
+      --board-text: #f1f5f0;
+      --board-accent: #fde047;
+      --board-note: #a7f3d0;
+      --board-rule: rgba(255, 255, 255, 0.12);
+      --board-grid: rgba(255, 255, 255, 0.08);
+      --answer-bg: rgba(253, 224, 71, 0.12);
+      --answer-border: #fde047;
+      --answer-text: #fef08a;
+      --frame-outer: linear-gradient(145deg, #8c5a32 0%, #5c371b 50%, #3d220e 100%);
+      --frame-inner-shadow: inset 0 6px 24px rgba(0, 0, 0, 0.45), inset 0 0 0 2px rgba(255, 255, 255, 0.06);
+      --tray-bg: linear-gradient(180deg, #6e4524 0%, #3d220e 100%);
+    }
+
+    body {
+      font-family: 'Inter', sans-serif;
+      transition: background-color 0.3s ease, color 0.3s ease;
+    }
+
+    .font-hand {
+      font-family: 'Kalam', 'Patrick Hand', cursive;
+    }
+
+    .font-math-clean {
+      font-family: 'JetBrains Mono', monospace;
+    }
+
+    /* ================================
+       WHITEBOARD / CHALKBOARD FRAME
+       ================================ */
+    .board-frame {
+      background: var(--frame-outer);
+      padding: 12px;
+      border-radius: 18px;
+      box-shadow: 0 18px 40px -12px rgba(15, 23, 42, 0.28), 0 4px 12px rgba(15, 23, 42, 0.12);
+      transition: background 0.35s ease;
+    }
+
+    @media (min-width: 640px) {
+      .board-frame {
+        padding: 18px;
+        border-radius: 22px;
+      }
+    }
+
+    .board-surface {
+      background-color: var(--board-bg);
+      color: var(--board-text);
+      border-radius: 8px;
+      box-shadow: var(--frame-inner-shadow);
+      min-height: 520px;
+      position: relative;
+      transition: background-color 0.35s ease, color 0.35s ease;
+    }
+
+    /* Subtle grid / lined paper options */
+    .board-surface.bg-grid {
+      background-image:
+        linear-gradient(to right, var(--board-grid) 1px, transparent 1px),
+        linear-gradient(to bottom, var(--board-grid) 1px, transparent 1px);
+      background-size: 28px 28px;
+    }
+
+    .board-surface.bg-lined {
+      background-image: linear-gradient(to bottom, transparent 43px, var(--board-rule) 44px);
+      background-size: 100% 44px;
+    }
+
+    /* Marker / chalk tray at bottom of frame */
+    .board-tray {
+      background: var(--tray-bg);
+      height: 16px;
+      border-radius: 0 0 10px 10px;
+      margin: 0 auto;
+      width: 68%;
+      box-shadow: 0 6px 12px rgba(0, 0, 0, 0.25);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 18px;
+      padding-bottom: 4px;
+    }
+
+    .tray-marker {
+      height: 6px;
+      width: 44px;
+      border-radius: 999px;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+    }
+
+    /* ================================
+       VERTICAL STEP ANIMATION
+       ================================ */
+    @keyframes writeDown {
+      0% {
+        opacity: 0;
+        transform: translateY(-6px);
+      }
+      100% {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    }
+
+    .step-row {
+      animation: writeDown 0.32s ease-out forwards;
+    }
+
+    /* Font size modes for classroom visibility */
+    .board-size-sm { font-size: 1.05rem; line-height: 1.65; }
+    .board-size-md { font-size: 1.35rem; line-height: 1.75; }
+    .board-size-lg { font-size: 1.7rem; line-height: 1.8; }
+
+    @media (max-width: 640px) {
+      .board-size-sm { font-size: 0.95rem; }
+      .board-size-md { font-size: 1.15rem; }
+      .board-size-lg { font-size: 1.35rem; }
+    }
+
+    .answer-box {
+      background: var(--answer-bg);
+      border: 2.5px solid var(--answer-border);
+      color: var(--answer-text);
+      border-radius: 12px;
+      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.04);
+    }
+
+    .marker-underline {
+      border-bottom: 3px solid var(--board-accent);
+      display: inline-block;
+      padding-bottom: 2px;
+    }
+
+    .note-badge {
+      color: var(--board-note);
+      border-left: 2.5px solid var(--board-accent);
+    }
+
+    /* Subtle pulse for active step */
+    .active-step-highlight {
+      background: rgba(59, 130, 246, 0.06);
+      border-radius: 8px;
+    }
+    body.theme-chalkboard .active-step-highlight {
+      background: rgba(253, 224, 71, 0.07);
+    }
+
+    /* ================================
+       PRINT / SAVE AS PDF STYLESHEET
+       ================================ */
+    @media print {
+      body, body.theme-chalkboard {
+        background: #ffffff !important;
+        color: #000000 !important;
+        --board-bg: #ffffff;
+        --board-text: #0f172a;
+        --board-accent: #1d4ed8;
+        --board-note: #334155;
+        --answer-bg: #f0fdf4;
+        --answer-border: #15803d;
+        --answer-text: #14532d;
+      }
+
+      .no-print {
+        display: none !important;
+      }
+
+      .board-frame {
+        background: none !important;
+        padding: 0 !important;
+        box-shadow: none !important;
+        border: 1px solid #cbd5e1 !important;
+        border-radius: 8px !important;
+      }
+
+      .board-surface {
+        box-shadow: none !important;
+        background-image: none !important;
+        min-height: auto !important;
+        padding: 24px !important;
+      }
+
+      .board-tray {
+        display: none !important;
+      }
+
+      .print-header {
+        display: block !important;
+        margin-bottom: 16px;
+        border-bottom: 2px solid #0f172a;
+        padding-bottom: 8px;
+      }
+    }
+
+    .print-header {
+      display: none;
+    }
+
+    /* Mobile safe-area padding & touch targets */
+    @media (max-width: 1023px) {
+      .touch-target {
+        min-height: 44px;
+      }
+      body {
+        padding-bottom: calc(76px + env(safe-area-inset-bottom, 0px));
+      }
+    }
+    .mobile-bottom-bar {
+      padding-bottom: max(0.6rem, env(safe-area-inset-bottom, 0px));
+    }
+  </style>
+</head>
+<body class="bg-slate-100 text-slate-800 min-h-screen flex flex-col">
+
+  <!-- TOP NAVIGATION BAR (Hidden in Print) -->
+  <header class="no-print bg-white/90 backdrop-blur border-b border-slate-200 sticky top-0 z-30">
+    <div class="max-w-6xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-sm">
+          <!-- Whiteboard Icon -->
+          <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <rect x="3" y="4" width="18" height="12" rx="2" />
+            <path d="M8 20h8M12 16v4M7 9h6M7 12h4" stroke-linecap="round" />
+          </svg>
+        </div>
+        <div>
+          <h1 class="text-base sm:text-lg font-bold text-slate-900 leading-tight">Math Whiteboard Solver</h1>
+          <p class="text-xs text-slate-500">Downward Step-by-Step Classroom Board</p>
+        </div>
+      </div>
+
+      <!-- Theme & Board Controls -->
+      <div class="flex flex-wrap items-center gap-2">
+        <!-- Theme Toggle -->
+        <button id="toggleThemeBtn" onclick="toggleTheme()" class="px-3 py-1.5 rounded-lg text-xs font-semibold border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 flex items-center gap-1.5 transition" title="Switch Whiteboard / Chalkboard">
+          <span id="themeIcon">🟢</span>
+          <span id="themeLabel">Chalkboard</span>
+        </button>
+
+        <!-- Background Pattern Selector -->
+        <div class="inline-flex rounded-lg border border-slate-300 overflow-hidden bg-white text-xs font-medium">
+          <button onclick="setPattern('plain')" data-pattern="plain" class="pattern-btn px-2.5 py-1.5 bg-blue-600 text-white transition">Plain</button>
+          <button onclick="setPattern('grid')" data-pattern="grid" class="pattern-btn px-2.5 py-1.5 text-slate-700 hover:bg-slate-50 transition border-l border-slate-300">Grid</button>
+          <button onclick="setPattern('lined')" data-pattern="lined" class="pattern-btn px-2.5 py-1.5 text-slate-700 hover:bg-slate-50 transition border-l border-slate-300">Lined</button>
+        </div>
+
+        <!-- Font Size Controls -->
+        <div class="inline-flex rounded-lg border border-slate-300 overflow-hidden bg-white text-xs font-semibold" title="Classroom Font Size">
+          <button onclick="setFontSize('sm')" data-size="sm" class="size-btn px-2.5 py-1.5 text-slate-700 hover:bg-slate-50 transition">A-</button>
+          <button onclick="setFontSize('md')" data-size="md" class="size-btn px-2.5 py-1.5 bg-blue-600 text-white transition border-l border-slate-300">A</button>
+          <button onclick="setFontSize('lg')" data-size="lg" class="size-btn px-2.5 py-1.5 text-slate-700 hover:bg-slate-50 transition border-l border-slate-300">A+</button>
+        </div>
+
+        <!-- Export Controls: Save as PDF, Save as MS Word, Copy for Word -->
+        <button onclick="exportToPDF()" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-rose-600 hover:bg-rose-700 text-white flex items-center gap-1.5 transition" title="Download clean PDF">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+          </svg>
+          <span>Save as PDF</span>
+        </button>
+
+        <button onclick="exportToWord()" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-700 hover:bg-blue-800 text-white flex items-center gap-1.5 transition" title="Download MS Word (.doc)">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+          </svg>
+          <span>Save as MS Word</span>
+        </button>
+
+        <button onclick="copyForWord()" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-900 text-white flex items-center gap-1.5 transition" title="Copy clean vertical text for Word">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
+          </svg>
+          <span>Copy for Word</span>
+        </button>
+
+        <!-- Install as App (PWA) Button -->
+        <button onclick="openInstallModal()" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white flex items-center gap-1.5 transition shadow-sm" title="Install on Windows, Android, or iPhone">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5 5-5M12 15V3" />
+          </svg>
+          <span>Install App</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- MAIN WORKSPACE: Side-by-side on Windows/Desktop, stacked on Mobile -->
+  <main class="max-w-[1440px] w-full mx-auto px-3 sm:px-4 py-4 sm:py-6 flex-1 grid grid-cols-1 lg:grid-cols-[400px_1fr] gap-5 items-start">
+
+    <!-- LEFT PANEL: INPUT & QUICK EXAMPLES CARD (Hidden in Print) -->
+    <section id="inputDropZone" class="no-print bg-white rounded-2xl border-2 border-dashed border-slate-300 hover:border-blue-400 shadow-sm p-4 sm:p-5 space-y-4 transition-colors lg:sticky lg:top-20">
+      <!-- Hidden File Inputs for Universal File Upload (.docx, .pdf, images) & Camera -->
+      <input id="universalFileInput" type="file" accept=".docx,.pdf,image/png,image/jpeg,image/jpg,image/webp,image/*" class="hidden" onchange="handleUniversalFileSelect(event)" />
+      <input id="cameraCaptureInput" type="file" accept="image/*" capture="environment" class="hidden" onchange="handleUniversalFileSelect(event)" />
+
+      <div class="flex flex-col gap-3">
+        <div class="flex items-center justify-between text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
+          <span>Problem Input / Drop File</span>
+          <span class="text-blue-600 normal-case font-medium">.docx &bull; .pdf &bull; Image</span>
+        </div>
+
+        <div class="relative flex-1">
+          <textarea
+            id="problemInput"
+            rows="3"
+            placeholder="Type a math problem, or Upload / Drop MS Word (.docx), PDF (.pdf), Image, Camera Scan, or Paste (Ctrl+V)..."
+            class="w-full pl-3.5 pr-9 py-2.5 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 text-slate-900 text-sm sm:text-base resize-y min-h-[76px] leading-snug"
+          ></textarea>
+          <button
+            onclick="document.getElementById('problemInput').value = ''; document.getElementById('problemInput').focus();"
+            class="absolute right-2.5 top-2.5 text-slate-400 hover:text-slate-600 text-lg leading-none"
+            title="Clear input"
+          >&times;</button>
+        </div>
+
+        <div class="flex flex-wrap gap-2">
+          <!-- Universal Upload File Button (.docx, .pdf, image/*) -->
+          <button
+            type="button"
+            onclick="document.getElementById('universalFileInput').click()"
+            class="touch-target flex-1 px-3 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 font-semibold text-xs sm:text-sm flex items-center justify-center gap-1.5 transition whitespace-nowrap"
+            title="Upload MS Word (.docx), PDF (.pdf), or Image (PNG/JPG/WebP)"
+          >
+            <svg class="w-4 h-4 sm:w-5 sm:h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
+            </svg>
+            <span>Upload File</span>
+          </button>
+
+          <!-- Take Photo / Camera Scan Button -->
+          <button
+            type="button"
+            onclick="document.getElementById('cameraCaptureInput').click()"
+            class="touch-target flex-1 px-3 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 font-semibold text-xs sm:text-sm flex items-center justify-center gap-1.5 transition whitespace-nowrap"
+            title="Take photo with camera"
+          >
+            <svg class="w-4 h-4 sm:w-5 sm:h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z" />
+              <circle cx="12" cy="13" r="3" />
+            </svg>
+            <span>Scan (Camera)</span>
+          </button>
+
+          <!-- Primary Solve / Scan & Solve Button -->
+          <button
+            id="solveBtn"
+            onclick="solveWithAI()"
+            class="touch-target w-full px-5 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 active:scale-[0.98] text-white font-semibold text-sm shadow-sm flex items-center justify-center gap-2 transition whitespace-nowrap"
+          >
+            <svg id="solveBtnIcon" class="w-4 h-4 sm:w-5 sm:h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
+            </svg>
+            <span id="solveBtnText">Solve on Whiteboard</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Uploaded Image Preview Thumbnail -->
+      <div id="imagePreviewWrapper" class="hidden rounded-xl border border-slate-200 bg-slate-50 p-3 flex flex-wrap items-center gap-4">
+        <div class="relative shrink-0">
+          <img id="imagePreview" src="" alt="Uploaded math problem" class="h-20 w-auto max-w-[160px] object-contain rounded-lg border border-slate-300 bg-white" />
+          <button
+            type="button"
+            onclick="clearUploadedImage()"
+            class="absolute -top-2 -right-2 w-6 h-6 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold flex items-center justify-center shadow"
+            title="Remove image"
+          >&times;</button>
+        </div>
+        <div class="flex-1 min-w-[200px] space-y-1.5">
+          <div id="imageFileName" class="text-xs font-semibold text-slate-700 truncate">Image ready to scan</div>
+          <p class="text-[11px] text-slate-500">Click <strong>Scan &amp; Solve</strong> to read and solve downward, or extract the text first to edit it.</p>
+          <div class="flex flex-wrap gap-2 pt-0.5">
+            <button
+              type="button"
+              id="extractOnlyBtn"
+              onclick="extractTextFromImage()"
+              class="px-3 py-1 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-xs font-semibold transition"
+            >
+              Extract Text Only
+            </button>
+            <button
+              type="button"
+              onclick="clearUploadedImage()"
+              class="px-3 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-semibold transition"
+            >
+              Remove
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Status / Message Banner (never uses alert) -->
+      <div id="statusBanner" class="hidden rounded-xl px-4 py-2.5 text-sm font-medium flex items-center gap-2"></div>
+
+      <!-- Quick Example Buttons (Class 5th, 6th, 7th Math) -->
+      <div>
+        <div class="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">
+          Quick Classroom Examples (Class 5th – 7th)
+        </div>
+        <div class="flex flex-wrap gap-2">
+          <button onclick="loadExample('bodmas')" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 transition">
+            BODMAS: 24 + 12 ÷ 3 × 2 - 4
+          </button>
+          <button onclick="loadExample('linear')" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 transition">
+            Linear Eq: 3x + 5 = 20
+          </button>
+          <button onclick="loadExample('fractions')" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-purple-50 hover:bg-purple-100 text-purple-800 border border-purple-200 transition">
+            Fractions: 2/3 + 3/4
+          </button>
+          <button onclick="loadExample('percentage')" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 transition">
+            Percentage: Find 25% of 160
+          </button>
+          <button onclick="loadExample('ratio')" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-pink-50 hover:bg-pink-100 text-pink-800 border border-pink-200 transition">
+            Ratio: Divide Rs. 500 in 2 : 3
+          </button>
+          <button onclick="loadExample('area')" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-cyan-50 hover:bg-cyan-100 text-cyan-800 border border-cyan-200 transition">
+            Area &amp; Perimeter: L=12cm, W=7cm
+          </button>
+        </div>
+      </div>
+
+      <!-- Desktop Keyboard Shortcut Hint Bar -->
+      <div class="hidden lg:flex flex-wrap items-center gap-x-3 gap-y-1 pt-2 border-t border-slate-100 text-[11px] text-slate-500">
+        <span><kbd class="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-300 font-sans font-semibold text-slate-700">Ctrl+V</kbd> Paste Image</span>
+        <span><kbd class="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-300 font-sans font-semibold text-slate-700">&rarr; / Space</kbd> Next Step</span>
+        <span><kbd class="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-300 font-sans font-semibold text-slate-700">&larr;</kbd> Prev Step</span>
+        <span><kbd class="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-300 font-sans font-semibold text-slate-700">Ctrl+Enter</kbd> Solve</span>
+      </div>
+    </section>
+
+    <!-- RIGHT PANEL: CONTROLS + WHITEBOARD CANVAS -->
+    <div class="flex flex-col gap-4 min-w-0">
+
+    <!-- PLAYBACK / TEACHER CONTROLS BAR (Hidden in Print) -->
+    <section class="no-print flex flex-wrap items-center justify-between gap-3 px-1">
+      <div class="flex flex-wrap items-center gap-2">
+        <button id="prevStepBtn" onclick="prevStep()" class="touch-target px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-xs sm:text-sm font-semibold shadow-sm flex items-center gap-1 transition disabled:opacity-40 disabled:cursor-not-allowed">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M5 15l7-7 7 7" />
+          </svg>
+          <span>Prev</span>
+        </button>
+
+        <button id="nextStepBtn" onclick="revealNextStep()" class="touch-target px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-semibold shadow-sm flex items-center gap-1.5 transition disabled:opacity-40 disabled:cursor-not-allowed">
+          <span>Next Step</span>
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" />
+          </svg>
+        </button>
+
+        <button id="autoPlayBtn" onclick="toggleAutoPlay()" class="touch-target px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-semibold shadow-sm flex items-center gap-1.5 transition disabled:opacity-40 disabled:cursor-not-allowed">
+          <span id="autoPlayIcon">▶</span>
+          <span id="autoPlayText">Play Lesson</span>
+        </button>
+
+        <button id="showAllBtn" onclick="showAllSteps()" class="touch-target px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-xs sm:text-sm font-semibold transition disabled:opacity-40">
+          Show All
+        </button>
+
+        <button id="restartBtn" onclick="restartReveal()" class="touch-target px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-xs sm:text-sm font-semibold transition disabled:opacity-40">
+          Replay
+        </button>
+      </div>
+
+      <div class="flex items-center gap-3">
+        <span id="stepCounter" class="text-xs font-semibold text-slate-500">Step 0 of 0</span>
+        <button onclick="clearBoard()" class="touch-target px-3.5 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs sm:text-sm font-semibold transition">
+          Clear Board
+        </button>
+      </div>
+    </section>
+
+    <!-- CLASSROOM WHITEBOARD FRAME -->
+    <section>
+      <div class="board-frame">
+        <div id="boardSurface" class="board-surface bg-lined board-size-md p-6 sm:p-10 font-hand">
+
+          <!-- Print-only Header -->
+          <div class="print-header">
+            <h2 class="text-xl font-bold text-slate-900">Classroom Math Solution</h2>
+            <p class="text-xs text-slate-500">Step-by-Step Vertical Working Sheet</p>
+          </div>
+
+          <!-- Board Content Area -->
+          <div id="boardEmpty" class="flex flex-col items-center justify-center text-center py-20 opacity-60">
+            <svg class="w-14 h-14 mb-3 opacity-50" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253" />
+            </svg>
+            <p class="text-xl font-bold">The Whiteboard is Ready!</p>
+            <p class="text-sm mt-1">Click a Quick Classroom Example above or type any math problem to solve downward step-by-step.</p>
+          </div>
+
+          <div id="boardSolution" class="hidden space-y-4">
+            <!-- Exercise Question / Part Switcher (shown when multiple questions/parts are solved) -->
+            <div id="exerciseNav" class="no-print hidden flex flex-wrap items-center gap-2 pb-3 border-b border-dashed border-current/20"></div>
+
+            <!-- Topic & Question Heading -->
+            <div class="pb-3 border-b border-dashed border-current/20">
+              <div id="boardTopic" class="text-xs sm:text-sm font-sans font-bold uppercase tracking-wider opacity-70 mb-1"></div>
+              <div class="flex flex-wrap items-baseline gap-2">
+                <span class="font-bold opacity-80">Question:</span>
+                <span id="boardQuestion" class="marker-underline font-bold"></span>
+              </div>
+            </div>
+
+            <!-- Solution Label -->
+            <div class="font-bold underline decoration-2 underline-offset-4 opacity-90 pt-1">
+              Solution:
+            </div>
+
+            <!-- Strict Downward Steps Container -->
+            <div id="stepsContainer" class="flex flex-col gap-3 pl-2 sm:pl-6"></div>
+
+            <!-- Final Answer Box -->
+            <div id="finalAnswerWrapper" class="hidden pt-4">
+              <div class="answer-box inline-block px-5 py-3 max-w-full">
+                <div class="text-xs font-sans font-bold uppercase tracking-wider opacity-75 mb-0.5">Final Answer</div>
+                <div id="finalAnswerText" class="font-bold"></div>
+              </div>
+            </div>
+          </div>
+
+        </div>
+      </div>
+      <!-- Realistic Marker / Chalk Tray -->
+      <div class="board-tray no-print" aria-hidden="true">
+        <div class="tray-marker bg-blue-600"></div>
+        <div class="tray-marker bg-emerald-600"></div>
+        <div class="tray-marker bg-rose-600"></div>
+        <div class="tray-marker bg-slate-800"></div>
+      </div>
+    </section>
+
+    </div><!-- End Right Panel -->
+
+  </main>
+
+  <!-- STICKY MOBILE BOTTOM ACTION BAR (Android / iOS only) -->
+  <nav class="no-print lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur border-t border-slate-200 shadow-[0_-4px_18px_rgba(15,23,42,0.08)] px-2 pt-2 mobile-bottom-bar">
+    <div class="grid grid-cols-4 gap-2 max-w-md mx-auto">
+      <button onclick="revealNextStep()" class="touch-target rounded-xl bg-emerald-600 active:bg-emerald-700 text-white text-[11px] font-semibold flex flex-col items-center justify-center gap-0.5 shadow-sm">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" />
+        </svg>
+        <span>Next Step</span>
+      </button>
+
+      <button onclick="toggleAutoPlay()" class="touch-target rounded-xl bg-indigo-600 active:bg-indigo-700 text-white text-[11px] font-semibold flex flex-col items-center justify-center gap-0.5 shadow-sm">
+        <span id="mobileAutoPlayIcon" class="text-xs leading-none">▶</span>
+        <span id="mobileAutoPlayText">Play</span>
+      </button>
+
+      <button onclick="document.getElementById('cameraCaptureInput').click()" class="touch-target rounded-xl bg-blue-600 active:bg-blue-700 text-white text-[11px] font-semibold flex flex-col items-center justify-center gap-0.5 shadow-sm">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z" />
+          <circle cx="12" cy="13" r="3" />
+        </svg>
+        <span>Scan</span>
+      </button>
+
+      <button onclick="exportToPDF()" class="touch-target rounded-xl bg-rose-600 active:bg-rose-700 text-white text-[11px] font-semibold flex flex-col items-center justify-center gap-0.5 shadow-sm">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+        </svg>
+        <span>PDF</span>
+      </button>
+    </div>
+  </nav>
+
+  <!-- INSTALL AS APP (PWA) MODAL -->
+  <div id="installModal" class="no-print hidden fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4" onclick="if(event.target === this) closeInstallModal()">
+    <div class="bg-white rounded-2xl shadow-2xl max-w-md w-full p-5 sm:p-6 space-y-4">
+      <div class="flex items-center justify-between">
+        <h3 class="text-lg font-bold text-slate-900">Install Math Whiteboard App</h3>
+        <button onclick="closeInstallModal()" class="w-8 h-8 rounded-full hover:bg-slate-100 text-slate-500 text-xl leading-none flex items-center justify-center">&times;</button>
+      </div>
+      <p class="text-xs text-slate-600">Install this app on your desktop or phone for full-screen classroom teaching and quick access.</p>
+
+      <div class="space-y-3 text-xs sm:text-sm">
+        <div class="p-3 rounded-xl bg-blue-50 border border-blue-200">
+          <div class="font-bold text-blue-900 mb-1">Windows (Chrome / Edge)</div>
+          <p class="text-blue-800">1. Click the <strong>Install icon</strong> in the address bar<br>2. Or open <strong>Menu (&vellip;) &rarr; Apps &rarr; Install this site as an app</strong>.</p>
+        </div>
+        <div class="p-3 rounded-xl bg-emerald-50 border border-emerald-200">
+          <div class="font-bold text-emerald-900 mb-1">Android (Chrome)</div>
+          <p class="text-emerald-800">1. Tap <strong>Menu (&#8942;)</strong> in the top-right corner<br>2. Tap <strong>Add to Home screen / Install app</strong>.</p>
+        </div>
+        <div class="p-3 rounded-xl bg-slate-100 border border-slate-200">
+          <div class="font-bold text-slate-900 mb-1">iPhone / iPad (Safari)</div>
+          <p class="text-slate-700">1. Tap the <strong>Share</strong> icon at the bottom<br>2. Scroll down and tap <strong>Add to Home Screen</strong>.</p>
+        </div>
+      </div>
+
+      <button onclick="closeInstallModal()" class="w-full touch-target py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold text-sm transition">
+        Got it
+      </button>
+    </div>
+  </div>
+
+  <script>
+    // ====================================================
+    // 1. BUILT-IN CLASSROOM EXAMPLES (OFFLINE READY)
+    // ====================================================
+    const EXAMPLES = {
+      bodmas: {
+        topic: 'BODMAS / Order of Operations',
+        question: '24 + 12 ÷ 3 × 2 - 4',
+        steps: [
+          { lhs: '', op: '', rhs: '24 + 12 ÷ 3 × 2 - 4', note: 'Write the given expression' },
+          { lhs: '', op: '=', rhs: '24 + 4 × 2 - 4', note: 'Divide first: 12 ÷ 3 = 4' },
+          { lhs: '', op: '=', rhs: '24 + 8 - 4', note: 'Multiply next: 4 × 2 = 8' },
+          { lhs: '', op: '=', rhs: '32 - 4', note: 'Add: 24 + 8 = 32' },
+          { lhs: '', op: '=', rhs: '28', note: 'Subtract: 32 - 4 = 28' }
+        ],
+        answer: '28'
+      },
+      linear: {
+        topic: 'Linear Equation',
+        question: '3x + 5 = 20',
+        steps: [
+          { lhs: '3x + 5', op: '=', rhs: '20', note: 'Given equation' },
+          { lhs: '3x', op: '=', rhs: '20 - 5', note: 'Subtract 5 from both sides' },
+          { lhs: '3x', op: '=', rhs: '15', note: 'Simplify the right side' },
+          { lhs: 'x', op: '=', rhs: '15 ÷ 3', note: 'Divide both sides by 3' },
+          { lhs: 'x', op: '=', rhs: '5', note: 'Final value of x' }
+        ],
+        answer: 'x = 5'
+      },
+      fractions: {
+        topic: 'Addition of Fractions',
+        question: '2/3 + 3/4',
+        steps: [
+          { lhs: '', op: '', rhs: '2/3 + 3/4', note: 'Given fractions' },
+          { lhs: '', op: '=', rhs: '(2×4)/(3×4) + (3×3)/(4×3)', note: 'LCM of 3 and 4 is 12' },
+          { lhs: '', op: '=', rhs: '8/12 + 9/12', note: 'Convert to like denominators' },
+          { lhs: '', op: '=', rhs: '(8 + 9) / 12', note: 'Add the numerators' },
+          { lhs: '', op: '=', rhs: '17/12 = 1 5/12', note: 'Convert improper fraction to mixed number' }
+        ],
+        answer: '17/12 (or 1 5/12)'
+      },
+      percentage: {
+        topic: 'Percentage',
+        question: 'Find 25% of 160',
+        steps: [
+          { lhs: '25% of 160', op: '=', rhs: '(25 / 100) × 160', note: 'Write percentage as a fraction' },
+          { lhs: '', op: '=', rhs: '(1 / 4) × 160', note: 'Simplify 25/100 to 1/4' },
+          { lhs: '', op: '=', rhs: '160 ÷ 4', note: 'Divide 160 by 4' },
+          { lhs: '', op: '=', rhs: '40', note: 'Final result' }
+        ],
+        answer: '40'
+      },
+      ratio: {
+        topic: 'Ratio & Proportion',
+        question: 'Divide Rs. 500 in the ratio 2 : 3',
+        steps: [
+          { lhs: 'Sum of parts', op: '=', rhs: '2 + 3 = 5', note: 'Add both ratio terms' },
+          { lhs: 'First share', op: '=', rhs: '(2 / 5) × 500', note: 'Calculate 2 parts out of 5' },
+          { lhs: '', op: '=', rhs: '2 × 100 = Rs. 200', note: 'Simplify (500 ÷ 5 = 100)' },
+          { lhs: 'Second share', op: '=', rhs: '(3 / 5) × 500', note: 'Calculate 3 parts out of 5' },
+          { lhs: '', op: '=', rhs: '3 × 100 = Rs. 300', note: 'Simplify' }
+        ],
+        answer: 'Rs. 200 and Rs. 300'
+      },
+      area: {
+        topic: 'Area & Perimeter of Rectangle',
+        question: 'Length = 12 cm, Width = 7 cm',
+        steps: [
+          { lhs: 'Area', op: '=', rhs: 'Length × Width', note: 'Formula for area' },
+          { lhs: '', op: '=', rhs: '12 × 7 = 84 cm²', note: 'Multiply length and width' },
+          { lhs: 'Perimeter', op: '=', rhs: '2 × (Length + Width)', note: 'Formula for perimeter' },
+          { lhs: '', op: '=', rhs: '2 × (12 + 7)', note: 'Add length and width' },
+          { lhs: '', op: '=', rhs: '2 × 19 = 38 cm', note: 'Multiply by 2' }
+        ],
+        answer: 'Area = 84 cm², Perimeter = 38 cm'
+      }
+    };
+
+    // ====================================================
+    // 2. APP STATE & UI HELPERS
+    // ====================================================
+    let currentExercise = null; // Array of solved { topic, question, steps, answer }
+    let currentProblemIndex = 0;
+    let currentSolution = null;
+    let visibleStepCount = 0;
+    let autoPlayTimer = null;
+
+    function toggleTheme() {
+      const isChalk = document.body.classList.toggle('theme-chalkboard');
+      document.getElementById('themeIcon').textContent = isChalk ? '⚪' : '🟢';
+      document.getElementById('themeLabel').textContent = isChalk ? 'Whiteboard' : 'Chalkboard';
+    }
+
+    function setPattern(pattern) {
+      const surface = document.getElementById('boardSurface');
+      surface.classList.remove('bg-grid', 'bg-lined');
+      if (pattern === 'grid') surface.classList.add('bg-grid');
+      if (pattern === 'lined') surface.classList.add('bg-lined');
+      document.querySelectorAll('.pattern-btn').forEach((btn) => {
+        const active = btn.dataset.pattern === pattern;
+        btn.classList.toggle('bg-blue-600', active);
+        btn.classList.toggle('text-white', active);
+        btn.classList.toggle('text-slate-700', !active);
+      });
+    }
+
+    function setFontSize(size) {
+      const surface = document.getElementById('boardSurface');
+      surface.classList.remove('board-size-sm', 'board-size-md', 'board-size-lg');
+      surface.classList.add(`board-size-${size}`);
+      document.querySelectorAll('.size-btn').forEach((btn) => {
+        const active = btn.dataset.size === size;
+        btn.classList.toggle('bg-blue-600', active);
+        btn.classList.toggle('text-white', active);
+        btn.classList.toggle('text-slate-700', !active);
+      });
+    }
+
+    function showBanner(msg, type = 'info') {
+      const el = document.getElementById('statusBanner');
+      const styles = {
+        info: 'bg-blue-50 text-blue-800 border border-blue-200',
+        success: 'bg-emerald-50 text-emerald-800 border border-emerald-200',
+        error: 'bg-rose-50 text-rose-800 border border-rose-200'
+      };
+      el.className = `rounded-xl px-4 py-2.5 text-sm font-medium flex items-center gap-2 ${styles[type] || styles.info}`;
+      el.textContent = msg;
+    }
+
+    function hideBanner() {
+      const el = document.getElementById('statusBanner');
+      el.className = 'hidden';
+      el.textContent = '';
+    }
+
+    // ====================================================
+    // 3. CLEAN PDF / MS WORD EXPORT HELPERS
+    // ====================================================
+    function escapeHtml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function buildCleanExportHTML(forWord = false) {
+      const problems = currentExercise && currentExercise.length > 0
+        ? currentExercise
+        : (currentSolution ? [currentSolution] : []);
+      if (problems.length === 0) return '';
+
+      return problems.map((prob, idx) => {
+        const stepsHtml = (prob.steps || [])
+          .map((step) => {
+            const eq = [step.lhs, step.op, step.rhs].filter(Boolean).join(' ');
+            const note = step.note
+              ? `<span style="color:#475569; font-size:${forWord ? '10.5pt' : '12px'}; margin-left:14px;">(${escapeHtml(step.note)})</span>`
+              : '';
+            return `<div style="margin:8px 0 8px 18px; font-size:${forWord ? '12.5pt' : '16px'}; font-weight:600; color:#0f172a;">${escapeHtml(eq)}${note}</div>`;
+          })
+          .join('');
+
+        const separator = idx > 0
+          ? `<div style="margin:26px 0 18px 0; border-top:2px dashed #cbd5e1;"></div>`
+          : '';
+
+        return `
+          ${separator}
+          <div style="font-family:${forWord ? 'Calibri, Cambria, Arial, sans-serif' : 'Inter, Arial, sans-serif'}; color:#0f172a; line-height:1.6; page-break-inside:avoid;">
+            <div style="font-size:${forWord ? '10pt' : '11px'}; text-transform:uppercase; letter-spacing:0.06em; color:#64748b; font-weight:700; margin-bottom:4px;">
+              ${escapeHtml(prob.topic || `Question ${idx + 1}`)}
+            </div>
+            <div style="font-size:${forWord ? '13pt' : '17px'}; font-weight:700; margin-bottom:12px; padding-bottom:8px; border-bottom:1.5px solid #cbd5e1;">
+              Question: ${escapeHtml(prob.question)}
+            </div>
+            <div style="font-size:${forWord ? '12pt' : '15px'}; font-weight:700; text-decoration:underline; margin-bottom:8px;">
+              Solution:
+            </div>
+            ${stepsHtml}
+            <div style="margin-top:16px; padding:10px 14px; border:2px solid #15803d; background:#f0fdf4; color:#14532d; border-radius:6px; font-size:${forWord ? '12.5pt' : '16px'}; font-weight:700;">
+              Final Answer: ${escapeHtml(prob.answer)}
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function exportToPDF() {
+      if (!currentSolution) {
+        showBanner('Please solve or load a math problem before exporting to PDF.', 'error');
+        return;
+      }
+      if (visibleStepCount < currentSolution.steps.length) {
+        showAllSteps();
+      }
+      const wrapper = document.createElement('div');
+      wrapper.innerHTML = buildCleanExportHTML(false);
+
+      if (typeof html2pdf !== 'undefined') {
+        showBanner('Generating clean PDF document...', 'info');
+        const safeName = (currentSolution.question || 'math_solution').replace(/[^a-z0-9]+/gi, '_').slice(0, 35);
+        html2pdf()
+          .set({
+            margin: [0.5, 0.5, 0.5, 0.5],
+            filename: `${safeName}.pdf`,
+            image: { type: 'jpeg', quality: 0.98 },
+            html2canvas: { scale: 2, useCORS: true },
+            jsPDF: { unit: 'in', format: 'letter', orientation: 'portrait' }
+          })
+          .from(wrapper)
+          .save()
+          .then(() => {
+            showBanner('PDF downloaded successfully!', 'success');
+          })
+          .catch(() => {
+            window.print();
+          });
+      } else {
+        window.print();
+      }
+    }
+
+    function exportToWord() {
+      if (!currentSolution) {
+        showBanner('Please solve or load a math problem before exporting to MS Word.', 'error');
+        return;
+      }
+      if (visibleStepCount < currentSolution.steps.length) {
+        showAllSteps();
+      }
+      const bodyContent = buildCleanExportHTML(true);
+      const wordDoc = `
+        <html xmlns:o="urn:schemas-microsoft-com:office:office"
+              xmlns:w="urn:schemas-microsoft-com:office:word"
+              xmlns="http://www.w3.org/TR/REC-html40">
+        <head>
+          <meta charset="utf-8" />
+          <title>Math Solution</title>
+          <style>
+            @page { margin: 0.75in; }
+            body { font-family: Calibri, Cambria, Arial, sans-serif; color: #0f172a; }
+          </style>
+        </head>
+        <body>
+          ${bodyContent}
+        </body>
+        </html>
+      `;
+      const blob = new Blob(['\ufeff', wordDoc], { type: 'application/msword' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      const safeName = (currentSolution.question || 'math_solution').replace(/[^a-z0-9]+/gi, '_').slice(0, 35);
+      link.href = url;
+      link.download = `${safeName}.doc`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+      showBanner('MS Word (.doc) file downloaded! Opens cleanly in Microsoft Word.', 'success');
+    }
+
+    function copyForWord() {
+      const problems = currentExercise && currentExercise.length > 0
+        ? currentExercise
+        : (currentSolution ? [currentSolution] : []);
+      if (problems.length === 0) {
+        showBanner('Please solve or load a math problem before copying.', 'error');
+        return;
+      }
+      if (visibleStepCount < currentSolution.steps.length) {
+        showAllSteps();
+      }
+      const lines = [];
+      problems.forEach((prob, idx) => {
+        if (idx > 0) {
+          lines.push('');
+          lines.push('----------------------------------------');
+          lines.push('');
+        }
+        if (prob.topic) lines.push(prob.topic);
+        lines.push(`Question: ${prob.question}`);
+        lines.push('');
+        lines.push('Solution:');
+        (prob.steps || []).forEach((step) => {
+          const eq = [step.lhs, step.op, step.rhs].filter(Boolean).join(' ');
+          const note = step.note ? `   (${step.note})` : '';
+          lines.push(`  ${eq}${note}`);
+        });
+        lines.push('');
+        lines.push(`Final Answer: ${prob.answer}`);
+      });
+      const plainText = lines.join('\n');
+
+      const tempArea = document.createElement('textarea');
+      tempArea.value = plainText;
+      tempArea.style.position = 'fixed';
+      tempArea.style.left = '-9999px';
+      document.body.appendChild(tempArea);
+      tempArea.select();
+      try {
+        document.execCommand('copy');
+        showBanner('Copied clean vertical solution! Paste directly into MS Word.', 'success');
+      } catch (e) {
+        showBanner('Could not copy automatically. Please use "Save as MS Word".', 'error');
+      }
+      document.body.removeChild(tempArea);
+    }
+
+    // ====================================================
+    // 4. BOARD RENDERING & VERTICAL REVEAL CONTROLS
+    // ====================================================
+    function loadExample(key) {
+      stopAutoPlay();
+      hideBanner();
+      const ex = EXAMPLES[key];
+      if (!ex) return;
+      document.getElementById('problemInput').value = ex.question;
+      renderExercise([ex], 0, true);
+    }
+
+    function clearBoard() {
+      stopAutoPlay();
+      hideBanner();
+      currentExercise = null;
+      currentProblemIndex = 0;
+      currentSolution = null;
+      visibleStepCount = 0;
+      document.getElementById('boardEmpty').classList.remove('hidden');
+      document.getElementById('boardSolution').classList.add('hidden');
+      document.getElementById('exerciseNav').classList.add('hidden');
+      document.getElementById('exerciseNav').innerHTML = '';
+      document.getElementById('stepsContainer').innerHTML = '';
+      document.getElementById('finalAnswerWrapper').classList.add('hidden');
+      updatePlaybackButtons();
+    }
+
+    function renderExercise(problems, index = 0, startFromStepOne = true) {
+      currentExercise = problems;
+      currentProblemIndex = index;
+      const nav = document.getElementById('exerciseNav');
+      if (problems.length > 1) {
+        nav.classList.remove('hidden');
+        nav.innerHTML = `<span class="text-xs font-sans font-bold uppercase tracking-wider opacity-70 mr-1">Exercise Parts:</span>`;
+        problems.forEach((p, i) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          const isActive = i === index;
+          const shortLabel = (p.topic && p.topic.length <= 18) ? p.topic : `Part ${i + 1}`;
+          btn.className = `px-3 py-1 rounded-lg text-xs font-sans font-semibold border transition ${
+            isActive
+              ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
+              : 'bg-white/80 text-slate-700 border-slate-300 hover:bg-blue-50'
+          }`;
+          btn.textContent = shortLabel;
+          btn.onclick = () => {
+            stopAutoPlay();
+            renderExercise(currentExercise, i, true);
+          };
+          nav.appendChild(btn);
+        });
+      } else {
+        nav.classList.add('hidden');
+        nav.innerHTML = '';
+      }
+      renderSolution(problems[index], startFromStepOne);
+    }
+
+    function renderSolution(solution, startFromStepOne = true) {
+      currentSolution = solution;
+      document.getElementById('boardEmpty').classList.add('hidden');
+      document.getElementById('boardSolution').classList.remove('hidden');
+      document.getElementById('boardTopic').textContent = solution.topic || 'Step-by-Step Solution';
+      document.getElementById('boardQuestion').textContent = solution.question;
+      document.getElementById('stepsContainer').innerHTML = '';
+      document.getElementById('finalAnswerWrapper').classList.add('hidden');
+      document.getElementById('finalAnswerText').textContent = solution.answer || '';
+
+      visibleStepCount = 0;
+      if (startFromStepOne && solution.steps.length > 0) {
+        revealNextStep();
+      } else {
+        updatePlaybackButtons();
+      }
+    }
+
+    function appendStepDOM(step, index, total) {
+      const container = document.getElementById('stepsContainer');
+
+      // Remove highlight from previous step
+      container.querySelectorAll('.step-row').forEach(el => el.classList.remove('active-step-highlight'));
+
+      const row = document.createElement('div');
+      row.className = 'step-row active-step-highlight grid grid-cols-1 md:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] gap-2 md:gap-6 items-baseline py-1.5 px-2';
+
+      // Left side: aligned equation (lhs  op  rhs)
+      const mathCol = document.createElement('div');
+      mathCol.className = 'flex items-baseline gap-2 sm:gap-3 font-bold break-words';
+
+      if (step.lhs) {
+        const lhsSpan = document.createElement('span');
+        lhsSpan.className = 'min-w-[4.5rem] sm:min-w-[7rem] text-right opacity-95';
+        lhsSpan.textContent = step.lhs;
+        mathCol.appendChild(lhsSpan);
+      } else {
+        // Spacer keeps "=" aligned cleanly underneath previous line
+        const spacer = document.createElement('span');
+        spacer.className = 'min-w-[1rem] sm:min-w-[7rem] text-right';
+        spacer.textContent = '';
+        mathCol.appendChild(spacer);
+      }
+
+      const opSpan = document.createElement('span');
+      opSpan.className = 'w-5 text-center shrink-0';
+      opSpan.style.color = 'var(--board-accent)';
+      opSpan.textContent = step.op || '';
+      mathCol.appendChild(opSpan);
+
+      const rhsSpan = document.createElement('span');
+      rhsSpan.className = 'flex-1';
+      rhsSpan.textContent = step.rhs || '';
+      mathCol.appendChild(rhsSpan);
+
+      // Right side: teacher explanation note
+      const noteCol = document.createElement('div');
+      noteCol.className = 'note-badge font-sans text-xs sm:text-sm pl-3 py-0.5 leading-snug opacity-90';
+      noteCol.textContent = step.note || '';
+
+      row.appendChild(mathCol);
+      row.appendChild(noteCol);
+      container.appendChild(row);
+    }
+
+    function revealNextStep() {
+      if (!currentSolution) return;
+      if (visibleStepCount < currentSolution.steps.length) {
+        const step = currentSolution.steps[visibleStepCount];
+        appendStepDOM(step, visibleStepCount, currentSolution.steps.length);
+        visibleStepCount++;
+      }
+      if (visibleStepCount >= currentSolution.steps.length) {
+        document.getElementById('finalAnswerWrapper').classList.remove('hidden');
+        stopAutoPlay();
+      }
+      updatePlaybackButtons();
+    }
+
+    function prevStep() {
+      if (!currentSolution || visibleStepCount <= 1) return;
+      stopAutoPlay();
+      visibleStepCount--;
+      const container = document.getElementById('stepsContainer');
+      if (container.lastElementChild) {
+        container.removeChild(container.lastElementChild);
+      }
+      container.querySelectorAll('.step-row').forEach(el => el.classList.remove('active-step-highlight'));
+      if (container.lastElementChild) {
+        container.lastElementChild.classList.add('active-step-highlight');
+      }
+      document.getElementById('finalAnswerWrapper').classList.add('hidden');
+      updatePlaybackButtons();
+    }
+
+    function showAllSteps() {
+      if (!currentSolution) return;
+      stopAutoPlay();
+      while (visibleStepCount < currentSolution.steps.length) {
+        const step = currentSolution.steps[visibleStepCount];
+        appendStepDOM(step, visibleStepCount, currentSolution.steps.length);
+        visibleStepCount++;
+      }
+      document.getElementById('finalAnswerWrapper').classList.remove('hidden');
+      updatePlaybackButtons();
+    }
+
+    function restartReveal() {
+      if (!currentSolution) return;
+      stopAutoPlay();
+      renderSolution(currentSolution, true);
+    }
+
+    function toggleAutoPlay() {
+      if (!currentSolution) return;
+      if (autoPlayTimer) {
+        stopAutoPlay();
+        return;
+      }
+      if (visibleStepCount >= currentSolution.steps.length) {
+        renderSolution(currentSolution, false);
+      }
+      document.getElementById('autoPlayIcon').textContent = '⏸';
+      document.getElementById('autoPlayText').textContent = 'Pause';
+      const mIcon = document.getElementById('mobileAutoPlayIcon');
+      const mText = document.getElementById('mobileAutoPlayText');
+      if (mIcon) mIcon.textContent = '⏸';
+      if (mText) mText.textContent = 'Pause';
+      revealNextStep();
+      autoPlayTimer = setInterval(() => {
+        if (!currentSolution || visibleStepCount >= currentSolution.steps.length) {
+          stopAutoPlay();
+          return;
+        }
+        revealNextStep();
+      }, 1500);
+    }
+
+    function stopAutoPlay() {
+      if (autoPlayTimer) {
+        clearInterval(autoPlayTimer);
+        autoPlayTimer = null;
+      }
+      const icon = document.getElementById('autoPlayIcon');
+      const text = document.getElementById('autoPlayText');
+      if (icon) icon.textContent = '▶';
+      if (text) text.textContent = 'Play Lesson';
+      const mIcon = document.getElementById('mobileAutoPlayIcon');
+      const mText = document.getElementById('mobileAutoPlayText');
+      if (mIcon) mIcon.textContent = '▶';
+      if (mText) mText.textContent = 'Play';
+    }
+
+    function updatePlaybackButtons() {
+      const total = currentSolution ? currentSolution.steps.length : 0;
+      const counter = document.getElementById('stepCounter');
+      if (counter) counter.textContent = `Step ${visibleStepCount} of ${total}`;
+
+      const prevBtn = document.getElementById('prevStepBtn');
+      const nextBtn = document.getElementById('nextStepBtn');
+      const autoBtn = document.getElementById('autoPlayBtn');
+      const showAllBtn = document.getElementById('showAllBtn');
+      const restartBtn = document.getElementById('restartBtn');
+
+      if (prevBtn) prevBtn.disabled = !currentSolution || visibleStepCount <= 1;
+      if (nextBtn) nextBtn.disabled = !currentSolution || visibleStepCount >= total;
+      if (autoBtn) autoBtn.disabled = !currentSolution || total === 0;
+      if (showAllBtn) showAllBtn.disabled = !currentSolution || visibleStepCount >= total;
+      if (restartBtn) restartBtn.disabled = !currentSolution || total === 0;
+    }
+
+    // ====================================================
+    // 5. INSTALL AS APP (PWA) MODAL
+    // ====================================================
+    function openInstallModal() {
+      document.getElementById('installModal')?.classList.remove('hidden');
+    }
+
+    function closeInstallModal() {
+      document.getElementById('installModal')?.classList.add('hidden');
+    }
+
+    // ====================================================
+    // 6. UNIVERSAL FILE / IMAGE / PDF / WORD INPUT
+    // ====================================================
+    let uploadedImage = null; // { base64, mimeType, fileName }
+
+    function setUploadedImage(base64, mimeType, fileName, previewDataUrl) {
+      uploadedImage = { base64, mimeType, fileName };
+      const previewWrapper = document.getElementById('imagePreviewWrapper');
+      const previewImg = document.getElementById('imagePreview');
+      const nameEl = document.getElementById('imageFileName');
+      const solveBtnText = document.getElementById('solveBtnText');
+
+      if (previewImg) previewImg.src = previewDataUrl;
+      if (nameEl) nameEl.textContent = fileName || 'Image ready to scan';
+      if (previewWrapper) previewWrapper.classList.remove('hidden');
+      if (solveBtnText) solveBtnText.textContent = 'Scan & Solve';
+    }
+
+    function clearUploadedImage() {
+      uploadedImage = null;
+      const previewWrapper = document.getElementById('imagePreviewWrapper');
+      const previewImg = document.getElementById('imagePreview');
+      const solveBtnText = document.getElementById('solveBtnText');
+      const fileInput = document.getElementById('universalFileInput');
+      const camInput = document.getElementById('cameraCaptureInput');
+
+      if (previewWrapper) previewWrapper.classList.add('hidden');
+      if (previewImg) previewImg.src = '';
+      if (solveBtnText) solveBtnText.textContent = 'Solve on Whiteboard';
+      if (fileInput) fileInput.value = '';
+      if (camInput) camInput.value = '';
+    }
+
+    function handleImageFile(file) {
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        const dataUrl = e.target.result;
+        const base64 = dataUrl.slice(dataUrl.indexOf(',') + 1);
+        setUploadedImage(base64, file.type || 'image/png', file.name || 'image.png', dataUrl);
+        showBanner('Image loaded! Click "Scan & Solve" to solve downward, or "Extract Text Only".', 'success');
+      };
+      reader.onerror = () => {
+        showBanner('Could not read the selected image file.', 'error');
+      };
+      reader.readAsDataURL(file);
+    }
+
+    async function handleDocxFile(file) {
+      if (typeof mammoth === 'undefined') {
+        showBanner('MS Word reader (mammoth.js) is still loading. Please try again in a moment.', 'error');
+        return;
+      }
+      clearUploadedImage();
+      showBanner(`Reading MS Word file: ${file.name}...`, 'info');
+      try {
+        const arrayBuffer = await file.arrayBuffer();
+        const result = await mammoth.extractRawText({ arrayBuffer });
+        const text = (result.value || '').trim();
+        if (!text) {
+          showBanner('No readable text found in this MS Word (.docx) file.', 'error');
+          return;
+        }
+        document.getElementById('problemInput').value = text;
+        showBanner('MS Word text extracted! Edit if needed and click "Solve on Whiteboard".', 'success');
+      } catch (err) {
+        showBanner('Could not read this MS Word (.docx) file. Make sure it is a valid .docx document.', 'error');
+      }
+    }
+
+    async function handlePdfFile(file) {
+      if (typeof pdfjsLib === 'undefined') {
+        showBanner('PDF reader (pdf.js) is still loading. Please try again in a moment.', 'error');
+        return;
+      }
+      clearUploadedImage();
+      showBanner(`Reading PDF file: ${file.name}...`, 'info');
+      try {
+        const arrayBuffer = await file.arrayBuffer();
+        const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+        let combinedText = '';
+        for (let i = 1; i <= pdf.numPages; i++) {
+          const page = await pdf.getPage(i);
+          const content = await page.getTextContent();
+          const pageText = content.items.map((item) => item.str).join(' ').trim();
+          if (pageText) {
+            combinedText += (combinedText ? '\n' : '') + pageText;
+          }
+        }
+
+        // If selectable text is found, load it into the editable input box
+        if (combinedText.replace(/\s+/g, '').length >= 10) {
+          document.getElementById('problemInput').value = combinedText;
+          showBanner(`PDF text extracted (${pdf.numPages} page${pdf.numPages > 1 ? 's' : ''})! Edit/select a question and click "Solve on Whiteboard".`, 'success');
+          return;
+        }
+
+        // Scanned PDF fallback: render page 1 to canvas for Gemini Vision OCR
+        showBanner('Scanned PDF detected. Rendering page 1 for OCR...', 'info');
+        const firstPage = await pdf.getPage(1);
+        const viewport = firstPage.getViewport({ scale: 1.8 });
+        const canvas = document.createElement('canvas');
+        canvas.width = viewport.width;
+        canvas.height = viewport.height;
+        const ctx = canvas.getContext('2d');
+        await firstPage.render({ canvasContext: ctx, viewport }).promise;
+        const dataUrl = canvas.toDataURL('image/png');
+        const base64 = dataUrl.slice(dataUrl.indexOf(',') + 1);
+        setUploadedImage(base64, 'image/png', `${file.name} (Page 1)`, dataUrl);
+        showBanner('Scanned PDF ready! Click "Extract Text Only" or "Scan & Solve" to read it.', 'success');
+      } catch (err) {
+        showBanner('Could not read this PDF file. Please try another PDF or upload an image.', 'error');
+      }
+    }
+
+    function handleUniversalFileSelect(event) {
+      const file = event?.target?.files?.[0];
+      if (!file) return;
+      const name = (file.name || '').toLowerCase();
+      const type = (file.type || '').toLowerCase();
+
+      if (name.endsWith('.docx') || type === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document') {
+        handleDocxFile(file);
+      } else if (name.endsWith('.pdf') || type === 'application/pdf') {
+        handlePdfFile(file);
+      } else if (type.startsWith('image/') || /\.(png|jpe?g|webp|gif|bmp)$/i.test(name)) {
+        handleImageFile(file);
+      } else {
+        showBanner('Unsupported file type. Please upload MS Word (.docx), PDF (.pdf), or an Image (PNG/JPG/WebP).', 'error');
+      }
+    }
+
+    // Drag-and-drop onto input panel
+    const dropZone = document.getElementById('inputDropZone');
+    if (dropZone) {
+      ['dragenter', 'dragover'].forEach((evt) => {
+        dropZone.addEventListener(evt, (e) => {
+          e.preventDefault();
+          dropZone.classList.add('border-blue-500', 'bg-blue-50/40');
+        });
+      });
+      ['dragleave', 'drop'].forEach((evt) => {
+        dropZone.addEventListener(evt, (e) => {
+          e.preventDefault();
+          dropZone.classList.remove('border-blue-500', 'bg-blue-50/40');
+        });
+      });
+      dropZone.addEventListener('drop', (e) => {
+        const file = e.dataTransfer?.files?.[0];
+        if (file) handleUniversalFileSelect({ target: { files: [file] } });
+      });
+    }
+
+    // Clipboard Paste (Ctrl+V) for screenshots / images
+    window.addEventListener('paste', (e) => {
+      const items = e.clipboardData?.items;
+      if (!items) return;
+      for (const item of items) {
+        if (item.type && item.type.startsWith('image/')) {
+          const file = item.getAsFile();
+          if (file) {
+            e.preventDefault();
+            handleImageFile(file);
+            return;
+          }
+        }
+      }
+    });
+
+    async function extractTextFromImage() {
+      if (!uploadedImage) return;
+      const btn = document.getElementById('extractOnlyBtn');
+      btn.disabled = true;
+      showBanner('Reading math problem from image...', 'info');
+
+      const payload = {
+        contents: [{
+          role: 'user',
+          parts: [
+            { text: 'Extract and transcribe ONLY the math problem text/equation from this image clearly on a single plain line. Do not solve it and do not add extra commentary.' },
+            { inlineData: { mimeType: uploadedImage.mimeType, data: uploadedImage.base64 } }
+          ]
+        }]
+      };
+
+      const apiKey = "";
+      const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${apiKey}`;
+
+      try {
+        const res = await fetch(apiUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        const extracted = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+        if (!extracted) throw new Error('No text found');
+        document.getElementById('problemInput').value = extracted;
+        showBanner('Text extracted into the box! You can edit it or click "Scan & Solve".', 'success');
+      } catch (err) {
+        showBanner('Could not extract text right now. Check your connection or try "Scan & Solve".', 'error');
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function solveWithAI() {
+      const query = document.getElementById('problemInput').value.trim();
+      if (!query && !uploadedImage) {
+        showBanner('Please type a math problem, upload/capture a picture, or click one of the Quick Classroom Examples below.', 'error');
+        return;
+      }
+
+      stopAutoPlay();
+      const solveBtn = document.getElementById('solveBtn');
+      solveBtn.disabled = true;
+      showBanner(
+        uploadedImage
+          ? 'Reading image & solving step-by-step...'
+          : 'Teacher is preparing the step-by-step whiteboard solution...',
+        'info'
+      );
+
+      const systemInstruction = `You are a patient, clear classroom math teacher solving a problem on a whiteboard for Class 5th–8th students.
+CRITICAL: Every calculation step MUST be written downward on its own line (NEVER cramped inline).
+Return ONLY valid JSON matching the schema:
+- topic: short title (e.g. "Linear Equation", "BODMAS / Arithmetic", "Fractions")
+- question: cleanly formatted problem statement
+- steps: array of vertical lines. Each step has:
+    - lhs: left side expression (can be empty string "" when continuing an expression with "=")
+    - op: operator symbol such as "=", "⇒", or "" for the first line
+    - rhs: right side expression (the single calculation step)
+    - note: brief, friendly teacher explanation on the side (e.g. "Subtract 5 from both sides", "Take LCM of denominators")
+- answer: clear final answer string.`;
+
+      const userParts = [];
+      if (uploadedImage) {
+        userParts.push({
+          text: query
+            ? `Read the math problem from this image (with extra note: ${query}) and solve it downward step-by-step:`
+            : 'Read and transcribe the math problem from this image accurately, then solve it downward step-by-step:'
+        });
+        userParts.push({
+          inlineData: {
+            mimeType: uploadedImage.mimeType,
+            data: uploadedImage.base64
+          }
+        });
+      } else {
+        userParts.push({ text: `Solve this math problem downward step-by-step:\n${query}` });
+      }
+
+      const payload = {
+        systemInstruction: { parts: [{ text: systemInstruction }] },
+        contents: [{ role: 'user', parts: userParts }],
+        generationConfig: {
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: 'OBJECT',
+            properties: {
+              topic: { type: 'STRING' },
+              question: { type: 'STRING' },
+              steps: {
+                type: 'ARRAY',
+                items: {
+                  type: 'OBJECT',
+                  properties: {
+                    lhs: { type: 'STRING' },
+                    op: { type: 'STRING' },
+                    rhs: { type: 'STRING' },
+                    note: { type: 'STRING' }
+                  },
+                  required: ['lhs', 'op', 'rhs', 'note']
+                }
+              },
+              answer: { type: 'STRING' }
+            },
+            required: ['topic', 'question', 'steps', 'answer']
+          }
+        }
+      };
+
+      const apiKey = "";
+      const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${apiKey}`;
+
+      try {
+        const res = await fetch(apiUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (!rawText) throw new Error('Empty response from solver.');
+
+        const parsed = JSON.parse(rawText);
+        if (!parsed.steps || !Array.isArray(parsed.steps) || parsed.steps.length === 0) {
+          throw new Error('No steps returned.');
+        }
+
+        showBanner('Solution ready! Click "Next Step" or "Play Lesson" to reveal downward.', 'success');
+        renderSolution(parsed, true);
+      } catch (err) {
+        showBanner('Could not reach the AI solver right now. Try clicking any of the Quick Classroom Examples below (they work offline!).', 'error');
+      } finally {
+        solveBtn.disabled = false;
+      }
+    }
+
+    // Allow pressing Enter in the input box to solve
+    document.getElementById('problemInput').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') solveWithAI();
+    });
+
+    // Windows / Desktop keyboard shortcuts
+    window.addEventListener('keydown', (e) => {
+      const tag = document.activeElement?.tagName;
+      const isTyping = tag === 'INPUT' || tag === 'TEXTAREA';
+
+      if (e.ctrlKey && e.key === 'Enter') {
+        e.preventDefault();
+        solveWithAI();
+        return;
+      }
+
+      if (isTyping) return;
+
+      if (e.key === 'ArrowRight' || e.key === ' ') {
+        e.preventDefault();
+        revealNextStep();
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        prevStep();
+      }
+    });
+
+    // Allow pressing Enter (without Shift) in the input box to solve
+    document.getElementById('problemInput').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        solveWithAI();
+      }
+    });
+
+    // Load a friendly example on initial page load
+    window.addEventListener('DOMContentLoaded', () => {
+      loadExample('linear');
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,6 @@
+{
+  "name": "MathBoard Studio",
+  "description": "Classroom math whiteboard with clear explanations across every mathematics topic, downward step-by-step solutions, and interactive practice problems.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
