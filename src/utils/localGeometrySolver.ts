@@ -231,7 +231,7 @@ export function solveGeometryProblemLocally(q: string): MathSolution | null {
       },
       steps: [
         { lhs: 'a² + b²', op: '=', rhs: 'c²', note: 'Pythagorean theorem for a right triangle' },
-        { lhs: 'c²', op: '=', rhs: `${fmt(a)}² + ${fmt(b)}² = ${fmt(a * a)} + ${fmt(b * b)}`, note: 'Substitute both legs and square them' },
+        { lhs: 'c²', op: '=', rhs: `${fmt(a)}² + ${fmt(b)}² = ${fmt(a * a)} + ${fmt(b * b)}`, note: 'Put in both sides and square them' },
         { lhs: 'c²', op: '=', rhs: fmt(sumSq), note: 'Add the squares' },
         { lhs: 'c', op: '=', rhs: `√${fmt(sumSq)} = ${ans}`, note: 'Take the positive square root' },
       ],
@@ -261,7 +261,7 @@ export function solveGeometryProblemLocally(q: string): MathSolution | null {
       steps: [
         { lhs: 'Given', op: '', rhs: `Base b = ${fmt(b)} ${unit}, Height h = ${fmt(h)} ${unit}`, note: 'Identify base and height' },
         { lhs: 'Area', op: '=', rhs: '½ × b × h', note: 'Triangle area formula' },
-        { lhs: 'Area', op: '=', rhs: `0.5 × ${fmt(b)} × ${fmt(h)}`, note: 'Substitute values' },
+        { lhs: 'Area', op: '=', rhs: `0.5 × ${fmt(b)} × ${fmt(h)}`, note: 'Put in the numbers' },
         { lhs: 'Area', op: '=', rhs: ans, note: 'Final area with square units' },
       ],
       answer: ans,
@@ -307,7 +307,7 @@ export function solveGeometryProblemLocally(q: string): MathSolution | null {
       steps: [
         { lhs: 'Given', op: '', rhs: `Radius r = ${fmt(r)} ${unit}`, note: 'Half of a circle' },
         { lhs: 'Area', op: '=', rhs: '½πr²', note: 'Semicircle area formula (π ≈ 3.1416)' },
-        { lhs: 'Area', op: '=', rhs: `0.5 × 3.1416 × ${fmt(r * r)} = ${ans}`, note: 'Substitute radius and simplify' },
+        { lhs: 'Area', op: '=', rhs: `0.5 × 3.1416 × ${fmt(r * r)} = ${ans}`, note: 'Put in the radius and solve' },
       ],
       answer: ans,
     };
@@ -333,7 +333,7 @@ export function solveGeometryProblemLocally(q: string): MathSolution | null {
         steps: [
           { lhs: 'Given', op: '', rhs: circleDMatch ? `Diameter = ${fmt(r * 2)} ${unit} ⇒ Radius r = ${fmt(r)} ${unit}` : `Radius r = ${fmt(r)} ${unit}`, note: 'Identify circle radius' },
           { lhs: 'Circumference', op: '=', rhs: '2πr', note: 'Circumference formula (π ≈ 3.1416)' },
-          { lhs: 'Circumference', op: '=', rhs: `2 × 3.1416 × ${fmt(r)}`, note: 'Substitute radius' },
+          { lhs: 'Circumference', op: '=', rhs: `2 × 3.1416 × ${fmt(r)}`, note: 'Put in the radius' },
           { lhs: 'Circumference', op: '=', rhs: ans, note: 'Final circumference' },
         ],
         answer: ans,
@@ -374,7 +374,7 @@ export function solveGeometryProblemLocally(q: string): MathSolution | null {
         diagram,
         steps: [
           { lhs: 'Arc Length', op: '=', rhs: '(θ / 360°) × 2πr', note: 'Fraction of circumference' },
-          { lhs: 'Arc Length', op: '=', rhs: `(${fmt(theta)} / 360) × 2 × 3.1416 × ${fmt(r)}`, note: 'Substitute angle and radius' },
+          { lhs: 'Arc Length', op: '=', rhs: `(${fmt(theta)} / 360) × 2 × 3.1416 × ${fmt(r)}`, note: 'Put in the angle and radius' },
           { lhs: 'Arc Length', op: '=', rhs: ans, note: 'Final arc length' },
         ],
         answer: ans,
@@ -388,7 +388,7 @@ export function solveGeometryProblemLocally(q: string): MathSolution | null {
       diagram,
       steps: [
         { lhs: 'Sector Area', op: '=', rhs: '(θ / 360°) × πr²', note: 'Fraction of circle area' },
-        { lhs: 'Sector Area', op: '=', rhs: `(${fmt(theta)} / 360) × 3.1416 × ${fmt(r * r)}`, note: 'Substitute angle and radius' },
+        { lhs: 'Sector Area', op: '=', rhs: `(${fmt(theta)} / 360) × 3.1416 × ${fmt(r * r)}`, note: 'Put in the angle and radius' },
         { lhs: 'Sector Area', op: '=', rhs: ans, note: 'Final sector area' },
       ],
       answer: ans,
@@ -500,7 +500,7 @@ export function solveGeometryProblemLocally(q: string): MathSolution | null {
         diagram,
         steps: [
           { lhs: 'TSA', op: '=', rhs: '2πr(r + h)', note: 'Total surface area of cylinder' },
-          { lhs: 'TSA', op: '=', rhs: `2 × 3.1416 × ${fmt(r)} × (${fmt(r)} + ${fmt(h)}) = ${ans}`, note: 'Substitute radius and height' },
+          { lhs: 'TSA', op: '=', rhs: `2 × 3.1416 × ${fmt(r)} × (${fmt(r)} + ${fmt(h)}) = ${ans}`, note: 'Put in the radius and height' },
         ],
         answer: ans,
       };
@@ -514,7 +514,7 @@ export function solveGeometryProblemLocally(q: string): MathSolution | null {
       steps: [
         { lhs: 'Given', op: '', rhs: `r = ${fmt(r)} ${unit}, h = ${fmt(h)} ${unit}`, note: 'Cylinder radius and height' },
         { lhs: 'Volume', op: '=', rhs: 'πr²h', note: 'Base area × height' },
-        { lhs: 'Volume', op: '=', rhs: `3.1416 × ${fmt(r * r)} × ${fmt(h)} = ${ans}`, note: 'Substitute values' },
+        { lhs: 'Volume', op: '=', rhs: `3.1416 × ${fmt(r * r)} × ${fmt(h)} = ${ans}`, note: 'Put in the numbers' },
       ],
       answer: ans,
     };
@@ -542,7 +542,7 @@ export function solveGeometryProblemLocally(q: string): MathSolution | null {
       steps: [
         { lhs: 'Given', op: '', rhs: `r = ${fmt(r)} ${unit}, h = ${fmt(h)} ${unit}`, note: 'Cone radius and vertical height' },
         { lhs: 'Volume', op: '=', rhs: '(1/3)πr²h', note: 'One-third of matching cylinder' },
-        { lhs: 'Volume', op: '=', rhs: `(1/3) × 3.1416 × ${fmt(r * r)} × ${fmt(h)} = ${ans}`, note: 'Substitute and simplify' },
+        { lhs: 'Volume', op: '=', rhs: `(1/3) × 3.1416 × ${fmt(r * r)} × ${fmt(h)} = ${ans}`, note: 'Put in the numbers and solve' },
       ],
       answer: ans,
     };
@@ -564,7 +564,7 @@ export function solveGeometryProblemLocally(q: string): MathSolution | null {
         diagram,
         steps: [
           { lhs: 'Total SA', op: '=', rhs: '3πr²', note: 'Curved surface (2πr²) + flat base (πr²)' },
-          { lhs: 'Total SA', op: '=', rhs: `3 × 3.1416 × ${fmt(r * r)} = ${ans}`, note: 'Substitute radius' },
+          { lhs: 'Total SA', op: '=', rhs: `3 × 3.1416 × ${fmt(r * r)} = ${ans}`, note: 'Put in the radius' },
         ],
         answer: ans,
       };
@@ -577,7 +577,7 @@ export function solveGeometryProblemLocally(q: string): MathSolution | null {
       diagram,
       steps: [
         { lhs: 'Volume', op: '=', rhs: '(2/3)πr³', note: 'Half of a sphere volume' },
-        { lhs: 'Volume', op: '=', rhs: `(2/3) × 3.1416 × ${fmt(r * r * r)} = ${ans}`, note: 'Substitute radius' },
+        { lhs: 'Volume', op: '=', rhs: `(2/3) × 3.1416 × ${fmt(r * r * r)} = ${ans}`, note: 'Put in the radius' },
       ],
       answer: ans,
     };
@@ -598,7 +598,7 @@ export function solveGeometryProblemLocally(q: string): MathSolution | null {
         diagram,
         steps: [
           { lhs: 'SA', op: '=', rhs: '4πr²', note: 'Sphere surface area formula' },
-          { lhs: 'SA', op: '=', rhs: `4 × 3.1416 × ${fmt(r * r)} = ${ans}`, note: 'Substitute radius' },
+          { lhs: 'SA', op: '=', rhs: `4 × 3.1416 × ${fmt(r * r)} = ${ans}`, note: 'Put in the radius' },
         ],
         answer: ans,
       };
@@ -611,7 +611,7 @@ export function solveGeometryProblemLocally(q: string): MathSolution | null {
       diagram,
       steps: [
         { lhs: 'Volume', op: '=', rhs: '(4/3)πr³', note: 'Sphere volume formula' },
-        { lhs: 'Volume', op: '=', rhs: `(4/3) × 3.1416 × ${fmt(r * r * r)} = ${ans}`, note: 'Substitute radius' },
+        { lhs: 'Volume', op: '=', rhs: `(4/3) × 3.1416 × ${fmt(r * r * r)} = ${ans}`, note: 'Put in the radius' },
       ],
       answer: ans,
     };
@@ -692,7 +692,7 @@ export function solveGeometryProblemLocally(q: string): MathSolution | null {
         diagram,
         steps: [
           { lhs: 'd', op: '=', rhs: '√((x₂ - x₁)² + (y₂ - y₁)²)', note: 'Distance formula' },
-          { lhs: 'd', op: '=', rhs: `√(${fmt(dx)}² + ${fmt(dy)}²) = √${fmt(dx * dx + dy * dy)}`, note: 'Substitute Δx and Δy' },
+          { lhs: 'd', op: '=', rhs: `√(${fmt(dx)}² + ${fmt(dy)}²) = √${fmt(dx * dx + dy * dy)}`, note: 'Put in the x and y changes' },
           { lhs: 'd', op: '=', rhs: ans, note: 'Final distance' },
         ],
         answer: ans,
@@ -707,7 +707,7 @@ export function solveGeometryProblemLocally(q: string): MathSolution | null {
         diagram,
         steps: [
           { lhs: 'm', op: '=', rhs: '(y₂ - y₁) / (x₂ - x₁)', note: 'Rise over run formula' },
-          { lhs: 'm', op: '=', rhs: `(${fmt(y2)} - ${fmt(y1)}) / (${fmt(x2)} - ${fmt(x1)}) = ${fmt(dy)} / ${fmt(dx)}`, note: 'Substitute coordinates' },
+          { lhs: 'm', op: '=', rhs: `(${fmt(y2)} - ${fmt(y1)}) / (${fmt(x2)} - ${fmt(x1)}) = ${fmt(dy)} / ${fmt(dx)}`, note: 'Put in both points' },
           { lhs: 'm', op: '=', rhs: ans, note: 'Final slope' },
         ],
         answer: ans,

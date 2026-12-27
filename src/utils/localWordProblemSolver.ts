@@ -68,7 +68,7 @@ function solveSpeedDistanceTime(q: string): MathSolution | null {
       steps: [
         { lhs: 'Given', op: '', rhs: `Distance = ${fmt(d)} ${dUnit}, Time = ${fmt(t)} ${tUnit}`, note: 'Identify known values' },
         { lhs: 'Speed', op: '=', rhs: 'Distance ÷ Time', note: 'Use the average speed formula' },
-        { lhs: 'Speed', op: '=', rhs: `${fmt(d)} ÷ ${fmt(t)}`, note: 'Substitute distance and time' },
+        { lhs: 'Speed', op: '=', rhs: `${fmt(d)} ÷ ${fmt(t)}`, note: 'Put in distance and time' },
         { lhs: 'Speed', op: '=', rhs: ans, note: 'Final speed with units' },
       ],
       answer: ans,
@@ -97,7 +97,7 @@ function solveSpeedDistanceTime(q: string): MathSolution | null {
       steps: [
         { lhs: 'Given', op: '', rhs: `Speed = ${fmt(s)} ${sUnit}, Time = ${fmt(t)} ${rawT.startsWith('h') ? 'h' : 's'}`, note: 'Identify known values' },
         { lhs: 'Distance', op: '=', rhs: 'Speed × Time', note: 'Use the distance formula' },
-        { lhs: 'Distance', op: '=', rhs: `${fmt(s)} × ${fmt(t)}`, note: 'Substitute speed and time' },
+        { lhs: 'Distance', op: '=', rhs: `${fmt(s)} × ${fmt(t)}`, note: 'Put in speed and time' },
         { lhs: 'Distance', op: '=', rhs: ans, note: 'Final distance with units' },
       ],
       answer: ans,
@@ -228,7 +228,7 @@ function solveInterest(q: string): MathSolution | null {
       steps: [
         { lhs: 'Given', op: '', rhs: `P = ${formatMoney(p, q)}, R = ${fmt(r)}%, T = ${fmt(t)} years`, note: 'Identify principal, annual rate, and time' },
         { lhs: 'Amount (A)', op: '=', rhs: 'P × (1 + R/100)^T', note: 'Compound amount formula' },
-        { lhs: 'A', op: '=', rhs: `${fmt(p)} × (1 + ${fmt(r / 100)})^${fmt(t)} = ${formatMoney(amount, q)}`, note: 'Evaluate final amount' },
+        { lhs: 'A', op: '=', rhs: `${fmt(p)} × (1 + ${fmt(r / 100)})^${fmt(t)} = ${formatMoney(amount, q)}`, note: 'Work out the total amount' },
         { lhs: 'Compound Interest', op: '=', rhs: `${fmt(amount)} - ${fmt(p)} = ${ans}`, note: 'CI = A - P' },
       ],
       answer: ans,
@@ -243,7 +243,7 @@ function solveInterest(q: string): MathSolution | null {
     steps: [
       { lhs: 'Given', op: '', rhs: `P = ${formatMoney(p, q)}, R = ${fmt(r)}%, T = ${fmt(t)} years`, note: 'Identify principal, rate, and time' },
       { lhs: 'SI', op: '=', rhs: '(P × R × T) ÷ 100', note: 'Simple interest formula' },
-      { lhs: 'SI', op: '=', rhs: `(${fmt(p)} × ${fmt(r)} × ${fmt(t)}) ÷ 100`, note: 'Substitute given values' },
+      { lhs: 'SI', op: '=', rhs: `(${fmt(p)} × ${fmt(r)} × ${fmt(t)}) ÷ 100`, note: 'Put in the given numbers' },
       { lhs: 'SI', op: '=', rhs: ans, note: 'Final simple interest' },
     ],
     answer: ans,
@@ -375,7 +375,7 @@ function solveSimpleProbability(q: string): MathSolution | null {
       { lhs: 'Total outcomes', op: '=', rhs: `${c1} + ${c2} = ${total}`, note: 'Add all items together' },
       { lhs: `Favorable (${target})`, op: '=', rhs: String(fav), note: `Count of ${target} items` },
       { lhs: `P(${target})`, op: '=', rhs: `${fav} / ${total}`, note: 'Probability = Favorable ÷ Total' },
-      { lhs: `P(${target})`, op: '=', rhs: `${ans} (${fmt((fav / total) * 100)}%)`, note: 'Simplify fraction and show percent' },
+      { lhs: `P(${target})`, op: '=', rhs: `${ans} (${fmt((fav / total) * 100)}%)`, note: 'Make fraction simpler and show percent' },
     ],
     answer: ans,
   };

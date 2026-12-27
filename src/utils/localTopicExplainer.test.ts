@@ -62,3 +62,40 @@ test('looksLikeTopicQuery rejects equations, arithmetic, and word problems with 
   assert.equal(looksLikeTopicQuery('Binomial Theorem'), true);
   assert.equal(explainTopicLocally('Binomial Theorem'), null);
 });
+
+test('looksLikeTheoryLine and parseTheoryLineLocally extract definitions, formulas, and examples', async () => {
+  const { looksLikeTheoryLine, parseTheoryLineLocally } = await import('./localTopicExplainer.ts');
+  const { solveMathLocally } = await import('./localMathSolver.ts');
+
+  assert.equal(looksLikeTheoryLine('Definition: A prime number is a natural number greater than 1 with two factors.'), true);
+  assert.equal(looksLikeTheoryLine('Isosceles Triangle: A triangle that has two equal sides.'), true);
+  assert.equal(looksLikeTheoryLine('2x + 5 = 17'), false);
+  assert.equal(looksLikeTheoryLine('1. Solve 2x + 5 = 17'), false);
+
+  const primeDef = parseTheoryLineLocally('Definition: A prime number is a natural number greater than 1 with only two factors. e.g. 2, 3, 5, 7');
+  assert.ok(primeDef);
+  assert.equal(primeDef.kind, 'topic');
+  assert.match(primeDef.definition || '', /prime number/i);
+  assert.match(primeDef.explanation || '', /building blocks|evenly/i);
+  assert.match(primeDef.question, /2, 3, 5, 7/);
+
+  const customDef = parseTheoryLineLocally('Theorem: A straight angle always measures exactly 180 degrees.');
+  assert.ok(customDef);
+  assert.equal(customDef.kind, 'topic');
+  assert.match(customDef.definition || '', /180 degrees/);
+  assert.ok(customDef.steps.length >= 2);
+
+  const mixed = solveMathLocally([
+    'Exercise 1.1',
+    'Definition: A prime number is a number greater than 1 divisible only by 1 and itself.',
+    'Example: 2, 3, 5, 7, 11',
+    '1. Solve 2x + 5 = 17',
+  ].join('\n'));
+  assert.ok(mixed && mixed.length === 2);
+  assert.equal(mixed[0].kind, 'topic');
+  assert.equal(mixed[0].exercise, 'Exercise 1.1');
+  assert.match(mixed[0].question, /2, 3, 5, 7, 11/);
+  assert.equal(mixed[1].exercise, 'Exercise 1.1');
+  assert.equal(mixed[1].questionNumber, 'Q1');
+  assert.equal(mixed[1].answer, 'x = 6');
+});

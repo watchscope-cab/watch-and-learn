@@ -184,7 +184,7 @@ export function PracticePanel({
           />
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+        <div className="flex flex-wrap items-center justify-start gap-3 pt-0.5">
           {onLoadSolutions && allProblems.length > 1 ? (
             <button
               type="button"
@@ -208,7 +208,7 @@ export function PracticePanel({
           )}
 
           {progress.completed > 0 && (
-            <div className="flex items-center justify-end gap-2">
+            <div className="flex items-center justify-start gap-2">
               {confirmReset ? (
                 <>
                   <span className="text-[11px] text-slate-600">Reset topic progress?</span>
@@ -360,7 +360,7 @@ export function PracticePanel({
                 </div>
               )}
 
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <div className="flex flex-wrap items-center justify-start gap-3 pt-1">
                 <button
                   type="button"
                   onClick={() =>

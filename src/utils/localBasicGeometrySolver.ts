@@ -306,9 +306,9 @@ function solveCountingSegmentsOrAngles(q: string): MathSolution | null {
           },
         },
         steps: [
-          { lhs: 'Given', op: ':', rhs: `n = ${n} collinear points`, note: 'Every pair of points determines 1 unique segment' },
-          { lhs: 'Formula', op: '=', rhs: 'n(n - 1) / 2', note: 'Combination formula C(n, 2)' },
-          { lhs: 'Substitute', op: '=', rhs: `(${n} × ${n - 1}) / 2 = ${n * (n - 1)} / 2 = ${total}`, note: 'Compute total distinct segments' },
+          { lhs: 'Given', op: ':', rhs: `n = ${n} collinear points`, note: 'Every pair of points makes 1 line piece' },
+          { lhs: 'Formula', op: '=', rhs: 'n(n - 1) / 2', note: 'Count pairs formula' },
+          { lhs: 'Put in n', op: '=', rhs: `(${n} × ${n - 1}) / 2 = ${n * (n - 1)} / 2 = ${total}`, note: 'Find total different line pieces' },
           ...(pairs.length > 0 ? [{ lhs: 'Segments', op: ':', rhs: pairs.join(', '), note: 'All unique line segments' }] : []),
         ],
         answer: ans,
@@ -347,7 +347,7 @@ function solveCountingSegmentsOrAngles(q: string): MathSolution | null {
         steps: [
           { lhs: 'Given', op: ':', rhs: `k = ${k} rays meeting at vertex ${vertex}`, note: 'Any 2 rays form 1 angle at the vertex' },
           { lhs: 'Formula', op: '=', rhs: 'k(k - 1) / 2', note: 'Combination formula C(k, 2)' },
-          { lhs: 'Substitute', op: '=', rhs: `(${k} × ${k - 1}) / 2 = ${k * (k - 1)} / 2 = ${total}`, note: 'Total distinct angles formed' },
+          { lhs: 'Put in k', op: '=', rhs: `(${k} × ${k - 1}) / 2 = ${k * (k - 1)} / 2 = ${total}`, note: 'Total different angles made' },
         ],
         answer: ans,
       };

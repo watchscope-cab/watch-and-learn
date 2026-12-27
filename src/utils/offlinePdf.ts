@@ -51,14 +51,13 @@ export interface OfflinePdfResult {
 const MAX_OFFLINE_OCR_PDF_PAGES = 6;
 
 /**
- * Extracts text from a PDF file 100% offline using bundled PDF.js.
- * - Text-based PDFs extract cleanly and instantly across all pages.
- * - Scanned image-only PDFs automatically fall back to local offline OCR per page.
+ * Reads only the embedded selectable text layer from a PDF using PDF.js.
+ * Runs in milliseconds with no OCR or server upload.
  */
-export async function extractPdfTextOffline(
+export async function extractPdfTextLayerFast(
   file: File,
   onProgress?: (status: string) => void,
-): Promise<OfflinePdfResult> {
+): Promise<{ text: string; pageCount: number; pdf: import('pdfjs-dist').PDFDocumentProxy }> {
   const pdfjs = await import('pdfjs-dist');
   pdfjs.GlobalWorkerOptions.workerSrc = '/offline-ocr/pdf.worker.min.mjs';
 
@@ -67,10 +66,11 @@ export async function extractPdfTextOffline(
   const pdf = await loadingTask.promise;
   const pageCount = pdf.numPages;
 
-  // 1. Try fast native text-layer extraction across all pages
   const pageTexts: string[] = [];
   for (let p = 1; p <= pageCount; p++) {
-    onProgress?.(`Reading PDF page ${p}/${pageCount} offline...`);
+    if (pageCount > 1 && (p === 1 || p % 3 === 0 || p === pageCount)) {
+      onProgress?.(`Reading PDF page ${p}/${pageCount}...`);
+    }
     const page = await pdf.getPage(p);
     const content = await page.getTextContent();
     const items: PositionedPdfTextItem[] = [];
@@ -88,7 +88,24 @@ export async function extractPdfTextOffline(
     if (lineText) pageTexts.push(lineText);
   }
 
-  const combinedText = cleanOfflineOcrText(pageTexts.join('\n\n'));
+  return {
+    text: cleanOfflineOcrText(pageTexts.join('\n\n')),
+    pageCount,
+    pdf,
+  };
+}
+
+/**
+ * Extracts text from a PDF file 100% offline using bundled PDF.js.
+ * - Text-based PDFs extract cleanly and instantly across all pages.
+ * - Scanned image-only PDFs automatically fall back to local offline OCR per page.
+ */
+export async function extractPdfTextOffline(
+  file: File,
+  onProgress?: (status: string) => void,
+): Promise<OfflinePdfResult> {
+  // 1. Try fast native text-layer extraction across all pages
+  const { text: combinedText, pageCount, pdf } = await extractPdfTextLayerFast(file, onProgress);
   if (combinedText.length >= 12) {
     return { text: combinedText, pageCount, usedOcr: false };
   }

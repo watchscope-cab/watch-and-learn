@@ -1,10 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  MAX_UPLOAD_BYTES,
+  MAX_UPLOAD_MB,
   classifyDocumentFile,
+  isFileWithinUploadLimit,
   mergeExtractedTexts,
   relabelBatchProblems,
   formatDurationLabel,
+  runWithConcurrency,
 } from './documentBatch.ts';
 
 test('classifyDocumentFile recognizes text, docx, pdf, images, and rejects unsupported types', () => {
@@ -63,4 +67,35 @@ test('formatDurationLabel formats sub-200ms as instantly and seconds cleanly', (
   assert.equal(formatDurationLabel(45), 'instantly');
   assert.equal(formatDurationLabel(199), 'instantly');
   assert.equal(formatDurationLabel(1340), 'in 1.3s');
+});
+
+test('upload limit accepts files up to 100 MB and rejects larger files', () => {
+  assert.equal(MAX_UPLOAD_MB, 100);
+  assert.equal(MAX_UPLOAD_BYTES, 100 * 1024 * 1024);
+  assert.equal(isFileWithinUploadLimit(0), true);
+  assert.equal(isFileWithinUploadLimit(25 * 1024 * 1024), true);
+  assert.equal(isFileWithinUploadLimit(MAX_UPLOAD_BYTES), true);
+  assert.equal(isFileWithinUploadLimit(MAX_UPLOAD_BYTES + 1), false);
+  assert.equal(isFileWithinUploadLimit(-1), false);
+});
+
+test('runWithConcurrency preserves order, caps parallelism, and isolates failures', async () => {
+  let active = 0;
+  let maxActive = 0;
+  const settled = await runWithConcurrency([10, 20, 30, 40, 50], 2, async (item, idx) => {
+    active += 1;
+    maxActive = Math.max(maxActive, active);
+    await new Promise((resolve) => setTimeout(resolve, item === 20 ? 15 : 5));
+    active -= 1;
+    if (idx === 2) throw new Error('boom');
+    return item * 2;
+  });
+
+  assert.ok(maxActive <= 2);
+  assert.equal(settled.length, 5);
+  assert.deepEqual(settled[0], { status: 'fulfilled', value: 20 });
+  assert.deepEqual(settled[1], { status: 'fulfilled', value: 40 });
+  assert.equal(settled[2].status, 'rejected');
+  assert.deepEqual(settled[3], { status: 'fulfilled', value: 80 });
+  assert.deepEqual(settled[4], { status: 'fulfilled', value: 100 });
 });

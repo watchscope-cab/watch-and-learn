@@ -1,7 +1,7 @@
 export type BoardTheme = 'whiteboard' | 'chalkboard';
 export type BoardPattern = 'plain' | 'grid' | 'lined';
 export type BoardFontSize = 'sm' | 'md' | 'lg';
-export type WorkspaceTab = 'topics' | 'practice' | 'solver' | 'figures' | 'classroom';
+export type WorkspaceTab = 'home' | 'topics' | 'practice' | 'solver' | 'figures' | 'classroom';
 
 export type GeometryFigureCategory =
   | '2D Shapes'
@@ -68,6 +68,7 @@ export interface SolutionStep {
 }
 
 export interface MathSolution {
+  exercise?: string;
   questionNumber?: string;
   kind?: 'problem' | 'topic';
   topic: string;

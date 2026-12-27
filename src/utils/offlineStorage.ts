@@ -72,6 +72,7 @@ function getDefaultStorage(): StorageLike | null {
 }
 
 const VALID_TABS = new Set<WorkspaceTab>([
+  'home',
   'topics',
   'practice',
   'solver',
@@ -112,7 +113,7 @@ export function loadBoardSession(
     const activeTab: WorkspaceTab =
       parsed.activeTab && VALID_TABS.has(parsed.activeTab)
         ? parsed.activeTab
-        : 'topics';
+        : 'home';
     const selectedTopicId =
       typeof parsed.selectedTopicId === 'string' && parsed.selectedTopicId.trim()
         ? parsed.selectedTopicId.trim()

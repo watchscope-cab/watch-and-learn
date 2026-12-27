@@ -22,11 +22,11 @@ export default defineConfig(() => {
         ],
         manifest: {
           id: '/',
-          name: 'MathBoard Studio',
-          short_name: 'MathBoard',
+          name: 'Digi-MBS',
+          short_name: 'Digi-MBS',
           description:
             'Classroom math whiteboard with clear explanations across every math topic, step-by-step solutions, and practice problems.',
-          theme_color: '#1d4ed8',
+          theme_color: '#185abd',
           background_color: '#f8fafc',
           display: 'standalone',
           start_url: '/',

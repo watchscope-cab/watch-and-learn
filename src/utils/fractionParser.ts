@@ -109,10 +109,12 @@ const ABS_TERM_RE = /^(?:\|[^|]{1,16}\|)+$/;
 const FACTORIAL_RE = /^(?:\d+|[a-zA-Z])!$/;
 const MULTI_PAREN_RE = /^\([^()]+\)(?:\([^()]+\))+$/;
 const SIMPLE_POWER_SRC = `(?:\\^(?:\\([^()]{1,20}\\)|\\{[^{}]{1,20}\\}|[+\\-−]?(?:\\d+(?:\\.\\d+)?|[a-zA-Zπθ]))|[${SUP_CHARS}]+)`;
+const SUB_CHARS = '₀₁₂₃₄₅₆₇₈₉ₙᵢⱼₖₘᵣ';
 const SIMPLE_NUM_RE = new RegExp(`^-?\\d+(?:\\.\\d+)?(?:${SIMPLE_POWER_SRC})?$`);
-const SIMPLE_COEFF_VAR_RE = new RegExp(`^-?\\d+(?:\\.\\d+)?[a-zA-Zπθ](?:${SIMPLE_POWER_SRC})?$`);
-const SIMPLE_COEFF_MULTI_RE = /^-?\d+(?:\.\d+)?[a-zA-Zπθ]{1,3}$/;
-const SIMPLE_SINGLE_VAR_RE = new RegExp(`^-?(?:[a-zA-Zπθ]|[√∛∜](?:\\([^()]{1,24}\\)|[a-zA-Z0-9πθ]+))(?:${SIMPLE_POWER_SRC})?$`);
+const SIMPLE_COEFF_VAR_RE = new RegExp(`^-?\\d+(?:\\.\\d+)?[a-zA-Zπθ](?:[${SUB_CHARS}]+)?(?:${SIMPLE_POWER_SRC})?$`);
+const SIMPLE_COEFF_MULTI_RE = new RegExp(`^-?\\d+(?:\\.\\d+)?[a-zA-Zπθ]{1,3}(?:[${SUB_CHARS}]+)?$`);
+const SIMPLE_SINGLE_VAR_RE = new RegExp(`^-?(?:[a-zA-Zπθ]|[√∛∜](?:\\([^()]{1,24}\\)|[a-zA-Z0-9πθ]+))(?:[${SUB_CHARS}]+)?(?:${SIMPLE_POWER_SRC})?$`);
+const SUBSCRIPTED_LABEL_RE = new RegExp(`^[a-zA-Z]{2,8}[${SUB_CHARS}]+(?:${SIMPLE_POWER_SRC})?$`);
 const UNIT_NUM_RE = /^(?:km|m|cm|mm|ft|mi|kg|g|l|ml|rs)[²³]?$/i;
 const UNIT_DEN_RE = /^(?:h|hr|hrs|s|sec|min|day|kg|m|cm|l)[²³]?$/i;
 
@@ -144,6 +146,7 @@ function isSimpleMathTerm(term: string, isParenthesized: boolean): boolean {
   if (ABS_TERM_RE.test(t)) return true;
   if (FACTORIAL_RE.test(t)) return true;
   if (DIFFERENTIAL_RE.test(t)) return true;
+  if (SUBSCRIPTED_LABEL_RE.test(t)) return true;
   if (SIMPLE_COEFF_VAR_RE.test(t) && t.length <= 16) return true;
   if (SIMPLE_COEFF_MULTI_RE.test(t) && t.length <= 8) return true;
   if (SIMPLE_SINGLE_VAR_RE.test(t)) return true;

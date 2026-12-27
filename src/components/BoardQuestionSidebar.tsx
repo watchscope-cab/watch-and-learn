@@ -1,4 +1,5 @@
 import {
+  BookOpen,
   Check,
   CheckCircle2,
   Circle,
@@ -10,6 +11,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { MathText } from './MathText';
+import { groupByExercise, hasExerciseGroups } from '../utils/exerciseHelpers';
 import type { QuestionListFilter, QuestionListItem } from '../utils/mathEngine';
 
 interface BoardQuestionSidebarProps {
@@ -141,19 +143,21 @@ export function BoardQuestionSidebar({
                 : 'No questions on the board yet.'}
           </div>
         ) : (
-          items.map(({ index, problem: prob, solved }) => {
-            const isActive = !showAllQuestions && index === activeProblemIndex;
-            const label = prob.questionNumber || `Q${index + 1}`;
-            return (
-              <div
-                key={`side-q-${index}`}
-                data-testid={`sidebar-q-${index}`}
-                className={`p-2.5 transition-colors space-y-1.5 ${
-                  isActive
-                    ? 'bg-blue-50/80 border-l-4 border-l-blue-700'
-                    : 'hover:bg-slate-50 border-l-4 border-l-transparent'
-                }`}
-              >
+          (() => {
+            const groupedMode = hasExerciseGroups(items.map((it) => it.problem));
+            const renderRow = ({ index, problem: prob, solved }: QuestionListItem) => {
+              const isActive = !showAllQuestions && index === activeProblemIndex;
+              const label = prob.questionNumber || `Q${index + 1}`;
+              return (
+                <div
+                  key={`side-q-${index}`}
+                  data-testid={`sidebar-q-${index}`}
+                  className={`p-2.5 transition-colors space-y-1.5 ${
+                    isActive
+                      ? 'bg-blue-50/80 border-l-4 border-l-blue-700'
+                      : 'hover:bg-slate-50 border-l-4 border-l-transparent'
+                  }`}
+                >
                 <button
                   type="button"
                   onClick={() => onSelectQuestion(index)}
@@ -162,10 +166,14 @@ export function BoardQuestionSidebar({
                   <div className="flex items-center justify-between gap-1.5">
                     <span
                       className={`px-1.5 py-0.5 rounded text-[10px] font-bold text-white whitespace-nowrap ${
-                        solved ? 'bg-blue-700' : 'bg-amber-600'
+                        prob.kind === 'topic'
+                          ? 'bg-indigo-700'
+                          : solved
+                            ? 'bg-blue-700'
+                            : 'bg-amber-600'
                       }`}
                     >
-                      {label}
+                      {prob.kind === 'topic' ? `Def · ${label}` : label}
                     </span>
                     <span
                       className={`inline-flex items-center gap-1 text-[10px] font-semibold ${
@@ -226,8 +234,33 @@ export function BoardQuestionSidebar({
                   )}
                 </div>
               </div>
-            );
-          })
+              );
+            };
+
+            if (!groupedMode) {
+              return items.map((entry) => renderRow(entry));
+            }
+            const groups = groupByExercise(items, (entry) => entry.problem.exercise);
+            return groups.map((group) => (
+              <div key={group.key} className="divide-y divide-slate-100">
+                {group.exercise && (
+                  <div
+                    data-testid="sidebar-exercise-header"
+                    className="px-3 py-1.5 bg-blue-50 border-y border-blue-100 flex items-center justify-between gap-2 text-[11px] font-bold text-[#185abd] sticky top-0 z-10"
+                  >
+                    <span className="inline-flex items-center gap-1.5 truncate">
+                      <BookOpen className="w-3 h-3 shrink-0" aria-hidden="true" />
+                      <span className="truncate">{group.exercise}</span>
+                    </span>
+                    <span className="text-[10px] font-semibold text-blue-700/80 tabular-nums shrink-0">
+                      {group.entries.length} Q
+                    </span>
+                  </div>
+                )}
+                {group.entries.map((entry) => renderRow(entry))}
+              </div>
+            ));
+          })()
         )}
       </div>
 
@@ -237,7 +270,7 @@ export function BoardQuestionSidebar({
           <button
             type="button"
             onClick={onSolveAll}
-            disabled={unsolvedCount === 0 || solvingIdx !== null || solvingProgress !== null}
+            disabled={total === 0 || (unsolvedCount === 0 && showAllQuestions) || solvingIdx !== null || solvingProgress !== null}
             className="flex-1 px-2.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-semibold inline-flex items-center justify-center gap-1 disabled:opacity-40 whitespace-nowrap"
           >
             {solvingProgress ? (
@@ -250,7 +283,7 @@ export function BoardQuestionSidebar({
             ) : (
               <>
                 <Zap className="w-3 h-3" aria-hidden="true" />
-                <span>Solve All</span>
+                <span>Solve All Qs</span>
               </>
             )}
           </button>

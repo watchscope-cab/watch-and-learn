@@ -122,6 +122,11 @@ const SOLUTION_SCHEMA = {
       items: {
         type: 'object',
         properties: {
+          exercise: {
+            type: 'string',
+            description:
+              'Exact exercise or section heading if present in the file, e.g. "Exercise 1.1", "Exercise 2.3", "Practice Set 1.2", "Review Exercise", "Worksheet 1", "Section A". Empty string if none.',
+          },
           questionNumber: {
             type: 'string',
             description:
@@ -134,11 +139,11 @@ const SOLUTION_SCHEMA = {
           topic: { type: 'string' },
           definition: {
             type: 'string',
-            description: 'Clear 1-2 sentence textbook definition when kind is "topic". Empty string for normal problems.',
+            description: 'Short, very simple 1-2 sentence meaning in easy everyday words when kind is "topic". Empty string for normal problems.',
           },
           explanation: {
             type: 'string',
-            description: 'Plain-English explanation of how the topic works and key rules when kind is "topic". Empty string for normal problems.',
+            description: 'Very easy explanation using simple everyday words and short sentences (like explaining to a beginner) when kind is "topic". Empty string for normal problems.',
           },
           keyFormula: {
             type: 'string',
@@ -158,7 +163,10 @@ const SOLUTION_SCHEMA = {
                 lhs: { type: 'string' },
                 op: { type: 'string' },
                 rhs: { type: 'string' },
-                note: { type: 'string' },
+                note: {
+                  type: 'string',
+                  description: 'Very short reason using simple, everyday words (no hard jargon).',
+                },
               },
               required: ['lhs', 'op', 'rhs', 'note'],
             },
@@ -202,7 +210,10 @@ const PRACTICE_SCHEMA = {
                     lhs: { type: 'string' },
                     op: { type: 'string' },
                     rhs: { type: 'string' },
-                    note: { type: 'string' },
+                    note: {
+                      type: 'string',
+                      description: 'Very short reason using simple, everyday words.',
+                    },
                   },
                   required: ['lhs', 'op', 'rhs', 'note'],
                 },
@@ -254,19 +265,21 @@ async function callWithFastFallback<T>(
 ): Promise<T> {
   const liteThinking: 'minimal' | 'low' = preferLowThinkingForLite ? 'low' : 'minimal';
   const liteOpts: InteractionRequestOptions = {
-    timeout: preferLowThinkingForLite ? 18000 : 8500,
+    timeout: preferLowThinkingForLite ? 20000 : 15000,
     maxRetries: 0,
   };
 
-  // Primary fast route: gemini-3.5-flash-lite with fail-fast timeout (no 26s SDK backoff stalls)
+  // Primary fast route: gemini-3.5-flash-lite with fail-fast timeout (avoid double-waiting after a timeout)
   let lastErr: unknown;
   for (let attempt = 0; attempt < 2; attempt++) {
+    const attemptStartedAt = Date.now();
     try {
       return await run('gemini-3.5-flash-lite', liteThinking, liteOpts);
     } catch (err) {
       lastErr = err;
       const msg = err instanceof Error ? err.message : String(err);
-      if (attempt === 0 && isHighDemandError(msg) && !isQuotaError(msg)) {
+      const elapsed = Date.now() - attemptStartedAt;
+      if (attempt === 0 && elapsed < 4000 && isHighDemandError(msg) && !isQuotaError(msg)) {
         await sleep(FAST_RETRY_DELAY_MS);
         continue;
       }
@@ -292,7 +305,7 @@ async function callWithFastFallback<T>(
   // Secondary fallback: gemini-4-hydrogen with strict timeout & cooldown circuit breaker on 429
   try {
     return await run('gemini-4-hydrogen', 'low', {
-      timeout: preferLowThinkingForLite ? 20000 : 10000,
+      timeout: preferLowThinkingForLite ? 24000 : 18000,
       maxRetries: 0,
     });
   } catch (hydroErr) {
@@ -367,7 +380,9 @@ function sanitizeSolvedProblems(rawProblems: unknown[]) {
         : undefined;
     const kind =
       p.kind === 'topic' || Boolean(definition || explanation) ? 'topic' : 'problem';
+    const exercise = cleanBoardText(p.exercise);
     return {
+      ...(exercise ? { exercise } : {}),
       questionNumber: cleanBoardText(p.questionNumber) || undefined,
       kind,
       topic: cleanBoardText(p.topic) || 'Mathematics',
@@ -384,7 +399,7 @@ function sanitizeSolvedProblems(rawProblems: unknown[]) {
 
 async function createServer() {
   const app = express();
-  app.use(express.json({ limit: '35mb' }));
+  app.use(express.json({ limit: '150mb' }));
   app.use(
     (
       err: unknown,
@@ -399,7 +414,7 @@ async function createServer() {
         (err as { type?: string }).type === 'entity.too.large'
       ) {
         res.status(413).json({
-          error: 'This scan is too large for a single upload. Please upload a smaller PDF or crop the photo.',
+          error: 'This upload is too large (maximum file size is 100 MB). Please upload a smaller file.',
         });
         return;
       }
@@ -520,16 +535,18 @@ async function createServer() {
               ai.interactions.create(
                 {
                   model,
-                  system_instruction: `You are a fast, accurate mathematical OCR specialist reading PDFs, typed sheets, and blurry/dim/handwritten photos.
+                  system_instruction: `You are a fast, accurate mathematical OCR specialist reading PDFs, typed sheets, textbooks, and blurry/dim/handwritten photos.
 RULES:
-1. Read EVERY page and line. Put each question or sub-part on its own line starting with its label (e.g. "Q1(a): ...", "Q2: ...").
-2. Carefully check signs, decimals, fractions "(a)/(b)", exponents "x^2", "×" vs "x", and "+" vs "÷".
-3. Output ONLY the clean transcribed math problems—no solving or commentary.`,
+1. Read EVERY page and line. Preserve exercise/section headings on their own line (e.g. "Exercise 1.1", "Exercise 2.3", "Practice Set 1.2", "Review Exercise", "Worksheet 1", "Section A").
+2. ALSO transcribe theoretical content verbatim on its own line with clear labels (e.g. "Definition: ...", "Theorem: ...", "Rule: ...", "Property: ...", "Formula: ...", "Example: ..."). Do NOT skip definitions or theory!
+3. Put each question or sub-part on its own line starting with its label (e.g. "Q1(a): ...", "Q2: ...").
+4. Carefully check signs, decimals, fractions "(a)/(b)", exponents "x^2", "×" vs "x", and "+" vs "÷".
+5. Output ONLY the clean transcribed headings, definitions/theory, examples, and math problems—no solving or commentary.`,
                   input: [
                     contentBlock,
                     {
                       type: 'text',
-                      text: 'Transcribe every math question and sub-part across all pages accurately, one per line with labels.',
+                      text: 'Transcribe every exercise heading, definition/theorem/rule/formula, math question, and sub-part across all pages in exact order—one per line with labels.',
                     },
                   ],
                   generation_config: { thinking_level: thinkingLevel },
@@ -537,7 +554,7 @@ RULES:
                 },
                 reqOptions,
               ),
-            true,
+            false,
           );
 
           const extracted = interaction.output_text?.trim();
@@ -643,32 +660,33 @@ COVER ALL WORD PROBLEM TYPES:
 - Calculus & advanced math: optimization (max/min), related rates, kinematics, growth/decay, area under curves, matrices/vectors
 RULES:
 1. For blurry, faint, shadowed, or tilted scans/PDFs, carefully verify digits, signs, decimals, fractions, exponents, and units before solving. Put the full question in "question".
-2. NEVER skip, omit, merge, or abbreviate any question or sub-part. Solve EVERY single question and sub-part (e.g. Q1(a), Q1(b), Q2, Q3...) across all pages in exact numerical order as separate items in "problems" with exact "questionNumber".
+2. NEVER skip, omit, merge, or abbreviate any exercise, question, or sub-part. Solve EXERCISE-WISE and QUESTION-WISE in exact file order: set "exercise" to the exact heading above each group (e.g. "Exercise 1.1", "Exercise 2.3", "Section A", "Review Exercise"; "" if no heading exists) and set "questionNumber" to the exact label (e.g. "Q1", "Q1(a)", "Q1(b)", "Q2", "Q3(i)"). Keep every question and sub-part as a separate item in "problems".
 3. For word problems, ALWAYS start by defining variables / listing Given values, then state the Formula or Equation, then solve step-by-step downward, then verify and state the final answer WITH exact units (e.g. "60 km/h", "$24", "Sam = 10 years, Maria = 24 years", "24 cm²").
 4. Write steps downward one line each:
 - lhs: left side ("" when simplifying an expression)
 - op: "=" for equations/equalities; "" only when lhs is ""
 - rhs: right side for that step
-- note: concise student-friendly reason
-5. Use clean symbols (×, ÷, √, /, ², ³, π, °), never raw LaTeX like \\frac or \\times. Set "topic" to the exact math branch (e.g. "Age Word Problem", "Work & Time", "Compound Interest").
-6. TOPIC NAME MODE: If the user simply types the name of a mathematics topic (e.g. "Binomial Theorem", "Matrices", "Bayes Theorem", "Conic Sections", "Complex Numbers") OR asks to define/explain a topic (e.g. "define probability", "what is trigonometry", "explain logarithms with example"), return ONE item with:
+- note: short reason in very simple, everyday words (for example: "Put in the numbers", "Add both sides", "Divide by 2", "Work out the power", "Flip the second fraction", "Cancel the same numbers"). Avoid hard words like "transpose", "evaluate", "substitute", "compute", "consequently", or "hence".
+5. Write ALL math in crisp textbook notation using clean Unicode symbols (×, ÷, −, √, ∛, /, ², ³, π, θ, α, β, °, ±, ≤, ≥, ≠, ≈, ⇒, ∴, ∵, ∞), geometry symbols (△ABC, ∠ABC, ⊥, ∥, ≅, ∼), limits (lim(x→0) [sin(x)/x]), integrals (∫₀² 3x² dx, [x³]₀²), derivatives (dy/dx, d²y/dx², f'(x)), summations (∑_{i=1}^{n}), and subscripts (a₁, x₂, log₁₀). Use standard LaTeX commands only if needed (e.g. \\overline{AB}, \\vec{a}, \\hat{i}). Set "topic" to the exact math branch (e.g. "Trigonometry", "Geometry", "Calculus — Integration", "Limits").
+6. ALWAYS use simple, easy words in every explanation, definition, and step note—write like a kind teacher talking to a student so anyone can understand it on the first read. Use short sentences and everyday words.
+7. THEORY, DEFINITIONS & CONCEPTS (FROM TEXT OR UPLOADED FILES): Whenever the input or uploaded PDF/image/Word file contains theoretical content (definitions, theorems, rules, properties, formulas, types, concepts, notes) OR the user enters a topic name / asks to define or explain a topic (e.g. "Binomial Theorem", "define probability", "what is a rational number"), extract EACH theoretical item as its own entry in "problems" with:
    - kind: "topic"
-   - topic: clean textbook title of the topic
-   - definition: clear 1-2 sentence textbook definition
-   - explanation: plain-English explanation of how it works, key rules, and when to use it (2-4 sentences)
+   - exercise: matching section/exercise heading if present (e.g. "Exercise 1.1", "Section A", "" if none)
+   - questionNumber: short label (e.g. "Def 1", "Theorem 1", "Q1" as written in the file)
+   - topic: clean textbook title of the concept (e.g. "Prime Numbers", "Pythagoras Theorem")
+   - definition: short, simple 1-2 sentence meaning in very easy words
+   - explanation: very easy explanation using simple everyday words and 2-3 short sentences showing how to remember and use it
    - keyFormula: main formula or rule using clean symbols (e.g. "(a + b)² = a² + 2ab + b²", "SI = (P × R × T) / 100")
-   - question: a clear, student-friendly worked example problem for that topic
-   - steps: complete downward step-by-step solution to that example
+   - question: an EASY, concrete worked example illustrating the definition (use the file's example if given, otherwise create a very simple example)
+   - steps: complete downward easy step-by-step walkthrough of that example with simple-word notes
    - answer: exact final answer of that example.
-7. GEOMETRY FIGURES: Whenever a problem or topic involves a geometric shape, solid, angle, basic geometric figure, clock angle, compass turn, ruler segment construction, collinear points, rays from a vertex, or wheel spokes, set "diagramType" to the exact matching figure ID (e.g. "right-triangle", "cylinder", "cone", "sphere", "parallelogram", "trapezoid", "rhombus", "sector", "cube", "cuboid", "square-pyramid", "parallel-transversal", "coordinate-plane", "angle-measure", "clock-angle", "compass-rose", "ruler-segment", "point-line-ray", "points-on-line", "rays-vertex", "spoked-wheel"). Also cover ALL Basic Geometric Figures questions: point/line/ray/segment/plane definitions, endpoints, collinear/coplanar, vertical/horizontal/oblique, clock angles, compass direction turns, counting segments n(n-1)/2, counting angles k(k-1)/2, wheel spokes 360°/n, protractor/ruler constructions, and angle classification.`;
+8. GEOMETRY FIGURES: Whenever a problem or topic involves a geometric shape, solid, angle, basic geometric figure, clock angle, compass turn, ruler segment construction, collinear points, rays from a vertex, or wheel spokes, set "diagramType" to the exact matching figure ID (e.g. "right-triangle", "cylinder", "cone", "sphere", "parallelogram", "trapezoid", "rhombus", "sector", "cube", "cuboid", "square-pyramid", "parallel-transversal", "coordinate-plane", "angle-measure", "clock-angle", "compass-rose", "ruler-segment", "point-line-ray", "points-on-line", "rays-vertex", "spoked-wheel"). Also cover ALL Basic Geometric Figures questions: point/line/ray/segment/plane definitions, endpoints, collinear/coplanar, vertical/horizontal/oblique, clock angles, compass direction turns, counting segments n(n-1)/2, counting angles k(k-1)/2, wheel spokes 360°/n, protractor/ruler constructions, and angle classification.`;
 
       const isTopicRequest =
         docList.length === 0 &&
-        !/[=+×÷*/^√<>≤≥%$]/.test(trimmed) &&
-        !/\d/.test(trimmed) &&
         !/[\r\n]/.test(trimmed) &&
-        (trimmed.split(/\s+/).length <= 6 ||
-          /\b(define|definition|what is|what are|explain|meaning of|concept of|describe)\b/i.test(trimmed));
+        ((!/[=+×÷*/^√<>≤≥%$]/.test(trimmed) && !/\d/.test(trimmed) && trimmed.split(/\s+/).length <= 6) ||
+          /\b(define|definition|def\.?|what is|what are|explain|meaning of|concept of|describe|theorem|propert(?:y|ies)|types of|difference between|formula for)\b/i.test(trimmed));
 
       const isWordProblem =
         isTopicRequest ||
@@ -721,8 +739,8 @@ RULES:
       const executeSolve = async (): Promise<SolvePayload> => {
         if (docList.length === 0) {
           const promptText = isTopicRequest
-            ? `The user entered a mathematics topic name or asked for a concept explanation:\n"${trimmed}"\n\nReturn ONE item with kind: "topic" including a clear textbook "definition", plain-English "explanation", "keyFormula", a concrete worked example in "question", complete step-by-step downward "steps", and final "answer".`
-            : `Solve ALL math problem(s), word problems, and sub-parts below step-by-step without skipping a single one. List every question with Given values, formula/equation setup, downward steps, and exact units. One item per question/part in "problems" with exact "questionNumber":\n${trimmed}`;
+            ? `The user entered a mathematics topic name or asked for a concept explanation:\n"${trimmed}"\n\nReturn ONE item with kind: "topic" including a simple "definition", an easy "explanation" written in simple everyday words, "keyFormula", a simple worked example in "question", complete step-by-step downward "steps" with simple-word notes, and final "answer".`
+            : `Solve ALL math problem(s), word problems, and sub-parts below step-by-step without skipping a single one. Use simple, easy everyday words in every step note. List every question with Given values, formula/equation setup, downward steps, and exact units. One item per question/part in "problems" with exact "questionNumber":\n${trimmed}`;
           const problems = await runSolveCall(
             [
               {
@@ -747,8 +765,8 @@ RULES:
 
             const noteText =
               docList.length === 1 && trimmed
-                ? `Inspect all pages of this math photo/PDF (note: ${trimmed}). Transcribe and solve every question and sub-part step-by-step as separate items in "problems" with exact "questionNumber" labels.`
-                : `Inspect all pages of ${doc.fileName || `document ${idx + 1}`}. Transcribe and solve every question and sub-part step-by-step as separate items in "problems" with exact "questionNumber" labels.`;
+                ? `Inspect all pages of this math photo/PDF (note: ${trimmed}). Solve EXERCISE-WISE and QUESTION-WISE: extract EVERY theoretical item (definition, theorem, rule, property, formula) as kind: "topic" with an explanation in very simple everyday words + simple worked example, AND solve every question and sub-part step-by-step using simple everyday words in every step note, as separate items in "problems" with exact "exercise" heading and "questionNumber" labels.`
+                : `Inspect all pages of ${doc.fileName || `document ${idx + 1}`}. Solve EXERCISE-WISE and QUESTION-WISE: extract EVERY theoretical item (definition, theorem, rule, property, formula) as kind: "topic" with an explanation in very simple everyday words + simple worked example, AND solve every question and sub-part step-by-step using simple everyday words in every step note, as separate items in "problems" with exact "exercise" heading and "questionNumber" labels.`;
 
             const perDocKey = `d:${hashKey(`${docList.length === 1 ? normQuery : ''}|${doc.mimeType}:${hashKey(doc.base64)}`)}`;
             const cachedDoc = solveCache.get(perDocKey);
@@ -849,8 +867,8 @@ RULES:
 Each problem must have:
 - a clear single-question prompt whose answer is concise and checkable (a number, simplified fraction, algebraic expression, or short pair)
 - acceptedAnswers array containing equivalent valid string formats (e.g. ["7", "x = 7"] or ["0.75", "3/4"])
-- a helpful 1-sentence hint
-- a complete vertical step-by-step whiteboard solution (lhs, op, rhs, note) and final answer.`,
+- a helpful 1-sentence hint in simple, everyday words
+- a complete vertical step-by-step whiteboard solution (lhs, op, rhs, note) using simple, everyday words in every note, and final answer.`,
               input: `Create 3 fresh practice problems for: ${topicTitle}. Concept summary: ${coreIdea || topicTitle}.`,
               generation_config: { thinking_level: thinkingLevel },
               store: false,

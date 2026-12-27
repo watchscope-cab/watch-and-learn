@@ -10,6 +10,7 @@ import {
   isSolutionSolved,
   partitionQuestionList,
   filterQuestionList,
+  getSolvedProblems,
   buildWordDocumentHtml,
   validateSolveInput,
   parseUnsolvedQuestionList,
@@ -180,6 +181,11 @@ test('formatAnswerKeyList creates a numbered summary list with solved and unsolv
   assert.equal(filterQuestionList(part.items, 'solved').length, 1);
   assert.equal(filterQuestionList(part.items, 'unsolved').length, 2);
   assert.equal(filterQuestionList(part.items, 'all').length, 3);
+
+  const solvedOnly = getSolvedProblems(items, hiddenSet);
+  assert.equal(solvedOnly.length, 1);
+  assert.equal(solvedOnly[0].questionNumber, 'Q1(a)');
+  assert.equal(getSolvedProblems(items).length, 2);
 
   const listHidden = formatAnswerKeyList(items, 'worksheet.pdf', hiddenSet);
   assert.match(listHidden, /2\. Q1\(b\): 180 km in 3 hours  ->  \[Unsolved\]/);

@@ -2,6 +2,9 @@ import type { MathSolution, PracticeProblem } from '../types/math';
 import { formatBookishExponentsHtml, parseBookishExponents } from './exponentParser';
 import { parseBookishFractions } from './fractionParser';
 import { parseBookishRadicals } from './radicalParser';
+import { parseBookMath, parseBookSubscripts } from './bookMathParser';
+import { detectExerciseHeading, groupByExercise, hasExerciseGroups } from './exerciseHelpers.ts';
+import { looksLikeTheoryLine } from './localTopicExplainer.ts';
 
 export function escapeHtml(str: unknown): string {
   return String(str ?? '')
@@ -153,8 +156,15 @@ export function ensureQuestionNumbers(solutions: MathSolution[]): MathSolution[]
 
 export function formatSolutionPlainText(solutions: MathSolution[]): string {
   const lines: string[] = [];
+  let lastExercise = '';
   solutions.forEach((prob, idx) => {
-    if (idx > 0) {
+    const exercise = (prob.exercise || '').trim();
+    if (exercise && exercise !== lastExercise) {
+      if (lines.length > 0) lines.push('');
+      lines.push(`=== ${exercise} ===`);
+      lines.push('');
+      lastExercise = exercise;
+    } else if (idx > 0) {
       lines.push('');
       lines.push('----------------------------------------');
       lines.push('');
@@ -194,7 +204,7 @@ export interface QuestionListItem {
 
 export function isSolutionSolved(
   prob: MathSolution,
-  unsolvedIndices?: Set<number>,
+  unsolvedIndices?: ReadonlySet<number>,
   index?: number,
 ): boolean {
   if (unsolvedIndices && index !== undefined && unsolvedIndices.has(index)) {
@@ -205,7 +215,7 @@ export function isSolutionSolved(
 
 export function partitionQuestionList(
   problems: MathSolution[],
-  unsolvedIndices?: Set<number>,
+  unsolvedIndices?: ReadonlySet<number>,
 ): {
   total: number;
   solvedCount: number;
@@ -237,6 +247,15 @@ export function filterQuestionList(
   return items;
 }
 
+export function getSolvedProblems(
+  problems: MathSolution[],
+  unsolvedIndices?: ReadonlySet<number>,
+): MathSolution[] {
+  return problems.filter((problem, index) =>
+    isSolutionSolved(problem, unsolvedIndices, index),
+  );
+}
+
 export function formatAnswerKeyList(
   solutions: MathSolution[],
   sourceLabel?: string | null,
@@ -249,6 +268,22 @@ export function formatAnswerKeyList(
     : 'Question List';
   lines.push(`${baseTitle} (${solutions.length} total · ${solvedCount} solved · ${unsolvedCount} unsolved)`);
   lines.push('');
+  if (hasExerciseGroups(solutions)) {
+    const grouped = groupByExercise(items, (entry) => entry.problem.exercise);
+    grouped.forEach((group, gIdx) => {
+      if (gIdx > 0) lines.push('');
+      if (group.exercise) {
+        lines.push(`[${group.exercise}]`);
+      }
+      group.entries.forEach(({ index, problem: prob, solved }) => {
+        const label = (prob.questionNumber || `Q${index + 1}`).trim();
+        const qText = (prob.question || '').replace(/\s+/g, ' ').trim();
+        const ans = solved ? (prob.answer || '').trim() : '[Unsolved]';
+        lines.push(`  ${label}: ${qText}  ->  ${ans}`);
+      });
+    });
+    return lines.join('\n');
+  }
   items.forEach(({ index, problem: prob, solved }) => {
     const label = (prob.questionNumber || `Q${index + 1}`).trim();
     const qText = (prob.question || '').replace(/\s+/g, ' ').trim();
@@ -303,23 +338,42 @@ function formatBookishExponentsSegmentHtml(value: string, depth: number): string
     .join('');
 }
 
+function formatBookishSubscriptsAndExponentsHtml(value: string, depth: number): string {
+  const subParts = parseBookSubscripts(value);
+  if (!subParts.some((sp) => sp.type === 'sub' || sp.type === 'scriptPair')) {
+    return formatBookishExponentsSegmentHtml(value, depth);
+  }
+  return subParts
+    .map((sp) => {
+      if (sp.type === 'text') return formatBookishExponentsSegmentHtml(sp.value, depth);
+      if (sp.type === 'sub') {
+        return `<sub style="font-size:68%; vertical-align:sub; line-height:0;">${escapeHtml(sp.value)}</sub>`;
+      }
+      if (sp.type === 'scriptPair') {
+        return `<span style="display:inline-table; vertical-align:middle; text-align:left; font-size:68%; line-height:0.95; margin:0 1px;"><span style="display:table-row;"><span style="display:table-cell;">${escapeHtml(sp.sup)}</span></span><span style="display:table-row;"><span style="display:table-cell;">${escapeHtml(sp.sub)}</span></span></span>`;
+      }
+      return '';
+    })
+    .join('');
+}
+
 function formatBookishRadicalsAndExponentsHtml(value: string, depth: number): string {
-  if (depth < 3 && /[√∛∜]|(?:sqrt|cbrt)\s*\(/i.test(value)) {
+  if (depth < 4 && /[√∛∜]|(?:sqrt|cbrt)\s*\(/i.test(value)) {
     const radParts = parseBookishRadicals(value);
     if (radParts.some((rp) => rp.type === 'radical')) {
       return radParts
         .map((rp) =>
           rp.type === 'text'
-            ? formatBookishExponentsSegmentHtml(rp.value, depth)
+            ? formatBookishSubscriptsAndExponentsHtml(rp.value, depth)
             : renderWordRadicalHtml(rp.index, rp.radicand, depth),
         )
         .join('');
     }
   }
-  return formatBookishExponentsSegmentHtml(value, depth);
+  return formatBookishSubscriptsAndExponentsHtml(value, depth);
 }
 
-function formatBookishMathHtmlInternal(raw: string, depth: number): string {
+function formatWordFractionsAndBelow(raw: string, depth: number): string {
   const parts = parseBookishFractions(raw);
   if (parts.length === 0) return '';
 
@@ -333,9 +387,68 @@ function formatBookishMathHtmlInternal(raw: string, depth: number): string {
     .join('');
 }
 
+function formatBookishMathHtmlInternal(raw: string, depth: number): string {
+  if (!raw) return '';
+  if (depth >= 4) return formatWordFractionsAndBelow(raw, depth);
+
+  const nodes = parseBookMath(raw);
+  if (nodes.length === 0) return '';
+
+  return nodes
+    .map((node) => {
+      switch (node.type) {
+        case 'text':
+          return formatWordFractionsAndBelow(node.value, depth);
+        case 'fraction':
+          return renderWordFractionHtml(node.num, node.den, depth > 0, depth);
+        case 'radical':
+          return renderWordRadicalHtml(node.index, node.radicand, depth);
+        case 'limit':
+          return `<span style="display:inline-table; vertical-align:middle; text-align:center; border-collapse:collapse; margin:0 3px; line-height:1.05; font-family:Cambria Math, Georgia, serif;"><span style="display:table-row;"><span style="display:table-cell; font-size:100%;">${escapeHtml(node.operator)}</span></span><span style="display:table-row;"><span style="display:table-cell; font-size:66%; white-space:nowrap;">${formatBookishMathHtmlInternal(node.sub, depth + 1)}</span></span></span>`;
+        case 'integral': {
+          const sym =
+            node.kind === 'oint'
+              ? '&#8750;'
+              : node.kind === 'iiint'
+                ? '&#8749;'
+                : node.kind === 'iint'
+                  ? '&#8748;'
+                  : '&#8747;';
+          if (!node.lower && !node.upper) {
+            return `<span style="font-size:150%; vertical-align:middle; margin:0 2px; font-family:Cambria Math, Georgia, serif;">${sym}</span>`;
+          }
+          return `<span style="display:inline-table; vertical-align:middle; margin:0 2px; line-height:1; font-family:Cambria Math, Georgia, serif;"><span style="display:table-row;"><span style="display:table-cell; vertical-align:middle; font-size:165%; padding-right:1px;" rowspan="2">${sym}</span><span style="display:table-cell; font-size:64%; vertical-align:top; white-space:nowrap;">${node.upper ? formatBookishMathHtmlInternal(node.upper, depth + 1) : '&nbsp;'}</span></span><span style="display:table-row;"><span style="display:table-cell; font-size:64%; vertical-align:bottom; white-space:nowrap;">${node.lower ? formatBookishMathHtmlInternal(node.lower, depth + 1) : '&nbsp;'}</span></span></span>`;
+        }
+        case 'bigop':
+          return `<span style="display:inline-table; vertical-align:middle; text-align:center; border-collapse:collapse; margin:0 3px; line-height:1; font-family:Cambria Math, Georgia, serif;">${node.upper ? `<span style="display:table-row;"><span style="display:table-cell; font-size:64%; white-space:nowrap;">${formatBookishMathHtmlInternal(node.upper, depth + 1)}</span></span>` : ''}<span style="display:table-row;"><span style="display:table-cell; font-size:145%;">${escapeHtml(node.symbol)}</span></span>${node.lower ? `<span style="display:table-row;"><span style="display:table-cell; font-size:64%; white-space:nowrap;">${formatBookishMathHtmlInternal(node.lower, depth + 1)}</span></span>` : ''}</span>`;
+        case 'evalBracket':
+          return `<span style="white-space:nowrap; font-family:Cambria Math, Georgia, serif;">[${formatBookishMathHtmlInternal(node.inner, depth + 1)}]<span style="display:inline-table; vertical-align:middle; font-size:64%; line-height:0.95; margin-left:1px;"><span style="display:table-row;"><span style="display:table-cell;">${node.upper ? formatBookishMathHtmlInternal(node.upper, depth + 1) : '&nbsp;'}</span></span><span style="display:table-row;"><span style="display:table-cell;">${node.lower ? formatBookishMathHtmlInternal(node.lower, depth + 1) : '&nbsp;'}</span></span></span></span>`;
+        case 'over': {
+          const inner = formatBookishMathHtmlInternal(node.content, depth + 1);
+          if (node.style === 'bar') {
+            return `<span style="border-top:1.2px solid currentColor; padding:0 1px; display:inline-block; line-height:1.08;">${inner}</span>`;
+          }
+          if (node.style === 'hat') {
+            return `<span style="display:inline-table; vertical-align:baseline; text-align:center; line-height:0.75;"><span style="display:table-row;"><span style="display:table-cell; font-size:70%;">&#770;</span></span><span style="display:table-row;"><span style="display:table-cell;">${inner}</span></span></span>`;
+          }
+          const arrow = node.style === 'line' ? '&harr;' : '&rarr;';
+          return `<span style="display:inline-table; vertical-align:baseline; text-align:center; line-height:0.75;"><span style="display:table-row;"><span style="display:table-cell; font-size:65%;">${arrow}</span></span><span style="display:table-row;"><span style="display:table-cell;">${inner}</span></span></span>`;
+        }
+        case 'sup':
+          return `<sup style="font-size:70%; vertical-align:super; line-height:0;">${escapeHtml(node.value)}</sup>`;
+        case 'sub':
+          return `<sub style="font-size:68%; vertical-align:sub; line-height:0;">${escapeHtml(node.value)}</sub>`;
+        case 'scriptPair':
+          return `<span style="display:inline-table; vertical-align:middle; text-align:left; font-size:68%; line-height:0.95;"><span style="display:table-row;"><span style="display:table-cell;">${escapeHtml(node.sup)}</span></span><span style="display:table-row;"><span style="display:table-cell;">${escapeHtml(node.sub)}</span></span></span>`;
+      }
+    })
+    .join('');
+}
+
 /**
  * Converts raw math text into HTML with safe escaping, textbook stacked fractions,
- * textbook superscript exponents, and textbook radical signs with overbars for exported MS Word documents.
+ * limits, integrals, summations, evaluation brackets, overbars/vectors, subscripts,
+ * superscript exponents, and radical signs with overbars for exported MS Word documents.
  */
 export function formatBookishMathHtml(value: unknown): string {
   return formatBookishMathHtmlInternal(String(value ?? ''), 0);
@@ -344,8 +457,17 @@ export function formatBookishMathHtml(value: unknown): string {
 export function buildWordDocumentHtml(solutions: MathSolution[]): string {
   const fmt = (value: unknown) => formatBookishMathHtml(value);
 
+  let lastExercise = '';
   const body = solutions
     .map((prob, idx) => {
+      const exercise = (prob.exercise || '').trim();
+      const isNewExercise = Boolean(exercise && exercise !== lastExercise);
+      if (isNewExercise) lastExercise = exercise;
+
+      const exerciseHeader = isNewExercise
+        ? `<div style="margin:${idx > 0 ? '28px' : '6px'} 0 14px 0; padding:8px 14px; background:#185abd; color:#ffffff; border-radius:6px; font-family:Calibri, Cambria, Arial, sans-serif; font-size:13pt; font-weight:700; letter-spacing:0.02em;">${escapeHtml(exercise)}</div>`
+        : '';
+
       const stepsHtml = (prob.steps || [])
         .map((step) => {
           const eq = [step.lhs, step.op, step.rhs].filter(Boolean).join(' ');
@@ -357,7 +479,7 @@ export function buildWordDocumentHtml(solutions: MathSolution[]): string {
         .join('');
 
       const separator =
-        idx > 0
+        idx > 0 && !isNewExercise
           ? `<div style="margin:26px 0 18px 0; border-top:2px dashed #cbd5e1;"></div>`
           : '';
 
@@ -372,6 +494,7 @@ export function buildWordDocumentHtml(solutions: MathSolution[]): string {
           : '';
 
       return `
+        ${exerciseHeader}
         ${separator}
         <div style="font-family:Calibri, Cambria, Arial, sans-serif; color:#0f172a; line-height:1.6;">
           <div style="font-size:10pt; text-transform:uppercase; letter-spacing:0.06em; color:#64748b; font-weight:700; margin-bottom:4px;">
@@ -466,11 +589,36 @@ export function parseUnsolvedQuestionList(
   }
 
   const items: MathSolution[] = [];
+  let currentExercise: string | undefined;
   let currentParentQ = '';
+  let exercisePlainIdx = 1;
+  let defIdx = 1;
 
   const fallbackTopic = (topicLabel || '').trim() || 'Unsolved Question';
 
   for (const line of lines) {
+    const exerciseHeading = detectExerciseHeading(line);
+    if (exerciseHeading) {
+      currentExercise = exerciseHeading;
+      currentParentQ = '';
+      exercisePlainIdx = 1;
+      defIdx = 1;
+      continue;
+    }
+
+    // Attach standalone "Example: ..." lines directly onto the preceding definition/theory item
+    const followExMatch = line.match(/^(?:example|ex\.?|e\.?\s*g\.?)\s*[:\-–—]\s*(.+)$/i);
+    if (followExMatch && items.length > 0 && items[items.length - 1].kind === 'topic') {
+      const prev = items[items.length - 1];
+      const exText = followExMatch[1].trim();
+      items[items.length - 1] = {
+        ...prev,
+        definition: prev.definition || prev.question,
+        question: `Example: ${exText}`,
+      };
+      continue;
+    }
+
     // Require either a "Q"/"Question" prefix OR an explicit delimiter (., ), :)
     // so plain numeric expressions like "24 + 12 ÷ 3" stay intact.
     const parentMatch = line.match(
@@ -493,6 +641,7 @@ export function parseUnsolvedQuestionList(
       }
       currentParentQ = `Q${qNum}`;
       items.push({
+        ...(currentExercise ? { exercise: currentExercise } : {}),
         questionNumber: `Q${qNum}`,
         topic: fallbackTopic,
         question: body,
@@ -507,6 +656,7 @@ export function parseUnsolvedQuestionList(
       const body = subMatch[2].trim();
       const numLabel = currentParentQ ? `${currentParentQ}(${subLabel})` : `(${subLabel})`;
       items.push({
+        ...(currentExercise ? { exercise: currentExercise } : {}),
         questionNumber: numLabel,
         topic: fallbackTopic,
         question: body,
@@ -518,13 +668,30 @@ export function parseUnsolvedQuestionList(
 
     const text = bulletMatch ? bulletMatch[1].trim() : line;
     if (!text) continue;
+
+    if (looksLikeTheoryLine(text)) {
+      items.push({
+        ...(currentExercise ? { exercise: currentExercise } : {}),
+        kind: 'topic',
+        questionNumber: `Def ${defIdx++}`,
+        topic: 'Definition / Theory',
+        definition: text,
+        question: text,
+        steps: [],
+        answer: '',
+      });
+      continue;
+    }
+
     items.push({
-      questionNumber: `Q${items.length + 1}`,
+      ...(currentExercise ? { exercise: currentExercise } : {}),
+      questionNumber: `Q${currentExercise ? exercisePlainIdx : items.length + 1}`,
       topic: fallbackTopic,
       question: text,
       steps: [],
       answer: '',
     });
+    exercisePlainIdx++;
   }
 
   return items;

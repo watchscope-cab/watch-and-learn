@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { User } from 'firebase/auth';
 import { MATH_TOPICS } from './data/curriculum';
 import type {
   BoardFontSize,
@@ -18,9 +19,30 @@ import { ClassroomPanel } from './components/ClassroomPanel';
 import { WhiteboardStage } from './components/WhiteboardStage';
 import { ExportModal } from './components/ExportModal';
 import { InstallAppModal } from './components/InstallAppModal';
+import { AuthModal, type AuthModalMode } from './components/AuthModal';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { usePWAInstall } from './hooks/usePWAInstall';
+import { testConnection } from './lib/firebase';
+import { subscribeToAuth } from './utils/googleAuth';
+import {
+  ensureUserProfile,
+  sendAccountVerificationEmail,
+  signOutAccount,
+  updateAccountDisplayName,
+  type UserProfileDoc,
+} from './utils/userAccountService';
+import {
+  buildWorkspaceFingerprint,
+  sanitizeWorkspacePayload,
+} from './utils/userDataConstants';
+import {
+  clearAllSolverHistoryCloud,
+  loadUserCloudData,
+  saveCustomProblemsCloud,
+  saveSolverHistoryItem,
+  saveUserWorkspaceState,
+} from './utils/userDataService';
 import { ensureQuestionNumbers } from './utils/mathEngine';
 import { solveSingleMathLocally } from './utils/localMathSolver';
 import { prewarmOfflineOcrAssets } from './utils/offlineOcr';
@@ -29,6 +51,7 @@ import {
   lookupCachedSolution,
   saveBoardSession,
   saveCachedSolution,
+  STORAGE_BOARD_SESSION_KEY,
 } from './utils/offlineStorage';
 
 const STORAGE_PROGRESS_KEY = 'mathboard_completed_problems_v1';
@@ -118,7 +141,7 @@ export default function App() {
   const initialStepCount = 0;
 
   const [activeTab, setActiveTab] = useState<WorkspaceTab>(
-    initialSession?.activeTab || 'topics',
+    initialSession?.activeTab || 'home',
   );
   const [selectedTopicId, setSelectedTopicId] = useState<string>(initialTopic.id);
   const [completedProblemIds, setCompletedProblemIds] = useState<string[]>(loadCompletedIds);
@@ -142,20 +165,304 @@ export default function App() {
   );
   const [boardRightListOpen, setBoardRightListOpen] = useState<boolean>(false);
   const [boardFullscreen, setBoardFullscreen] = useState<boolean>(false);
+  const [boardUnsolvedIndices, setBoardUnsolvedIndices] = useState<Set<number>>(new Set());
   const [panelOpen, setPanelOpen] = useState<boolean>(true);
 
   const [prefs, setPrefs] = useState<BoardPrefs>(loadBoardPrefs);
   const [exportOpen, setExportOpen] = useState<boolean>(false);
   const [installOpen, setInstallOpen] = useState<boolean>(false);
+  const [authModalOpen, setAuthModalOpen] = useState<boolean>(false);
+  const [authModalMode, setAuthModalMode] = useState<AuthModalMode>('signup');
+  const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [userProfile, setUserProfile] = useState<UserProfileDoc | null>(null);
+  const [authReady, setAuthReady] = useState<boolean>(false);
+  const [cloudHydratedUid, setCloudHydratedUid] = useState<string | null>(null);
+  const [cloudRetryTick, setCloudRetryTick] = useState<number>(0);
   const [classroomModalOpen, setClassroomModalOpen] = useState<boolean>(false);
+  const [incomingSolverFiles, setIncomingSolverFiles] = useState<{
+    id: number;
+    files: File[];
+  } | null>(null);
   const { isInstallable, isInstalled, platform, install } = usePWAInstall();
+
+  const workspaceExistsInCloudRef = useRef<boolean>(false);
+  const lastSavedWorkspaceFpRef = useRef<string>('');
+  const autoSaveTimerRef = useRef<number | null>(null);
+  const historySyncChainRef = useRef<Promise<void>>(Promise.resolve());
+  const localSnapshotRef = useRef({
+    prefs,
+    activeTab,
+    selectedTopicId,
+    completedProblemIds,
+    boardProblems,
+    activeProblemIndex,
+    visibleStepCount,
+    boardSourceLabel,
+    boardDefaultShowList,
+    boardStartUnsolved,
+    solverHistory,
+    customProblemsByTopic,
+  });
+
+  localSnapshotRef.current = {
+    prefs,
+    activeTab,
+    selectedTopicId,
+    completedProblemIds,
+    boardProblems,
+    activeProblemIndex,
+    visibleStepCount,
+    boardSourceLabel,
+    boardDefaultShowList,
+    boardStartUnsolved,
+    solverHistory,
+    customProblemsByTopic,
+  };
+
+  const resetUserWorkspaceLocal = useCallback(() => {
+    const starterExamples = defaultTopic.workedExamples.map((ex, i) => ({
+      ...ex,
+      questionNumber: ex.questionNumber || `Example ${i + 1}`,
+    }));
+    if (autoSaveTimerRef.current !== null) {
+      window.clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
+    workspaceExistsInCloudRef.current = false;
+    lastSavedWorkspaceFpRef.current = '';
+    setCloudHydratedUid(null);
+    setUserProfile(null);
+    setCompletedProblemIds([]);
+    setCustomProblemsByTopic({});
+    setSolverHistory([]);
+    setPrefs({ theme: 'whiteboard', pattern: 'lined', fontSize: 'md' });
+    setActiveTab('home');
+    setSelectedTopicId(defaultTopic.id);
+    setBoardSourceLabel(null);
+    setBoardDefaultShowList(false);
+    setBoardStartUnsolved(false);
+    setBoardRightListOpen(false);
+    setBoardUnsolvedIndices(new Set());
+    setIsAutoPlaying(false);
+    setIsBoardLoading(false);
+    setBoardLoadingLabel(null);
+    setBoardProblems(starterExamples);
+    setActiveProblemIndex(0);
+    setVisibleStepCount(0);
+    try {
+      localStorage.removeItem(STORAGE_PROGRESS_KEY);
+      localStorage.removeItem(STORAGE_CUSTOM_PROBLEMS_KEY);
+      localStorage.removeItem(STORAGE_HISTORY_KEY);
+      localStorage.removeItem(STORAGE_PREFS_KEY);
+      localStorage.removeItem(STORAGE_BOARD_SESSION_KEY);
+    } catch {
+      // Ignore storage access errors
+    }
+  }, [defaultTopic]);
 
   const activeBoardSolution = boardProblems[activeProblemIndex] || null;
   const totalSteps = activeBoardSolution ? activeBoardSolution.steps.length : 0;
 
   useEffect(() => {
     prewarmOfflineOcrAssets();
+    void testConnection();
   }, []);
+
+  useEffect(() => {
+    const unsubscribe = subscribeToAuth((nextUser) => {
+      setCurrentUser(nextUser);
+      setAuthReady(true);
+      if (!nextUser) {
+        if (autoSaveTimerRef.current !== null) {
+          window.clearTimeout(autoSaveTimerRef.current);
+          autoSaveTimerRef.current = null;
+        }
+        workspaceExistsInCloudRef.current = false;
+        lastSavedWorkspaceFpRef.current = '';
+        setCloudHydratedUid(null);
+        setUserProfile(null);
+      }
+    });
+    return () => unsubscribe();
+  }, []);
+
+  useEffect(() => {
+    if (!currentUser || cloudHydratedUid === currentUser.uid) return;
+    let cancelled = false;
+    const uid = currentUser.uid;
+
+    const hydrate = async () => {
+      try {
+        // Ensure /users/{uid} exists first so Firestore Master Gate allows child reads/writes
+        const profile = await ensureUserProfile(currentUser);
+        if (cancelled) return;
+        if (profile) {
+          setUserProfile(profile);
+        } else {
+          return;
+        }
+
+        const cloud = await loadUserCloudData(uid);
+        if (cancelled || !cloud) return;
+
+        if (cloud.workspace) {
+          const ws = cloud.workspace;
+          const restoredTopic =
+            MATH_TOPICS.find((t) => t.id === ws.selectedTopicId) || defaultTopic;
+          const restoredProblems = ws.boardProblems;
+          const restoredIdx =
+            restoredProblems.length > 0
+              ? Math.min(Math.max(0, ws.activeProblemIndex), restoredProblems.length - 1)
+              : 0;
+          const maxSteps = restoredProblems[restoredIdx]?.steps.length ?? 0;
+          const restoredStepCount = Math.min(Math.max(0, ws.visibleStepCount), maxSteps);
+
+          setPrefs({
+            theme: ws.theme,
+            pattern: ws.pattern,
+            fontSize: ws.fontSize,
+          });
+          setActiveTab(ws.activeTab);
+          setSelectedTopicId(restoredTopic.id);
+          setCompletedProblemIds(ws.completedProblemIds);
+          setBoardProblems(restoredProblems);
+          setActiveProblemIndex(restoredIdx);
+          setVisibleStepCount(restoredStepCount);
+          setBoardSourceLabel(ws.boardSourceLabel || null);
+          setBoardDefaultShowList(ws.boardDefaultShowList);
+          setBoardStartUnsolved(ws.boardStartUnsolved);
+          setBoardUnsolvedIndices(new Set());
+          setIsAutoPlaying(false);
+          setSolverHistory(cloud.solverHistory);
+          setCustomProblemsByTopic(cloud.customProblemsByTopic);
+
+          workspaceExistsInCloudRef.current = true;
+          lastSavedWorkspaceFpRef.current = buildWorkspaceFingerprint(ws);
+        } else {
+          // Brand-new account or first Gmail login: migrate current local workspace data to cloud
+          const snap = localSnapshotRef.current;
+          const initialPayload = sanitizeWorkspacePayload(uid, {
+            theme: snap.prefs.theme,
+            pattern: snap.prefs.pattern,
+            fontSize: snap.prefs.fontSize,
+            activeTab: snap.activeTab,
+            selectedTopicId: snap.selectedTopicId,
+            completedProblemIds: snap.completedProblemIds,
+            boardSourceLabel: snap.boardSourceLabel,
+            activeProblemIndex: snap.activeProblemIndex,
+            visibleStepCount: snap.visibleStepCount,
+            boardDefaultShowList: snap.boardDefaultShowList,
+            boardStartUnsolved: snap.boardStartUnsolved,
+            boardProblems: snap.boardProblems,
+          });
+
+          const saved = await saveUserWorkspaceState(uid, initialPayload, false);
+          if (cancelled) return;
+          if (saved) {
+            workspaceExistsInCloudRef.current = true;
+            lastSavedWorkspaceFpRef.current = buildWorkspaceFingerprint(initialPayload);
+          }
+
+          if (cloud.solverHistory.length > 0) {
+            setSolverHistory(cloud.solverHistory);
+          } else if (snap.solverHistory.length > 0) {
+            for (const entry of snap.solverHistory.slice(0, 12).reverse()) {
+              await saveSolverHistoryItem(uid, entry);
+              if (cancelled) return;
+            }
+          }
+
+          if (Object.keys(cloud.customProblemsByTopic).length > 0) {
+            setCustomProblemsByTopic(cloud.customProblemsByTopic);
+          } else {
+            for (const [topicId, probs] of Object.entries(snap.customProblemsByTopic)) {
+              if (probs.length > 0) {
+                await saveCustomProblemsCloud(uid, topicId, probs);
+                if (cancelled) return;
+              }
+            }
+          }
+        }
+
+        if (!cancelled) {
+          setCloudHydratedUid(uid);
+        }
+      } catch {
+        // Structured errors are already logged by handleFirestoreError; keep local mode active
+      }
+    };
+
+    void hydrate();
+    return () => {
+      cancelled = true;
+    };
+  }, [currentUser, cloudHydratedUid, cloudRetryTick, defaultTopic]);
+
+  useEffect(() => {
+    if (!currentUser || cloudHydratedUid === currentUser.uid) return;
+    const handleOnline = () => setCloudRetryTick((n) => n + 1);
+    window.addEventListener('online', handleOnline);
+    return () => window.removeEventListener('online', handleOnline);
+  }, [currentUser, cloudHydratedUid]);
+
+  useEffect(() => {
+    if (!currentUser || cloudHydratedUid !== currentUser.uid || isBoardLoading) return;
+    const uid = currentUser.uid;
+    const payload = sanitizeWorkspacePayload(uid, {
+      theme: prefs.theme,
+      pattern: prefs.pattern,
+      fontSize: prefs.fontSize,
+      activeTab,
+      selectedTopicId,
+      completedProblemIds,
+      boardSourceLabel,
+      activeProblemIndex,
+      visibleStepCount,
+      boardDefaultShowList,
+      boardStartUnsolved,
+      boardProblems,
+    });
+    const fp = buildWorkspaceFingerprint(payload);
+    if (fp === lastSavedWorkspaceFpRef.current) return;
+
+    if (autoSaveTimerRef.current !== null) {
+      window.clearTimeout(autoSaveTimerRef.current);
+    }
+    autoSaveTimerRef.current = window.setTimeout(() => {
+      autoSaveTimerRef.current = null;
+      void saveUserWorkspaceState(uid, payload, workspaceExistsInCloudRef.current)
+        .then((ok) => {
+          if (ok) {
+            workspaceExistsInCloudRef.current = true;
+            lastSavedWorkspaceFpRef.current = fp;
+          }
+        })
+        .catch(() => {
+          // Structured error already logged by handleFirestoreError
+        });
+    }, 1500);
+
+    return () => {
+      if (autoSaveTimerRef.current !== null) {
+        window.clearTimeout(autoSaveTimerRef.current);
+        autoSaveTimerRef.current = null;
+      }
+    };
+  }, [
+    currentUser,
+    cloudHydratedUid,
+    isBoardLoading,
+    prefs,
+    activeTab,
+    selectedTopicId,
+    completedProblemIds,
+    boardProblems,
+    activeProblemIndex,
+    visibleStepCount,
+    boardSourceLabel,
+    boardDefaultShowList,
+    boardStartUnsolved,
+  ]);
 
   useEffect(() => {
     try {
@@ -224,7 +531,7 @@ export default function App() {
       problems: MathSolution[],
       index = 0,
       sourceLabel?: string | null,
-      _showList = false,
+      showList = false,
       startUnsolved = false,
     ) => {
       const normalized = ensureQuestionNumbers(problems);
@@ -232,7 +539,7 @@ export default function App() {
       setIsBoardLoading(false);
       setBoardLoadingLabel(null);
       setBoardSourceLabel(sourceLabel ?? null);
-      setBoardDefaultShowList(false);
+      setBoardDefaultShowList(Boolean(showList && normalized.length > 1));
       setBoardStartUnsolved(startUnsolved);
       setBoardProblems(normalized);
       setActiveProblemIndex(index);
@@ -240,6 +547,9 @@ export default function App() {
       const activeEl = document.activeElement as HTMLElement | null;
       if (activeEl && activeEl.tagName === 'BUTTON' && !activeEl.matches(':focus-visible')) {
         activeEl.blur();
+      }
+      if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+        setActiveTab('home');
       }
     },
     [],
@@ -263,13 +573,21 @@ export default function App() {
     setSelectedTopicId(topicId);
     const found = MATH_TOPICS.find((t) => t.id === topicId);
     if (found && found.workedExamples.length > 0) {
-      loadSolutionsToBoard(
+      const normalized = ensureQuestionNumbers(
         found.workedExamples.map((ex, i) => ({
           ...ex,
           questionNumber: ex.questionNumber || `Example ${i + 1}`,
         })),
-        0,
       );
+      setIsAutoPlaying(false);
+      setIsBoardLoading(false);
+      setBoardLoadingLabel(null);
+      setBoardSourceLabel(null);
+      setBoardDefaultShowList(false);
+      setBoardStartUnsolved(false);
+      setBoardProblems(normalized);
+      setActiveProblemIndex(0);
+      setVisibleStepCount(0);
     }
   };
 
@@ -293,21 +611,23 @@ export default function App() {
     setIsBoardLoading(true);
     setBoardLoadingLabel('Reading & solving all questions and parts...');
     setSolverHistory([]);
+    setActiveTab('home');
   }, []);
 
   const handleUploadFailed = useCallback(() => {
     setIsBoardLoading(false);
     setBoardLoadingLabel(null);
+    setActiveTab('solver');
   }, []);
 
   const handleSolvedWithHistory = (
     problems: MathSolution[],
     label?: string,
-    options?: { replaceHistory?: boolean; sourceLabel?: string },
+    options?: { replaceHistory?: boolean; sourceLabel?: string; showAllOnBoard?: boolean },
   ) => {
     const normalized = ensureQuestionNumbers(problems);
     const sourceLabel = options?.sourceLabel ?? label ?? null;
-    loadSolutionsToBoard(normalized, 0, sourceLabel, false);
+    loadSolutionsToBoard(normalized, 0, sourceLabel, Boolean(options?.showAllOnBoard));
     const entryLabel =
       (label || '').trim() ||
       normalized[0]?.question ||
@@ -326,6 +646,20 @@ export default function App() {
       }
       return [newEntry, ...prev.filter((item) => item.label !== entryLabel)].slice(0, 12);
     });
+    if (currentUser) {
+      const uid = currentUser.uid;
+      const shouldReplace = Boolean(options?.replaceHistory);
+      historySyncChainRef.current = historySyncChainRef.current
+        .then(async () => {
+          if (shouldReplace) {
+            await clearAllSolverHistoryCloud(uid);
+          }
+          await saveSolverHistoryItem(uid, newEntry);
+        })
+        .catch(() => {
+          // Structured error already logged by handleFirestoreError
+        });
+    }
   };
 
   const handleSolveSingleProblem = useCallback(
@@ -444,6 +778,11 @@ export default function App() {
       ...prev,
       [topicId]: [...(prev[topicId] || []), ...newProblems],
     }));
+    if (currentUser && newProblems.length > 0) {
+      void saveCustomProblemsCloud(currentUser.uid, topicId, newProblems).catch(() => {
+        // Structured error already logged by handleFirestoreError
+      });
+    }
   };
 
   const handleNextStep = useCallback(() => {
@@ -482,6 +821,7 @@ export default function App() {
     setBoardDefaultShowList(false);
     setBoardStartUnsolved(false);
     setBoardRightListOpen(false);
+    setBoardUnsolvedIndices(new Set());
     setBoardProblems([]);
     setActiveProblemIndex(0);
     setVisibleStepCount(0);
@@ -518,6 +858,30 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, [isAutoPlaying, activeBoardSolution]);
 
+  const handleNextQuestion = useCallback(() => {
+    if (boardProblems.length <= 1) return;
+    setActiveProblemIndex((prev) => {
+      const next = Math.min(prev + 1, boardProblems.length - 1);
+      if (next !== prev) {
+        setIsAutoPlaying(false);
+        setVisibleStepCount(0);
+      }
+      return next;
+    });
+  }, [boardProblems.length]);
+
+  const handlePrevQuestion = useCallback(() => {
+    if (boardProblems.length <= 1) return;
+    setActiveProblemIndex((prev) => {
+      const next = Math.max(prev - 1, 0);
+      if (next !== prev) {
+        setIsAutoPlaying(false);
+        setVisibleStepCount(0);
+      }
+      return next;
+    });
+  }, [boardProblems.length]);
+
   // Keyboard shortcuts for classroom navigation
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -540,48 +904,137 @@ export default function App() {
       ) {
         return;
       }
-      if (exportOpen || installOpen || classroomModalOpen) return;
+      if (!authReady || !currentUser || exportOpen || installOpen || authModalOpen || classroomModalOpen) return;
 
-      if (e.key === 'ArrowRight' || isSpace) {
+      if (isSpace) {
         e.preventDefault();
         handleNextStep();
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        handleNextQuestion();
       } else if (e.key === 'ArrowLeft') {
         e.preventDefault();
-        handlePrevStep();
+        handlePrevQuestion();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [exportOpen, installOpen, classroomModalOpen, handleNextStep, handlePrevStep]);
+  }, [authReady, currentUser, exportOpen, installOpen, authModalOpen, classroomModalOpen, handleNextStep, handleNextQuestion, handlePrevQuestion]);
 
   const handleSelectWorkspaceTab = useCallback((tab: WorkspaceTab) => {
     setActiveTab(tab);
     setPanelOpen(true);
   }, []);
 
+  const handlePickFilesFromMenu = useCallback((files: File[]) => {
+    if (!files.length) return;
+    setActiveTab('home');
+    setIncomingSolverFiles({ id: Date.now(), files });
+  }, []);
+
+  const handleConsumeIncomingFiles = useCallback(() => {
+    setIncomingSolverFiles(null);
+  }, []);
+
+  if (!authReady) {
+    return (
+      <div className="min-h-dvh flex flex-col items-center justify-center bg-[#f3f2f1] text-slate-700 p-4">
+        <span className="inline-flex items-center justify-center w-12 h-12 rounded-xl overflow-hidden bg-[#0a1732] ring-1 ring-slate-300 shadow-md">
+          <img
+            src="/assets/aistudio/Gemini_Generated_Image_d616e6879ed27705__1__64f5b802.jpeg"
+            alt="Digi-MBS logo"
+            className="w-full h-full object-cover scale-[1.85] origin-[50%_40%]"
+          />
+        </span>
+        <p className="mt-3 font-display text-sm font-semibold text-slate-700">Loading Digi-MBS…</p>
+      </div>
+    );
+  }
+
+  if (!currentUser) {
+    return (
+      <>
+        <AuthModal
+          open={true}
+          required={true}
+          initialMode="signup"
+          showInstallButton={!isInstalled}
+          onOpenInstall={() => setInstallOpen(true)}
+          onAuthenticated={(profile) => {
+            if (profile) setUserProfile(profile);
+          }}
+        />
+        <InstallAppModal
+          open={installOpen}
+          isInstallable={isInstallable}
+          isInstalled={isInstalled}
+          platform={platform}
+          onInstall={install}
+          onClose={() => setInstallOpen(false)}
+        />
+        <OfflineIndicator />
+      </>
+    );
+  }
+
   return (
-    <div id="top" className="min-h-screen flex flex-col bg-[#e6e8ec] text-slate-900">
+    <div id="top" className="min-h-dvh lg:h-screen lg:overflow-hidden flex flex-col bg-white text-[#201f1e]">
       <TopBar
         activeTab={activeTab}
         onSelectTab={handleSelectWorkspaceTab}
         onOpenExport={() => setExportOpen(true)}
+        onPickFiles={handlePickFilesFromMenu}
+        documentTitle={boardSourceLabel || activeBoardSolution?.topic || 'Digi-MBS Document'}
         showInstallButton={!isInstalled}
         onOpenInstall={() => setInstallOpen(true)}
         panelOpen={panelOpen}
         onTogglePanel={() => setPanelOpen((v) => !v)}
+        accountName={currentUser?.displayName}
+        accountEmail={currentUser?.email}
+        emailVerified={Boolean(currentUser?.emailVerified)}
+        isSignedIn={Boolean(currentUser)}
+        authReady={authReady}
+        userProfile={userProfile}
+        onOpenAuth={(mode) => {
+          setAuthModalMode(mode);
+          setAuthModalOpen(true);
+        }}
+        onUpdateAccountName={async (nextName) => {
+          const updated = await updateAccountDisplayName(nextName);
+          if (updated) setUserProfile(updated);
+        }}
+        onSendVerificationEmail={sendAccountVerificationEmail}
+        onSignOut={async () => {
+          await signOutAccount();
+          resetUserWorkspaceLocal();
+        }}
       />
 
       <main
-        className={`w-full px-3 sm:px-4 pt-3 pb-20 lg:pb-4 flex-1 grid grid-cols-1 gap-4 items-start ${
-          !panelOpen
-            ? 'lg:grid-cols-1'
-            : boardRightListOpen
-              ? 'lg:grid-cols-[340px_1fr]'
-              : 'lg:grid-cols-[390px_1fr]'
-        }`}
+        className={
+          activeTab === 'home' || activeTab === 'solver'
+            ? 'w-full flex-1 lg:min-h-0 flex flex-col pb-[calc(3.75rem+env(safe-area-inset-bottom))] lg:pb-0'
+            : `w-full flex-1 lg:min-h-0 grid grid-cols-1 items-stretch pb-[calc(3.75rem+env(safe-area-inset-bottom))] lg:pb-0 ${
+                !panelOpen
+                  ? 'lg:grid-cols-1'
+                  : boardRightListOpen
+                    ? 'lg:grid-cols-[310px_1fr]'
+                    : 'lg:grid-cols-[356px_1fr]'
+              }`
+        }
       >
         <section
-          className={`no-print min-w-0 ${!panelOpen ? 'lg:hidden' : ''}`}
+          className={`no-print min-w-0 bg-[#faf9f8] ${
+            activeTab === 'home'
+              ? 'hidden'
+              : activeTab === 'solver'
+                ? `order-1 lg:order-2 flex-1 lg:flex-none shrink-0 border-b lg:border-b-0 lg:border-t border-[#e5e7eb] p-0 lg:max-h-[38vh] overflow-y-auto ${
+                    !panelOpen ? 'lg:hidden' : ''
+                  }`
+                : `order-1 flex-1 lg:flex-none lg:min-h-0 lg:overflow-y-auto lg:border-r border-[#d2d0ce] p-3 ${
+                    !panelOpen ? 'lg:hidden' : ''
+                  }`
+          }`}
           aria-label="Learning controls"
         >
           {activeTab === 'topics' && (
@@ -612,8 +1065,11 @@ export default function App() {
             />
           )}
 
-          {activeTab === 'solver' && (
+          <div className={activeTab === 'solver' ? '' : 'hidden'}>
             <SolverPanel
+              layout="bottom"
+              incomingFiles={incomingSolverFiles}
+              onIncomingFilesConsumed={handleConsumeIncomingFiles}
               onSolved={handleSolvedWithHistory}
               onLoadUnsolvedList={(items, label, startUnsolved) =>
                 loadSolutionsToBoard(items, 0, label, false, startUnsolved)
@@ -624,9 +1080,19 @@ export default function App() {
               onLoadHistory={(entry) =>
                 loadSolutionsToBoard(entry.problems, 0, entry.label, false)
               }
-              onClearHistory={() => setSolverHistory([])}
+              onClearHistory={() => {
+                setSolverHistory([]);
+                if (currentUser) {
+                  const uid = currentUser.uid;
+                  historySyncChainRef.current = historySyncChainRef.current
+                    .then(() => clearAllSolverHistoryCloud(uid))
+                    .catch(() => {
+                      // Structured error already logged by handleFirestoreError
+                    });
+                }
+              }}
             />
-          )}
+          </div>
 
           {activeTab === 'figures' && (
             <GeometryFiguresPanel
@@ -648,8 +1114,12 @@ export default function App() {
         <section
           className={
             boardFullscreen
-              ? 'min-w-0 relative z-50'
-              : 'min-w-0 lg:sticky lg:top-[58px]'
+              ? 'order-1 min-w-0 relative z-50 bg-white flex flex-col'
+              : activeTab === 'home'
+                ? 'order-1 flex-1 min-w-0 lg:min-h-0 lg:overflow-hidden bg-white flex flex-col'
+                : activeTab === 'solver'
+                  ? 'hidden lg:flex lg:order-1 lg:flex-1 min-w-0 lg:min-h-0 lg:overflow-hidden bg-white flex-col'
+                  : 'hidden lg:flex lg:order-2 min-w-0 lg:min-h-0 lg:overflow-hidden bg-white flex-col'
           }
           aria-label="Classroom whiteboard"
         >
@@ -679,6 +1149,7 @@ export default function App() {
             onSolveSingleProblem={handleSolveSingleProblem}
             onRightListOpenChange={setBoardRightListOpen}
             onFullscreenChange={setBoardFullscreen}
+            onUnsolvedIndicesChange={setBoardUnsolvedIndices}
           />
         </section>
       </main>
@@ -686,6 +1157,7 @@ export default function App() {
       <ExportModal
         open={exportOpen}
         problems={boardProblems}
+        unsolvedIndices={boardUnsolvedIndices}
         onClose={() => setExportOpen(false)}
         onRevealAllBeforeExport={handleShowAll}
       />
@@ -697,6 +1169,15 @@ export default function App() {
         platform={platform}
         onInstall={install}
         onClose={() => setInstallOpen(false)}
+      />
+
+      <AuthModal
+        open={authModalOpen}
+        initialMode={authModalMode}
+        onClose={() => setAuthModalOpen(false)}
+        onAuthenticated={(profile) => {
+          if (profile) setUserProfile(profile);
+        }}
       />
 
       <MobileBottomNav

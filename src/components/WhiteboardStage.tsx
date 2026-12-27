@@ -33,6 +33,7 @@ import {
   filterQuestionList,
   type QuestionListFilter,
 } from '../utils/mathEngine';
+import { hasExerciseGroups } from '../utils/exerciseHelpers';
 import type {
   BoardFontSize,
   BoardPattern,
@@ -66,6 +67,7 @@ interface WhiteboardStageProps {
   onSolveSingleProblem?: (idx: number, problem: MathSolution) => Promise<boolean>;
   onRightListOpenChange?: (open: boolean) => void;
   onFullscreenChange?: (fullscreen: boolean) => void;
+  onUnsolvedIndicesChange?: (unsolved: Set<number>) => void;
 }
 
 export function WhiteboardStage({
@@ -94,6 +96,7 @@ export function WhiteboardStage({
   onSolveSingleProblem,
   onRightListOpenChange,
   onFullscreenChange,
+  onUnsolvedIndicesChange,
 }: WhiteboardStageProps) {
   const [showAllQuestions, setShowAllQuestions] = useState(
     Boolean(defaultShowList && problems.length > 1),
@@ -166,8 +169,17 @@ export function WhiteboardStage({
   }, [batchSignature]);
 
   useEffect(() => {
+    setShowAllQuestions(false);
+    setQuestionMenuOpen(false);
+  }, [activeProblemIndex]);
+
+  useEffect(() => {
     onRightListOpenChange?.(rightListOpen && problems.length > 0 && !isFullscreen);
   }, [rightListOpen, problems.length, isFullscreen, onRightListOpenChange]);
+
+  useEffect(() => {
+    onUnsolvedIndicesChange?.(unsolvedIndices);
+  }, [unsolvedIndices, onUnsolvedIndicesChange]);
 
   useEffect(() => {
     onFullscreenChange?.(isFullscreen);
@@ -255,6 +267,7 @@ export function WhiteboardStage({
 
   const handleSolveAll = async () => {
     setSolveError(null);
+    if (isAutoPlaying) onToggleAutoPlay();
     const revealable = new Set<number>();
     const missing: number[] = [];
     problems.forEach((p, idx) => {
@@ -269,6 +282,11 @@ export function WhiteboardStage({
       revealable.forEach((i) => next.delete(i));
       return next;
     });
+    onShowAll();
+    setListFilter('all');
+    if (problems.length > 1) {
+      setShowAllQuestions(true);
+    }
     const failedLabels: string[] = [];
     if (missing.length > 0 && onSolveSingleProblem) {
       setSolvingProgress({ done: 0, total: missing.length });
@@ -294,10 +312,14 @@ export function WhiteboardStage({
       setSolveError(
         `Could not solve ${failedLabels.join(', ')}. Check wording or try again when online.`,
       );
-      setListFilter((prev) => (prev === 'unsolved' ? 'all' : prev));
-    } else {
-      setListFilter((prev) => (prev === 'unsolved' ? 'solved' : prev));
     }
+    requestAnimationFrame(() => {
+      if (isFullscreen && boardScrollRef.current) {
+        boardScrollRef.current.scrollTo({ top: 0, behavior: 'smooth' });
+      } else if (boardTopRef.current) {
+        boardTopRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    });
   };
 
   const handleCopyList = async () => {
@@ -347,7 +369,7 @@ export function WhiteboardStage({
     pattern === 'grid' ? 'bg-grid' : pattern === 'lined' ? 'bg-lined' : '';
   const sizeClass = `board-size-${fontSize}`;
 
-  const docTitle = sourceLabel || current?.topic || 'MathBoard Document';
+  const docTitle = sourceLabel || current?.topic || 'Digi-MBS Document';
 
   return (
     <div
@@ -355,16 +377,16 @@ export function WhiteboardStage({
       data-fullscreen={isFullscreen ? 'true' : 'false'}
       className={
         isFullscreen
-          ? 'fixed inset-0 z-50 bg-[#e6e8ec] flex flex-col overflow-hidden'
-          : 'flex flex-col rounded-md overflow-hidden border border-slate-300 shadow-sm bg-[#e6e8ec] min-w-0'
+          ? `fixed inset-0 z-50 flex flex-col overflow-hidden ${theme === 'chalkboard' ? 'bg-[#1c3a2b]' : 'bg-white'}`
+          : `flex flex-col flex-1 lg:min-h-0 min-w-0 ${theme === 'chalkboard' ? 'bg-[#1c3a2b]' : 'bg-white'}`
       }
     >
       {/* MS Word Full-Screen Title Bar */}
       {isFullscreen && (
-        <div className="no-print bg-[#185abd] text-white px-4 h-11 flex items-center justify-between gap-3 shrink-0 shadow-sm">
-          <div className="flex items-center gap-2.5 min-w-0">
+        <div className="no-print bg-[#185abd] text-white px-3 sm:px-4 min-h-11 pt-[env(safe-area-inset-top)] flex items-center justify-between gap-2 sm:gap-3 shrink-0 shadow-sm">
+          <div className="flex items-center gap-2 min-w-0">
             <FileText className="w-4 h-4 shrink-0 text-white/95" aria-hidden="true" />
-            <span className="text-sm font-bold truncate">{docTitle}</span>
+            <span className="text-xs sm:text-sm font-bold truncate">{docTitle}</span>
             <span className="hidden sm:inline text-[11px] font-medium text-blue-100 tabular-nums whitespace-nowrap">
               {problems.length > 0 ? `· ${solvedCount}/${listTotal} solved` : ''}
             </span>
@@ -374,116 +396,120 @@ export function WhiteboardStage({
               type="button"
               onClick={() => setIsFullscreen(false)}
               aria-label="Exit full screen"
-              className="px-3 py-1 rounded bg-white hover:bg-blue-50 text-[#185abd] text-xs font-bold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+              className="px-2.5 sm:px-3 py-1.5 sm:py-1 rounded bg-white hover:bg-blue-50 text-[#185abd] text-xs font-bold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
             >
               <Minimize2 className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Exit Full Screen</span>
+              <span className="sm:hidden">Exit</span>
+              <span className="hidden sm:inline">Exit Full Screen</span>
             </button>
           </div>
         </div>
       )}
 
-      {/* MS Word Ribbon Toolbar */}
-      <div className="no-print bg-[#f3f4f6] border-b border-slate-300 px-2.5 sm:px-3 pt-1.5 pb-1 flex flex-wrap items-end justify-between gap-x-2 gap-y-1.5 shrink-0">
-        <div className="flex flex-wrap items-end gap-x-2 gap-y-1.5">
-          {/* Playback Group */}
-          <div className="word-ribbon-group sm:pr-2 sm:border-r sm:border-slate-300">
-            <div className="flex flex-wrap items-center gap-1">
-              <button
-                type="button"
-                onClick={onPrevStep}
-                disabled={!current || showAllQuestions || !currentIsSolved || visibleStepCount <= 0}
-                className="px-2 py-1 rounded bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-xs font-semibold inline-flex items-center gap-1 disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap transition-colors"
-              >
-                <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Prev</span>
-              </button>
+      {/* Authentic MS Word Ribbon Bar with Labeled Vertical Groups */}
+      <div
+        data-testid="board-toolbar"
+        className="no-print bg-[#f3f2f1] border-b border-[#d2d0ce] px-1.5 sm:px-2 py-1.5 sm:py-1 flex flex-nowrap sm:flex-wrap items-center sm:items-stretch justify-start gap-y-1 overflow-x-auto sm:overflow-visible no-scrollbar shrink-0"
+      >
+        {/* Group 1: Steps */}
+        <div className="word-ribbon-group !pl-0.5 shrink-0">
+          <div className="flex flex-nowrap sm:flex-wrap items-center gap-1">
+            <button
+              type="button"
+              onClick={onPrevStep}
+              disabled={!current || showAllQuestions || !currentIsSolved || visibleStepCount <= 0}
+              className="px-2 py-1.5 sm:py-1 rounded-sm bg-white hover:bg-[#edebe9] text-[#323130] border border-[#c8c6c4] text-xs font-semibold inline-flex items-center gap-1 disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap transition-colors"
+            >
+              <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Prev</span>
+            </button>
 
-              <button
-                type="button"
-                onClick={onNextStep}
-                disabled={!current || showAllQuestions || !currentIsSolved || isComplete}
-                className="px-2 py-1 rounded bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold inline-flex items-center gap-1 disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap transition-colors"
-              >
-                <span>Next Step</span>
-                <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
-              </button>
+            <button
+              type="button"
+              onClick={onNextStep}
+              disabled={!current || showAllQuestions || !currentIsSolved || isComplete}
+              title="Next step (Space)"
+              className="px-2.5 py-1.5 sm:py-1 rounded-sm bg-[#107c41] hover:bg-[#0b6a35] text-white text-xs font-semibold inline-flex items-center gap-1 disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap transition-colors"
+            >
+              <span>Next Step</span>
+              <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
 
-              <button
-                type="button"
-                onClick={onToggleAutoPlay}
-                disabled={!current || showAllQuestions || !currentIsSolved || totalSteps === 0}
-                className="px-2 py-1 rounded bg-[#185abd] hover:bg-[#144a9e] text-white text-xs font-semibold inline-flex items-center gap-1 disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap transition-colors"
-              >
-                {isAutoPlaying ? (
-                  <>
-                    <Pause className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>Pause</span>
-                  </>
-                ) : (
-                  <>
-                    <Play className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span className="hidden 2xl:inline">Play Lesson</span>
-                    <span className="2xl:hidden">Play</span>
-                  </>
-                )}
-              </button>
+            <button
+              type="button"
+              onClick={onToggleAutoPlay}
+              disabled={!current || showAllQuestions || !currentIsSolved || totalSteps === 0}
+              className="px-2 py-1.5 sm:py-1 rounded-sm bg-[#185abd] hover:bg-[#144a9e] text-white text-xs font-semibold inline-flex items-center gap-1 disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap transition-colors"
+            >
+              {isAutoPlaying ? (
+                <>
+                  <Pause className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Pause</span>
+                </>
+              ) : (
+                <>
+                  <Play className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Play</span>
+                </>
+              )}
+            </button>
 
-              <button
-                type="button"
-                onClick={onShowAll}
-                disabled={!current || showAllQuestions || !currentIsSolved || isComplete}
-                className="px-2 py-1 rounded bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-xs font-semibold disabled:opacity-40 whitespace-nowrap transition-colors"
-              >
-                Show All
-              </button>
+            <button
+              type="button"
+              onClick={onShowAll}
+              disabled={!current || showAllQuestions || !currentIsSolved || isComplete}
+              className="px-2 py-1.5 sm:py-1 rounded-sm bg-white hover:bg-[#edebe9] text-[#323130] border border-[#c8c6c4] text-xs font-semibold disabled:opacity-40 whitespace-nowrap transition-colors"
+            >
+              Show All
+            </button>
 
-              <button
-                type="button"
-                onClick={onReplay}
-                disabled={!current || showAllQuestions || totalSteps === 0 || visibleStepCount <= 0}
-                className="px-1.5 py-1 rounded bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-xs font-semibold inline-flex items-center gap-1 disabled:opacity-40 whitespace-nowrap transition-colors"
-                title="Replay steps"
-              >
-                <RotateCcw className="w-3 h-3" aria-hidden="true" />
-                <span className="hidden 2xl:inline">Replay</span>
-              </button>
-            </div>
-            <span className="word-ribbon-label hidden sm:block">Playback</span>
+            <button
+              type="button"
+              onClick={onReplay}
+              disabled={!current || showAllQuestions || totalSteps === 0 || visibleStepCount <= 0}
+              className="px-2 sm:px-1.5 py-1.5 sm:py-1 rounded-sm bg-white hover:bg-[#edebe9] text-[#323130] border border-[#c8c6c4] text-xs font-semibold inline-flex items-center disabled:opacity-40 whitespace-nowrap transition-colors"
+              title="Replay steps"
+              aria-label="Replay steps"
+            >
+              <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
           </div>
+          <span className="word-ribbon-label hidden sm:block">Steps</span>
+        </div>
 
-          {/* Theme Group */}
-          <div className="word-ribbon-group sm:pr-2 sm:border-r sm:border-slate-300">
-            <div className="inline-flex rounded border border-slate-300 overflow-hidden bg-white text-xs font-medium">
+        {/* Group 2: Page Style */}
+        <div className="word-ribbon-group shrink-0">
+          <div className="flex flex-nowrap sm:flex-wrap items-center gap-1">
+            <div className="inline-flex rounded-sm border border-[#c8c6c4] overflow-hidden bg-white text-xs font-medium">
               <button
                 type="button"
                 onClick={() => onChangeTheme('whiteboard')}
-                className={`px-2 py-1 transition-colors whitespace-nowrap ${
+                aria-label="Whiteboard theme"
+                title="Word Page"
+                className={`px-2 py-1.5 sm:py-1 transition-colors whitespace-nowrap ${
                   theme === 'whiteboard'
-                    ? 'bg-[#185abd] text-white font-semibold'
-                    : 'text-slate-700 hover:bg-slate-50'
+                    ? 'bg-[#c7e0f4] text-[#0f4799] font-semibold'
+                    : 'text-[#323130] hover:bg-[#f3f2f1]'
                 }`}
               >
-                Whiteboard
+                White
               </button>
               <button
                 type="button"
                 onClick={() => onChangeTheme('chalkboard')}
-                className={`px-2 py-1 border-l border-slate-300 transition-colors whitespace-nowrap ${
+                aria-label="Chalkboard theme"
+                title="Chalkboard"
+                className={`px-2 py-1.5 sm:py-1 border-l border-[#c8c6c4] transition-colors whitespace-nowrap ${
                   theme === 'chalkboard'
                     ? 'bg-emerald-900 text-white font-semibold'
-                    : 'text-slate-700 hover:bg-slate-50'
+                    : 'text-[#323130] hover:bg-[#f3f2f1]'
                 }`}
               >
-                Chalkboard
+                Chalk
               </button>
             </div>
-            <span className="word-ribbon-label hidden sm:block">Theme</span>
-          </div>
 
-          {/* Page Pattern Group */}
-          <div className="word-ribbon-group sm:pr-2 sm:border-r sm:border-slate-300">
-            <div className="inline-flex rounded border border-slate-300 overflow-hidden bg-white text-xs font-medium">
+            <div className="inline-flex rounded-sm border border-[#c8c6c4] overflow-hidden bg-white text-xs font-medium">
               {(
                 [
                   { id: 'plain', label: 'Plain' },
@@ -495,68 +521,68 @@ export function WhiteboardStage({
                   key={p.id}
                   type="button"
                   onClick={() => onChangePattern(p.id)}
-                  className={`px-1.5 sm:px-2 py-1 transition-colors whitespace-nowrap ${
-                    idx > 0 ? 'border-l border-slate-300' : ''
+                  className={`px-2 sm:px-1.5 py-1.5 sm:py-1 transition-colors whitespace-nowrap ${
+                    idx > 0 ? 'border-l border-[#c8c6c4]' : ''
                   } ${
                     pattern === p.id
-                      ? 'bg-[#185abd] text-white font-semibold'
-                      : 'text-slate-700 hover:bg-slate-50'
+                      ? 'bg-[#c7e0f4] text-[#0f4799] font-semibold'
+                      : 'text-[#323130] hover:bg-[#f3f2f1]'
                   }`}
                 >
                   {p.label}
                 </button>
               ))}
             </div>
-            <span className="word-ribbon-label hidden sm:block">Page</span>
           </div>
-
-          {/* Font Size Group */}
-          <div className="word-ribbon-group">
-            <div
-              className="inline-flex rounded border border-slate-300 overflow-hidden bg-white text-xs font-semibold"
-              role="group"
-              aria-label="Board font size"
-            >
-              {(
-                [
-                  { id: 'sm', label: 'A-' },
-                  { id: 'md', label: 'A' },
-                  { id: 'lg', label: 'A+' },
-                ] as const
-              ).map((s, idx) => (
-                <button
-                  key={s.id}
-                  type="button"
-                  onClick={() => onChangeFontSize(s.id)}
-                  className={`px-1.5 sm:px-2 py-1 transition-colors whitespace-nowrap ${
-                    idx > 0 ? 'border-l border-slate-300' : ''
-                  } ${
-                    fontSize === s.id
-                      ? 'bg-[#185abd] text-white'
-                      : 'text-slate-700 hover:bg-slate-50'
-                  }`}
-                >
-                  {s.label}
-                </button>
-              ))}
-            </div>
-            <span className="word-ribbon-label hidden sm:block">Text Size</span>
-          </div>
+          <span className="word-ribbon-label hidden sm:block">Page</span>
         </div>
 
-        {/* View / Board Group */}
-        <div className="word-ribbon-group ml-auto">
-          <div className="flex flex-wrap items-center gap-1">
+        {/* Group 3: Font */}
+        <div className="word-ribbon-group shrink-0">
+          <div
+            className="inline-flex rounded-sm border border-[#c8c6c4] overflow-hidden bg-white text-xs font-semibold"
+            role="group"
+            aria-label="Board font size"
+          >
+            {(
+              [
+                { id: 'sm', label: 'A-' },
+                { id: 'md', label: 'A' },
+                { id: 'lg', label: 'A+' },
+              ] as const
+            ).map((s, idx) => (
+              <button
+                key={s.id}
+                type="button"
+                onClick={() => onChangeFontSize(s.id)}
+                className={`px-2 py-1.5 sm:py-1 transition-colors whitespace-nowrap ${
+                  idx > 0 ? 'border-l border-[#c8c6c4]' : ''
+                } ${
+                  fontSize === s.id
+                    ? 'bg-[#c7e0f4] text-[#0f4799]'
+                    : 'text-[#323130] hover:bg-[#f3f2f1]'
+                }`}
+              >
+                {s.label}
+              </button>
+            ))}
+          </div>
+          <span className="word-ribbon-label hidden sm:block">Font</span>
+        </div>
+
+        {/* Group 4: View & Document */}
+        <div className="word-ribbon-group shrink-0">
+          <div className="flex flex-nowrap sm:flex-wrap items-center gap-1">
             <button
               type="button"
               onClick={() => setRightListOpen((v) => !v)}
               disabled={problems.length === 0}
               aria-pressed={rightListOpen}
               aria-label={rightListOpen ? 'Hide question list' : 'Show question list'}
-              className={`px-2 py-1 rounded border text-xs font-semibold inline-flex items-center gap-1 disabled:opacity-40 whitespace-nowrap transition-colors ${
+              className={`px-2 py-1.5 sm:py-1 rounded-sm border text-xs font-semibold inline-flex items-center gap-1 disabled:opacity-40 whitespace-nowrap transition-colors ${
                 rightListOpen
-                  ? 'bg-[#185abd] text-white border-[#185abd]'
-                  : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-300'
+                  ? 'bg-[#c7e0f4] text-[#0f4799] border-[#185abd]/50'
+                  : 'bg-white hover:bg-[#edebe9] text-[#323130] border-[#c8c6c4]'
               }`}
             >
               <PanelLeft className="w-3.5 h-3.5" aria-hidden="true" />
@@ -571,10 +597,11 @@ export function WhiteboardStage({
                 onClick={() => setIsFullscreen(true)}
                 aria-pressed={false}
                 aria-label="Full screen board"
-                className="px-2 py-1 rounded border text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap transition-colors bg-white hover:bg-blue-50 text-[#185abd] border-[#185abd]/40"
+                title="Full screen board"
+                className="px-2 py-1.5 sm:py-1 rounded-sm border text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap transition-colors bg-white hover:bg-[#edebe9] text-[#185abd] border-[#c8c6c4]"
               >
                 <Maximize2 className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Full Screen</span>
+                <span className="hidden sm:inline">Full</span>
               </button>
             )}
 
@@ -583,49 +610,82 @@ export function WhiteboardStage({
               onClick={handleRemoveList}
               disabled={!current && !isLoading}
               aria-label="Clear whiteboard"
-              className="px-2 py-1 rounded bg-white hover:bg-rose-50 text-rose-700 border border-rose-200 text-xs font-semibold inline-flex items-center gap-1 disabled:opacity-40 whitespace-nowrap transition-colors"
+              title="Clear document"
+              className="px-2 py-1.5 sm:py-1 rounded-sm bg-white hover:bg-rose-50 text-rose-700 border border-[#c8c6c4] text-xs font-semibold inline-flex items-center gap-1 disabled:opacity-40 whitespace-nowrap transition-colors"
             >
               <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Clear</span>
+              <span className="hidden 2xl:inline">Clear</span>
             </button>
           </div>
-          <span className="word-ribbon-label hidden sm:block">Board</span>
+          <span className="word-ribbon-label hidden sm:block">View</span>
         </div>
       </div>
 
-      {/* MS Word Desk Workspace: Navigation Pane (Question List) + Centered White Document Sheet */}
+      {/* Open Borderless Full-Width Board Canvas */}
       <div
         ref={boardScrollRef}
-        className={`flex-1 ${
-          isFullscreen ? 'overflow-y-auto p-3 sm:p-5' : 'p-2.5 sm:p-4'
+        className={`flex-1 lg:min-h-0 overflow-y-auto p-0 ${
+          theme === 'chalkboard' ? 'bg-[#1c3a2b]' : 'bg-white'
         }`}
       >
         <div
           className={
             showRightSidebar
               ? isFullscreen
-                ? 'grid grid-cols-1 lg:grid-cols-[310px_minmax(0,1fr)] gap-4 items-start'
-                : 'grid grid-cols-1 xl:grid-cols-[264px_minmax(0,1fr)] gap-3.5 items-start'
-              : 'min-w-0'
+                ? 'grid grid-cols-1 lg:grid-cols-[290px_minmax(0,1fr)] items-stretch min-h-full'
+                : 'grid grid-cols-1 xl:grid-cols-[260px_minmax(0,1fr)] items-stretch min-h-full'
+              : 'min-w-0 min-h-full flex flex-col'
           }
         >
         <div
           className={
             showRightSidebar
               ? isFullscreen
-                ? 'space-y-4 min-w-0 order-1 lg:order-2'
-                : 'space-y-4 min-w-0 order-1 xl:order-2'
-              : 'space-y-4 min-w-0'
+                ? 'min-w-0 order-1 lg:order-2 flex flex-col'
+                : 'min-w-0 order-1 xl:order-2 flex flex-col'
+              : 'min-w-0 flex-1 flex flex-col'
           }
         >
-        <div className={`${themeClass} ${isFullscreen ? 'max-w-[1160px] mx-auto w-full' : 'w-full'}`}>
-          <div ref={boardTopRef} className="board-frame overflow-hidden scroll-mt-16">
-            {theme === 'whiteboard' && (
-              <div className="word-ruler no-print hidden sm:block" aria-hidden="true" />
-            )}
+        <div
+          className={`${themeClass} ${!showAllQuestions && current && !currentIsSolved ? 'print:hidden' : ''} w-full flex-1 flex flex-col`}
+        >
+          {/* Flush Borderless Horizontal Ruler */}
+          {theme === 'whiteboard' && (
+            <div
+              className="word-ruler-bar no-print hidden md:flex border-b border-[#e5e7eb] border-t-0 border-x-0 rounded-none"
+              aria-hidden="true"
+            >
+              <div className="w-6 md:w-8 shrink-0 h-full bg-[#f3f2f1] flex items-center justify-center">
+                <span className="w-1.5 h-1.5 border-l border-b border-[#605e5c] -rotate-45 translate-y-[-1px]" />
+              </div>
+              <div className="word-ruler-track flex-1 flex items-center text-[10px] font-sans text-[#605e5c] tabular-nums !border-y-0">
+                {[1, 2, 3, 4, 5, 6].map((inch) => (
+                  <div
+                    key={inch}
+                    className="relative flex-1 h-full flex items-center justify-end"
+                  >
+                    <span className="absolute left-1/4 top-1/2 -translate-y-1/2 w-px h-1.5 bg-[#a19f9d]" />
+                    <span className="absolute left-1/2 top-1/2 -translate-y-1/2 w-px h-2.5 bg-[#8a8886]" />
+                    <span className="absolute left-3/4 top-1/2 -translate-y-1/2 w-px h-1.5 bg-[#a19f9d]" />
+                    {inch < 6 && (
+                      <span className="pr-1 leading-none bg-white z-[1] relative translate-x-1.5">
+                        {inch}
+                      </span>
+                    )}
+                    {inch < 6 && (
+                      <span className="absolute right-0 bottom-0 w-px h-2 bg-[#605e5c]" />
+                    )}
+                  </div>
+                ))}
+              </div>
+              <div className="w-6 md:w-8 shrink-0 h-full bg-[#f3f2f1]" />
+            </div>
+          )}
+
+          <div ref={boardTopRef} className="board-frame flex-1 scroll-mt-16">
             <div
               data-testid="board-surface"
-              className={`board-surface ${patternClass} ${sizeClass} px-5 py-6 sm:px-12 sm:py-9 font-hand`}
+              className={`board-surface ${patternClass} ${sizeClass} px-4 py-4 sm:px-8 sm:py-5 md:px-10 md:py-6 font-hand`}
             >
             {isLoading ? (
               <div className="flex flex-col items-center justify-center text-center py-20 gap-3">
@@ -673,7 +733,7 @@ export function WhiteboardStage({
                 {/* Numbered Question & Sub-Part Switcher */}
                 <div
                   data-testid="board-question-bar"
-                  className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-dashed border-current/20"
+                  className="flex flex-wrap items-center justify-start gap-2 pb-3 border-b border-dashed border-current/20"
                 >
                   <div className="flex flex-wrap items-center gap-1.5">
                     <QuestionDropdown
@@ -726,9 +786,40 @@ export function WhiteboardStage({
                             <span>Solve</span>
                           </button>
                         )}
+                        <button
+                          type="button"
+                          data-testid="solve-all-qs-btn"
+                          onClick={() => void handleSolveAll()}
+                          disabled={solvingIdx !== null || solvingProgress !== null}
+                          className="no-print px-2.5 py-1 rounded-lg text-xs font-sans font-bold bg-[#107c41] hover:bg-[#0b6a35] text-white inline-flex items-center gap-1 transition-colors disabled:opacity-50 whitespace-nowrap"
+                        >
+                          <Zap className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Solve All Qs</span>
+                        </button>
                       </div>
                     ) : (
                       <>
+                        <button
+                          type="button"
+                          data-testid="solve-all-qs-btn"
+                          onClick={() => void handleSolveAll()}
+                          disabled={solvingIdx !== null || solvingProgress !== null}
+                          className="no-print px-2.5 py-1 rounded-lg text-xs font-sans font-bold bg-[#107c41] hover:bg-[#0b6a35] text-white inline-flex items-center gap-1 transition-colors disabled:opacity-50 whitespace-nowrap"
+                        >
+                          {solvingProgress ? (
+                            <>
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                              <span>
+                                Solving {solvingProgress.done}/{solvingProgress.total}...
+                              </span>
+                            </>
+                          ) : (
+                            <>
+                              <Zap className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>Solve All Qs</span>
+                            </>
+                          )}
+                        </button>
                         <button
                           type="button"
                           onClick={() => setShowAllQuestions((v) => !v)}
@@ -770,6 +861,7 @@ export function WhiteboardStage({
                         onClick={() => focusQuestion(Math.max(0, activeProblemIndex - 1))}
                         disabled={activeProblemIndex <= 0}
                         aria-label="Previous question"
+                        title="Previous question (←)"
                         className="px-2 py-1 rounded-lg bg-white/90 hover:bg-slate-100 text-slate-800 border border-slate-300 text-xs font-sans font-semibold inline-flex items-center gap-1 disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
                       >
                         <ChevronLeft className="w-3.5 h-3.5" aria-hidden="true" />
@@ -782,6 +874,7 @@ export function WhiteboardStage({
                         }
                         disabled={activeProblemIndex >= problems.length - 1}
                         aria-label="Next question"
+                        title="Next question (→)"
                         className="px-2 py-1 rounded-lg bg-white/90 hover:bg-slate-100 text-slate-800 border border-slate-300 text-xs font-sans font-semibold inline-flex items-center gap-1 disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
                       >
                         <span>Next Q</span>
@@ -799,13 +892,30 @@ export function WhiteboardStage({
 
                 {showAllQuestions ? (
                   <div data-testid="all-questions-list" className="space-y-6 pt-1">
-                    {visibleListItems.map(({ index: pIdx, problem: prob, solved }) => (
+                    {visibleListItems.map(({ index: pIdx, problem: prob, solved }, pos) => {
+                      const prevExercise = pos > 0 ? (visibleListItems[pos - 1].problem.exercise || '').trim() : '';
+                      const thisExercise = (prob.exercise || '').trim();
+                      const showExerciseHeader = Boolean(thisExercise && thisExercise !== prevExercise);
+                      return (
+                      <div key={`all-q-wrap-${pIdx}`} className="space-y-4">
+                        {showExerciseHeader && (
+                          <div
+                            data-testid="board-exercise-section-header"
+                            className={`px-3.5 py-2 rounded-lg font-sans font-bold text-sm flex items-center gap-2 ${
+                              theme === 'chalkboard'
+                                ? 'bg-amber-400/20 text-amber-200 border border-amber-300/40'
+                                : 'bg-[#185abd] text-white'
+                            }`}
+                          >
+                            <BookOpen className="w-4 h-4 shrink-0" aria-hidden="true" />
+                            <span>{thisExercise}</span>
+                          </div>
+                        )}
                       <div
                         id={`list-q-${pIdx}`}
-                        key={`all-q-${pIdx}`}
-                        className="scroll-mt-24 pb-6 border-b border-dashed border-current/25 last:border-b-0 last:pb-0 space-y-3"
+                        className={`scroll-mt-24 pb-6 border-b border-dashed border-current/25 last:border-b-0 last:pb-0 space-y-3 ${solved ? '' : 'print:hidden'}`}
                       >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center justify-start gap-2">
                           <div className="flex flex-wrap items-baseline gap-2">
                             <span
                               className={`px-2.5 py-0.5 rounded-md text-white text-xs font-sans font-bold whitespace-nowrap ${
@@ -854,10 +964,10 @@ export function WhiteboardStage({
                         </div>
                         {(prob.definition || prob.explanation || prob.keyFormula) && (
                           <div
-                            className={`rounded-lg px-4 py-3 font-sans text-xs sm:text-sm space-y-2 border-l-4 ${
+                            className={`rounded-sm px-4 py-3 font-sans text-xs sm:text-sm space-y-2 border ${
                               theme === 'chalkboard'
-                                ? 'bg-white/10 border-amber-300 text-slate-100'
-                                : 'bg-blue-50/90 border-blue-700 text-slate-800'
+                                ? 'bg-white/10 border-amber-300/40 text-slate-100'
+                                : 'bg-[#f3f6fb] border-[#c7d7ef] text-[#201f1e]'
                             }`}
                           >
                             {prob.definition && (
@@ -868,7 +978,7 @@ export function WhiteboardStage({
                             )}
                             {prob.explanation && (
                               <div className="leading-relaxed opacity-95">
-                                <span className="font-bold">Explanation: </span>
+                                <span className="font-bold">Easy Way to Understand: </span>
                                 <MathText text={prob.explanation} />
                               </div>
                             )}
@@ -882,10 +992,16 @@ export function WhiteboardStage({
                         )}
                         <div className="flex flex-wrap items-baseline gap-2 leading-loose">
                           <span className="font-bold opacity-85">
-                            {prob.kind === 'topic' ? 'Example:' : 'Question:'}
+                            {prob.kind === 'topic' ? 'Easy Example:' : 'Question:'}
                           </span>
                           <span className="marker-underline font-bold">
-                            <MathText text={prob.question} />
+                            <MathText
+                              text={
+                                prob.kind === 'topic'
+                                  ? prob.question.replace(/^(?:for\s+example|example|ex|e\.g\.)\s*[:\-–]?\s*/i, '')
+                                  : prob.question
+                              }
+                            />
                           </span>
                         </div>
                         {(() => {
@@ -910,7 +1026,7 @@ export function WhiteboardStage({
                                   key={`all-q-${pIdx}-s-${sIdx}`}
                                   className="step-row grid grid-cols-1 md:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] gap-2 md:gap-6 items-center py-2 px-2.5"
                                 >
-                                  <div className="flex items-center gap-2 sm:gap-3 font-bold break-words leading-loose">
+                                  <div className="font-math-book flex items-center gap-2 sm:gap-3 font-semibold break-words leading-loose">
                                     {step.lhs ? (
                                       <>
                                         <span className="min-w-[2.5rem] sm:min-w-[6.5rem] text-right opacity-95">
@@ -958,14 +1074,14 @@ export function WhiteboardStage({
                                 <span className="text-xs font-sans font-semibold opacity-80 mr-2">
                                   Answer:
                                 </span>
-                                <span className="font-bold">
+                                <span className="font-math-book font-semibold">
                                   <MathText text={prob.answer} />
                                 </span>
                               </div>
                             </div>
                           </>
                         ) : (
-                          <div className="rounded-lg border border-dashed border-amber-400 bg-amber-50/80 px-4 py-3 font-sans text-xs sm:text-sm text-amber-900 flex flex-wrap items-center justify-between gap-2">
+                          <div className="rounded-lg border border-dashed border-amber-400 bg-amber-50/80 px-4 py-3 font-sans text-xs sm:text-sm text-amber-900 flex flex-wrap items-center justify-start gap-2">
                             <span>Unsolved — steps and answer are hidden for practice.</span>
                             <button
                               type="button"
@@ -983,14 +1099,41 @@ export function WhiteboardStage({
                           </div>
                         )}
                       </div>
-                    ))}
+                      </div>
+                      );
+                    })}
                   </div>
                 ) : (
                   <>
                     <div className="pb-3 border-b border-dashed border-current/20">
-                      <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                      <div className="flex flex-wrap items-center justify-start gap-2 mb-1">
                         <div className="flex flex-wrap items-center gap-2">
-                          {problems.length > 1 && (
+                          {current.exercise && (
+                            <span
+                              data-testid="active-exercise-badge"
+                              className={`px-2 py-0.5 rounded text-xs font-sans font-bold tracking-wide whitespace-nowrap inline-flex items-center gap-1 ${
+                                theme === 'chalkboard'
+                                  ? 'bg-amber-300/20 text-amber-200 border border-amber-300/40'
+                                  : 'bg-blue-50 text-[#185abd] border border-blue-200'
+                              }`}
+                            >
+                              <BookOpen className="w-3 h-3 shrink-0" aria-hidden="true" />
+                              <span>{current.exercise}</span>
+                            </span>
+                          )}
+                          {current.kind === 'topic' && (
+                            <span
+                              data-testid="active-theory-badge"
+                              className={`px-2 py-0.5 rounded text-xs font-sans font-bold tracking-wide whitespace-nowrap ${
+                                theme === 'chalkboard'
+                                  ? 'bg-emerald-300/20 text-emerald-200 border border-emerald-300/40'
+                                  : 'bg-indigo-100 text-indigo-800 border border-indigo-200'
+                              }`}
+                            >
+                              Definition / Theory
+                            </span>
+                          )}
+                          {(problems.length > 1 || hasExerciseGroups(problems)) && (
                             <span
                               data-testid="active-question-badge"
                               className="px-2 py-0.5 rounded bg-[#185abd] text-white text-xs font-sans font-bold tracking-wide whitespace-nowrap"
@@ -1032,10 +1175,10 @@ export function WhiteboardStage({
                       {(current.definition || current.explanation || current.keyFormula) && (
                         <div
                           data-testid="topic-guide-card"
-                          className={`my-2.5 rounded-lg px-4 py-3.5 font-sans text-xs sm:text-sm space-y-2.5 border-l-4 ${
+                          className={`my-2.5 rounded-md px-4 py-3.5 font-sans text-xs sm:text-sm space-y-2.5 ${
                             theme === 'chalkboard'
-                              ? 'bg-white/10 border-amber-300 text-slate-100'
-                              : 'bg-blue-50/90 border-blue-700 text-slate-800'
+                              ? 'bg-white/10 text-slate-100'
+                              : 'bg-[#f4f7fc] text-[#201f1e]'
                           }`}
                         >
                           {current.definition && (
@@ -1057,7 +1200,7 @@ export function WhiteboardStage({
                                   theme === 'chalkboard' ? 'text-amber-200' : 'text-blue-900'
                                 }`}
                               >
-                                Explanation:{' '}
+                                Easy Way to Understand:{' '}
                               </span>
                               <MathText text={current.explanation} />
                             </div>
@@ -1082,10 +1225,16 @@ export function WhiteboardStage({
                       )}
                       <div className="flex flex-wrap items-baseline gap-2 leading-loose">
                         <span className="font-bold opacity-85">
-                          {current.kind === 'topic' ? 'Example:' : 'Question:'}
+                          {current.kind === 'topic' ? 'Easy Example:' : 'Question:'}
                         </span>
-                        <span className="marker-underline font-bold">
-                          <MathText text={current.question} />
+                        <span className="marker-underline font-math-book font-semibold">
+                          <MathText
+                            text={
+                              current.kind === 'topic'
+                                ? current.question.replace(/^(?:for\s+example|example|ex|e\.g\.)\s*[:\-–]?\s*/i, '')
+                                : current.question
+                            }
+                          />
                         </span>
                       </div>
                       {(() => {
@@ -1149,33 +1298,50 @@ export function WhiteboardStage({
                           {visibleSteps.length === 0 && totalSteps > 0 && (
                             <div
                               data-testid="step-prompt-box"
-                              className={`rounded-lg border border-dashed px-4 py-6 text-center font-sans text-xs sm:text-sm ${
+                              className={`rounded-md px-4 py-5 text-center font-sans text-xs sm:text-sm space-y-2.5 ${
                                 theme === 'chalkboard'
-                                  ? 'border-white/30 bg-white/5 text-slate-200'
-                                  : 'border-slate-300 bg-slate-50/85 text-slate-600'
+                                  ? 'bg-white/5 text-slate-200'
+                                  : 'bg-slate-50/80 text-slate-600'
                               }`}
                             >
-                              Click{' '}
-                              <strong
-                                className={
-                                  theme === 'chalkboard'
-                                    ? 'text-emerald-300'
-                                    : 'text-emerald-800'
-                                }
-                              >
-                                Next Step
-                              </strong>{' '}
-                              or press{' '}
-                              <kbd
-                                className={`px-1.5 py-0.5 rounded border text-[11px] font-semibold ${
-                                  theme === 'chalkboard'
-                                    ? 'border-white/40 bg-white/10 text-white'
-                                    : 'border-slate-300 bg-white text-slate-800'
-                                }`}
-                              >
-                                Space
-                              </kbd>{' '}
-                              to reveal Step 1 of {totalSteps}.
+                              <div>
+                                <span className="sm:hidden">Tap </span>
+                                <span className="hidden sm:inline">Click </span>
+                                <strong
+                                  className={
+                                    theme === 'chalkboard'
+                                      ? 'text-emerald-300'
+                                      : 'text-emerald-800'
+                                  }
+                                >
+                                  Next Step
+                                </strong>
+                                <span className="hidden sm:inline">
+                                  {' '}
+                                  or press{' '}
+                                  <kbd
+                                    className={`px-1.5 py-0.5 rounded border text-[11px] font-semibold ${
+                                      theme === 'chalkboard'
+                                        ? 'border-white/40 bg-white/10 text-white'
+                                        : 'border-slate-300 bg-white text-slate-800'
+                                    }`}
+                                  >
+                                    Space
+                                  </kbd>
+                                </span>{' '}
+                                to reveal Step&nbsp;1 of&nbsp;{totalSteps}.
+                              </div>
+                              {current.kind === 'topic' && (
+                                <button
+                                  type="button"
+                                  data-testid="show-example-steps-btn"
+                                  onClick={onShowAll}
+                                  className="no-print px-3.5 py-1.5 rounded-lg bg-[#185abd] hover:bg-[#144a9e] text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
+                                >
+                                  <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
+                                  <span>Show Full Example</span>
+                                </button>
+                              )}
                             </div>
                           )}
                           {visibleSteps.map((step, idx) => {
@@ -1187,7 +1353,7 @@ export function WhiteboardStage({
                                   isLatest ? 'active-step-highlight' : ''
                                 }`}
                               >
-                                <div className="flex items-center gap-2 sm:gap-3 font-bold break-words leading-loose">
+                                <div className="font-math-book flex items-center gap-2 sm:gap-3 font-semibold break-words leading-loose">
                                   {step.lhs ? (
                                     <>
                                       <span className="min-w-[2.5rem] sm:min-w-[6.5rem] text-right opacity-95">
@@ -1239,7 +1405,7 @@ export function WhiteboardStage({
                               <div className="text-xs font-sans font-semibold opacity-80 mb-0.5">
                                 Final Answer
                               </div>
-                              <div className="font-bold">
+                              <div className="font-math-book font-semibold">
                                 <MathText text={current.answer} />
                               </div>
                             </div>
@@ -1302,190 +1468,196 @@ export function WhiteboardStage({
         </div>
       </div>
 
-      {/* MS Word Bottom Status Bar */}
+      {/* Authentic MS Word Bottom Status Bar with Zoom Control */}
       <div
         data-testid="board-bottom-controls"
-        className="no-print bg-[#f3f4f6] border-t border-slate-300 px-3 sm:px-4 py-1.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5 sm:gap-2 text-xs text-slate-700 shrink-0"
+        className="no-print bg-[#f3f2f1] border-t border-[#d2d0ce] px-2.5 py-1 flex items-center justify-between gap-2 text-[11px] sm:text-xs text-[#323130] shrink-0 select-none"
       >
-        <div className="flex items-center justify-between sm:justify-start gap-2">
-          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 font-medium tabular-nums">
-            <span>
+        <div className="flex items-center justify-start gap-2 min-w-0">
+          <div className="flex items-center gap-x-2 font-medium tabular-nums truncate">
+            <span className="whitespace-nowrap">
               {problems.length === 0
                 ? 'Ready'
                 : showAllQuestions
-                ? `All ${problems.length} Questions`
-                : `Page ${activeProblemIndex + 1} of ${problems.length}`}
+                ? `All ${problems.length} Q`
+                : `Q ${activeProblemIndex + 1}/${problems.length}`}
             </span>
             {!isLoading && current && !showAllQuestions && currentIsSolved && totalSteps > 0 && (
               <>
-                <span className="text-slate-300" aria-hidden="true">|</span>
-                <span>
-                  Step {visibleStepCount} of {totalSteps}
+                <span className="text-[#c8c6c4]" aria-hidden="true">|</span>
+                <span className="whitespace-nowrap">
+                  Step {visibleStepCount}/{totalSteps}
                 </span>
               </>
             )}
             {listTotal > 0 && (
               <>
-                <span className="text-slate-300" aria-hidden="true">|</span>
-                <span>
+                <span className="hidden sm:inline text-[#c8c6c4]" aria-hidden="true">|</span>
+                <span className="hidden sm:inline whitespace-nowrap">
                   {solvedCount}/{listTotal} solved
                 </span>
               </>
             )}
           </div>
 
-          <button
-            type="button"
-            onClick={() => setIsFullscreen((v) => !v)}
-            className="sm:hidden px-2 py-0.5 rounded hover:bg-slate-200/80 text-slate-700 text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap transition-colors"
-          >
-            {isFullscreen ? (
+          <div className="hidden sm:flex flex-wrap items-center gap-1.5">
+            {!isLoading && current && !showAllQuestions && currentIsSolved && totalSteps > 0 && (
               <>
-                <Minimize2 className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Normal</span>
-              </>
-            ) : (
-              <>
-                <Maximize2 className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Full</span>
+                <button
+                  type="button"
+                  onClick={onPrevStep}
+                  disabled={visibleStepCount <= 0}
+                  className="px-2 py-0.5 rounded-sm bg-white hover:bg-[#edebe9] text-[#323130] border border-[#c8c6c4] text-[11px] font-semibold inline-flex items-center gap-0.5 disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap transition-colors"
+                >
+                  <ChevronUp className="w-3 h-3" aria-hidden="true" />
+                  <span>Prev</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onNextStep}
+                  disabled={isComplete}
+                  title="Next step (Space)"
+                  className="px-2 py-0.5 rounded-sm bg-[#107c41] hover:bg-[#0b6a35] text-white text-[11px] font-semibold inline-flex items-center gap-0.5 disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap transition-colors"
+                >
+                  <span>Next Step</span>
+                  <ChevronDown className="w-3 h-3" aria-hidden="true" />
+                </button>
+
+                {problems.length > 1 && activeProblemIndex < problems.length - 1 && (
+                  <button
+                    type="button"
+                    onClick={() => focusQuestion(activeProblemIndex + 1)}
+                    title="Next question (→)"
+                    className="px-2 py-0.5 rounded-sm bg-[#185abd] hover:bg-[#144a9e] text-white text-[11px] font-semibold inline-flex items-center gap-0.5 whitespace-nowrap transition-colors"
+                  >
+                    <span>Next Q</span>
+                    <ChevronRight className="w-3 h-3" aria-hidden="true" />
+                  </button>
+                )}
               </>
             )}
-          </button>
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
-          {!isLoading && current && !showAllQuestions && currentIsSolved && totalSteps > 0 && (
-            <>
-              <button
-                type="button"
-                onClick={onPrevStep}
-                disabled={visibleStepCount <= 0}
-                className="px-2 py-1 rounded bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-xs font-semibold inline-flex items-center gap-1 disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap transition-colors"
-              >
-                <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Prev</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={onNextStep}
-                disabled={isComplete}
-                className="px-2.5 py-1 rounded bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold inline-flex items-center gap-1 disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap transition-colors"
-              >
-                <span>Next Step</span>
-                <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
-              </button>
-
-              {!isComplete ? (
-                <button
-                  type="button"
-                  onClick={onShowAll}
-                  className="px-2 py-1 rounded bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-xs font-semibold whitespace-nowrap transition-colors"
-                >
-                  Show All
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={onReplay}
-                  className="px-2 py-1 rounded bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap transition-colors"
-                >
-                  <RotateCcw className="w-3 h-3" aria-hidden="true" />
-                  <span>Replay</span>
-                </button>
-              )}
-
-              {problems.length > 1 && activeProblemIndex < problems.length - 1 && (
-                <button
-                  type="button"
-                  onClick={() => focusQuestion(activeProblemIndex + 1)}
-                  className="px-2.5 py-1 rounded bg-[#185abd] hover:bg-[#144a9e] text-white text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap transition-colors"
-                >
-                  <span>Next Q</span>
-                  <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
-                </button>
-              )}
-            </>
+        <div className="flex items-center justify-end gap-2 shrink-0">
+          {!isLoading && current && !showAllQuestions && problems.length > 1 && activeProblemIndex < problems.length - 1 && (
+            <button
+              type="button"
+              onClick={() => focusQuestion(activeProblemIndex + 1)}
+              className="sm:hidden px-2 py-1 rounded-sm bg-[#185abd] hover:bg-[#144a9e] text-white text-[11px] font-semibold inline-flex items-center gap-0.5 whitespace-nowrap transition-colors"
+            >
+              <span>Next Q</span>
+              <ChevronRight className="w-3 h-3" aria-hidden="true" />
+            </button>
           )}
-
           <button
             type="button"
             onClick={() => setIsFullscreen((v) => !v)}
-            className="hidden sm:inline-flex px-2 py-1 rounded hover:bg-slate-200/80 text-slate-700 text-xs font-semibold items-center gap-1 whitespace-nowrap transition-colors"
+            className="px-2 py-0.5 rounded-sm hover:bg-[#e1dfdd] text-[#323130] text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap transition-colors"
           >
             {isFullscreen ? (
               <>
-                <Minimize2 className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Normal View</span>
+                <Minimize2 className="w-3 h-3" aria-hidden="true" />
+                <span className="sm:hidden">Normal</span>
+                <span className="hidden sm:inline">Normal View</span>
               </>
             ) : (
               <>
-                <Maximize2 className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Full Screen</span>
+                <Maximize2 className="w-3 h-3" aria-hidden="true" />
+                <span className="sm:hidden">Full</span>
+                <span className="hidden sm:inline">Full Screen</span>
               </>
             )}
           </button>
+
+          {/* Classic MS Word Status Bar Zoom Slider */}
+          <div className="hidden sm:flex items-center gap-1.5 pl-2 border-l border-[#d2d0ce]" role="group" aria-label="Document zoom">
+            <button
+              type="button"
+              onClick={() => onChangeFontSize(fontSize === 'lg' ? 'md' : 'sm')}
+              disabled={fontSize === 'sm'}
+              aria-label="Zoom out"
+              className="w-5 h-5 inline-flex items-center justify-center rounded-sm hover:bg-[#e1dfdd] text-[#323130] font-bold disabled:opacity-35"
+            >
+              −
+            </button>
+            <input
+              type="range"
+              min={0}
+              max={2}
+              step={1}
+              value={fontSize === 'sm' ? 0 : fontSize === 'md' ? 1 : 2}
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                onChangeFontSize(v === 0 ? 'sm' : v === 2 ? 'lg' : 'md');
+              }}
+              aria-label="Page zoom level"
+              className="word-zoom-slider w-20 cursor-pointer"
+            />
+            <button
+              type="button"
+              onClick={() => onChangeFontSize(fontSize === 'sm' ? 'md' : 'lg')}
+              disabled={fontSize === 'lg'}
+              aria-label="Zoom in"
+              className="w-5 h-5 inline-flex items-center justify-center rounded-sm hover:bg-[#e1dfdd] text-[#323130] font-bold disabled:opacity-35"
+            >
+              +
+            </button>
+            <span className="w-9 text-right tabular-nums text-[11px] font-medium text-[#605e5c]">
+              {fontSize === 'sm' ? '85%' : fontSize === 'lg' ? '125%' : '100%'}
+            </span>
+          </div>
         </div>
       </div>
 
-      {/* Print-only full packet so multi-question worksheets export every question to PDF */}
-      {problems.length > 1 && !showAllQuestions && (
-        <div className="hidden print:block space-y-6 pt-4">
-          {problems.map((prob, pIdx) => {
-            if (pIdx === activeProblemIndex) return null;
-            const isUnsolved = unsolvedIndices.has(pIdx);
-            return (
-              <div
-                key={`print-${pIdx}`}
-                className="border border-slate-300 rounded-lg p-6 space-y-3 break-inside-avoid"
-              >
-                <div className="text-xs font-bold text-blue-700 uppercase tracking-wide">
-                  {prob.questionNumber || `Q${pIdx + 1}`} · {prob.topic}
-                </div>
-                {!isUnsolved && (prob.definition || prob.explanation || prob.keyFormula) && (
-                  <div className="rounded bg-blue-50 border-l-4 border-blue-700 px-3 py-2 text-sm text-slate-800 space-y-1">
-                    {prob.definition && (
-                      <div>
-                        <strong>Definition:</strong> <MathText text={prob.definition} />
+          {/* Print-only full packet containing ONLY solved questions */}
+          {problems.length > 1 && !showAllQuestions && (
+            <div className="hidden print:block space-y-6 pt-4">
+              {problems.map((prob, pIdx) => {
+                if (pIdx === activeProblemIndex) return null;
+                const isSolved =
+                  !unsolvedIndices.has(pIdx) &&
+                  Boolean(prob.answer?.trim() && Array.isArray(prob.steps) && prob.steps.length > 0);
+                if (!isSolved) return null;
+                return (
+                  <div
+                    key={`print-${pIdx}`}
+                    className="border border-slate-300 rounded-lg p-6 space-y-3 break-inside-avoid"
+                  >
+                    <div className="text-xs font-bold text-blue-700 uppercase tracking-wide">
+                      {[prob.exercise, prob.questionNumber || `Q${pIdx + 1}`, prob.topic].filter(Boolean).join(' · ')}
+                    </div>
+                    {(prob.definition || prob.explanation || prob.keyFormula) && (
+                      <div className="rounded-sm bg-[#f3f6fb] border border-[#c7d7ef] px-3 py-2 text-sm text-[#201f1e] space-y-1">
+                        {prob.definition && (
+                          <div>
+                            <strong>Definition:</strong> <MathText text={prob.definition} />
+                          </div>
+                        )}
+                        {prob.explanation && (
+                          <div>
+                            <strong>Explanation:</strong> <MathText text={prob.explanation} />
+                          </div>
+                        )}
+                        {prob.keyFormula && (
+                          <div className="font-semibold">
+                            <strong>Key Formula:</strong> <MathText text={prob.keyFormula} />
+                          </div>
+                        )}
                       </div>
                     )}
-                    {prob.explanation && (
-                      <div>
-                        <strong>Explanation:</strong> <MathText text={prob.explanation} />
-                      </div>
-                    )}
-                    {prob.keyFormula && (
-                      <div className="font-semibold">
-                        <strong>Key Formula:</strong> <MathText text={prob.keyFormula} />
-                      </div>
-                    )}
-                  </div>
-                )}
-                <div className="text-lg font-bold border-b border-dashed border-slate-300 pb-2 leading-loose">
-                  {prob.kind === 'topic' ? 'Example' : 'Question'}: <MathText text={prob.question} />
-                </div>
-                {(() => {
-                  const fig = inferGeometryDiagram(prob);
-                  return fig ? (
-                    <div className="flex justify-center py-2">
-                      <GeometryFigure spec={fig} theme="whiteboard" />
+                    <div className="text-lg font-bold border-b border-dashed border-slate-300 pb-2 leading-loose">
+                      {prob.kind === 'topic' ? 'Example' : 'Question'}: <MathText text={prob.question} />
                     </div>
-                  ) : null;
-                })()}
-                {isUnsolved ? (
-                  <div className="rounded-lg border border-dashed border-slate-400 p-6 space-y-3">
-                    <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-                      Unsolved — Practice space
-                    </div>
-                    <div className="border-b border-slate-200 pt-5" />
-                    <div className="border-b border-slate-200 pt-5" />
-                    <div className="border-b border-slate-200 pt-5" />
-                    <div className="text-xs font-semibold text-slate-600 pt-1">
-                      Answer: ___________________________
-                    </div>
-                  </div>
-                ) : (
-                  <>
+                    {(() => {
+                      const fig = inferGeometryDiagram(prob);
+                      return fig ? (
+                        <div className="flex justify-center py-2">
+                          <GeometryFigure spec={fig} theme="whiteboard" />
+                        </div>
+                      ) : null;
+                    })()}
                     <div className="space-y-2">
                       {prob.steps.map((step, sIdx) => (
                         <div key={`p-${pIdx}-s-${sIdx}`} className="flex justify-between items-center gap-4 text-sm leading-loose">
@@ -1501,13 +1673,11 @@ export function WhiteboardStage({
                     <div className="pt-2 font-bold text-emerald-800 leading-loose">
                       Final Answer: <MathText text={prob.answer} />
                     </div>
-                  </>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
     </div>
   );
 }

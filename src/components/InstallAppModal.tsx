@@ -91,16 +91,25 @@ export function InstallAppModal({
     >
       <div className="bg-white rounded-2xl border border-slate-200 shadow-xl max-w-lg w-full max-h-[90vh] overflow-y-auto p-5 sm:p-6 space-y-4">
         <div className="flex items-start justify-between gap-3">
-          <div>
-            <h2
-              id="install-modal-title"
-              className="font-display text-lg font-bold text-slate-900"
-            >
-              Install MathBoard App
-            </h2>
-            <p className="text-xs sm:text-sm text-slate-600 mt-0.5">
-              Run MathBoard Studio as a native app on Windows, Android, or iPhone/iPad.
-            </p>
+          <div className="flex items-center gap-3 min-w-0">
+            <span className="w-12 h-12 rounded-xl overflow-hidden bg-[#0a1732] shadow-sm shrink-0 inline-flex items-center justify-center">
+              <img
+                src="/assets/aistudio/Gemini_Generated_Image_d616e6879ed27705__1__64f5b802.jpeg"
+                alt="Digi-MBS logo"
+                className="w-full h-full object-cover scale-[1.36]"
+              />
+            </span>
+            <div className="min-w-0">
+              <h2
+                id="install-modal-title"
+                className="font-display text-lg font-bold text-slate-900"
+              >
+                Install Digi-MBS App
+              </h2>
+              <p className="text-xs sm:text-sm text-slate-600 mt-0.5">
+                Run Digi-MBS as a native app on Windows, Android, or iPhone/iPad.
+              </p>
+            </div>
           </div>
           <button
             type="button"
@@ -116,7 +125,7 @@ export function InstallAppModal({
           <div className="flex items-center gap-2.5 rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-3 text-sm font-medium text-emerald-900">
             <CheckCircle2 className="w-5 h-5 text-emerald-700 shrink-0" aria-hidden="true" />
             <span>
-              MathBoard Studio is installed on this device and ready for standalone use.
+              Digi-MBS is installed on this device and ready for standalone use.
             </span>
           </div>
         ) : isInstallable ? (
@@ -127,7 +136,7 @@ export function InstallAppModal({
             className="w-full px-4 py-3.5 rounded-xl bg-blue-700 hover:bg-blue-800 disabled:opacity-60 text-white text-sm font-semibold flex items-center justify-center gap-2.5 transition-colors shadow-sm"
           >
             <Download className="w-4 h-4 shrink-0" aria-hidden="true" />
-            <span>{installing ? 'Opening Installer…' : 'Install MathBoard App Now'}</span>
+            <span>{installing ? 'Opening Installer…' : 'Install Digi-MBS App Now'}</span>
           </button>
         ) : null}
 
@@ -151,7 +160,7 @@ export function InstallAppModal({
               )}
             </div>
             <p className="text-xs text-slate-600 leading-relaxed">
-              Click the <strong>Install app</strong> icon on the right side of your browser address bar, or open the browser menu (<strong>⋯ / ⋮</strong>) → <strong>Apps</strong> → <strong>Install MathBoard Studio</strong>. It pins directly to your Start Menu and Taskbar.
+              Click the <strong>Install app</strong> icon on the right side of your browser address bar, or open the browser menu (<strong>⋯ / ⋮</strong>) → <strong>Apps</strong> → <strong>Install Digi-MBS</strong>. It pins directly to your Start Menu and Taskbar.
             </p>
           </div>
 

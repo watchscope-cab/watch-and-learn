@@ -1,13 +1,11 @@
-import { getApps, initializeApp } from 'firebase/app';
 import {
   GoogleAuthProvider,
-  getAuth,
   onAuthStateChanged,
   signInWithPopup,
   signOut,
   type User,
 } from 'firebase/auth';
-import firebaseConfig from '../../firebase-applet-config.json';
+import { auth } from '../lib/firebase';
 
 export const CLASSROOM_SCOPES = [
   'https://www.googleapis.com/auth/classroom.addons.student',
@@ -35,9 +33,6 @@ export const CLASSROOM_SCOPES = [
   'https://www.googleapis.com/auth/classroom.topics',
   'https://www.googleapis.com/auth/classroom.topics.readonly',
 ] as const;
-
-const app = getApps().length > 0 ? getApps()[0] : initializeApp(firebaseConfig);
-const auth = getAuth(app);
 
 // Keep OAuth access tokens strictly in memory (never localStorage/sessionStorage)
 let cachedAccessToken: string | null = null;

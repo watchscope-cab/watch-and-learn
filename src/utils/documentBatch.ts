@@ -1,5 +1,12 @@
 export type DocumentKind = 'text' | 'docx' | 'pdf' | 'image' | 'unsupported';
 
+export const MAX_UPLOAD_MB = 100;
+export const MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024;
+
+export function isFileWithinUploadLimit(sizeBytes: number): boolean {
+  return Number.isFinite(sizeBytes) && sizeBytes >= 0 && sizeBytes <= MAX_UPLOAD_BYTES;
+}
+
 export function classifyDocumentFile(fileName: string, mimeType = ''): DocumentKind {
   const lower = (fileName || '').toLowerCase();
   const mime = (mimeType || '').toLowerCase();
@@ -93,4 +100,35 @@ export function formatDurationLabel(ms: number): string {
   const sec = ms / 1000;
   if (sec < 0.2) return 'instantly';
   return `in ${sec.toFixed(1)}s`;
+}
+
+/**
+ * Runs async workers over items with bounded concurrency, preserving order and
+ * settling every item individually so one slow or failing file never discards others.
+ */
+export async function runWithConcurrency<T, R>(
+  items: T[],
+  limit: number,
+  worker: (item: T, index: number) => Promise<R>,
+): Promise<PromiseSettledResult<R>[]> {
+  if (items.length === 0) return [];
+  const results = new Array<PromiseSettledResult<R>>(items.length);
+  const workerCount = Math.max(1, Math.min(limit, items.length));
+  let cursor = 0;
+
+  const runWorker = async () => {
+    while (true) {
+      const idx = cursor++;
+      if (idx >= items.length) return;
+      try {
+        const value = await worker(items[idx], idx);
+        results[idx] = { status: 'fulfilled', value };
+      } catch (reason) {
+        results[idx] = { status: 'rejected', reason };
+      }
+    }
+  };
+
+  await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+  return results;
 }

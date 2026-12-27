@@ -24,11 +24,37 @@ export function partitionLocalSolveList(
   let solvedCount = 0;
 
   parsed.forEach((entry, idx) => {
-    const solved = solveSingleMathLocally(entry.question);
+    const sourceText =
+      entry.kind === 'topic' && entry.definition?.trim()
+        ? entry.definition.trim()
+        : entry.question;
+    const solved = solveSingleMathLocally(sourceText);
     if (solved && solved.answer?.trim() && Array.isArray(solved.steps) && solved.steps.length > 0) {
+      const hasMergedExample =
+        entry.kind === 'topic' &&
+        /^Example:\s+/i.test(entry.question) &&
+        entry.question !== entry.definition;
+      const mergedExampleText = hasMergedExample
+        ? entry.question.replace(/^Example:\s+/i, '').trim()
+        : '';
       items.push({
         ...solved,
+        ...(entry.exercise ? { exercise: entry.exercise } : {}),
         questionNumber: entry.questionNumber || solved.questionNumber || `Q${idx + 1}`,
+        ...(hasMergedExample
+          ? {
+              question: `Example: ${mergedExampleText}`,
+              steps: [
+                {
+                  lhs: 'Example',
+                  op: '→',
+                  rhs: mergedExampleText,
+                  note: 'Easy example from your file',
+                },
+                ...solved.steps,
+              ],
+            }
+          : {}),
       });
       solvedCount++;
     } else {
@@ -63,6 +89,9 @@ export function mergeSolvedOverrides(
       const original = baseItems[targetIdx];
       merged[targetIdx] = {
         ...candidate,
+        ...(original?.exercise || candidate.exercise
+          ? { exercise: original?.exercise || candidate.exercise }
+          : {}),
         questionNumber: original?.questionNumber || candidate.questionNumber || `Q${targetIdx + 1}`,
       };
       newlySolvedCount++;

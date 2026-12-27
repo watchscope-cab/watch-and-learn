@@ -13,19 +13,23 @@ import {
 } from 'lucide-react';
 import type { MathSolution, SolverHistoryEntry } from '../types/math';
 import { MathText } from './MathText';
-import { MATH_TOPICS } from '../data/curriculum';
 import { validateSolveInput } from '../utils/mathEngine';
 import { solveMathLocally } from '../utils/localMathSolver';
 import { mergeSolvedOverrides, partitionLocalSolveList } from '../utils/solveList';
 import { prepareImageAttachment } from '../utils/imageEnhance';
 import {
+  MAX_UPLOAD_MB,
   classifyDocumentFile,
   formatDurationLabel,
+  isFileWithinUploadLimit,
   mergeExtractedTexts,
   relabelBatchProblems,
+  runWithConcurrency,
 } from '../utils/documentBatch';
 import { extractDocxTextOffline } from '../utils/offlineDocx';
-import { extractPdfTextOffline } from '../utils/offlinePdf';
+import { extractPdfTextLayerFast, extractPdfTextOffline } from '../utils/offlinePdf';
+import { detectExerciseHeading } from '../utils/exerciseHelpers';
+import { looksLikeTheoryLine } from '../utils/localTopicExplainer';
 import { recognizeImageTextOffline } from '../utils/offlineOcr';
 import {
   isNetworkOfflineError,
@@ -46,6 +50,7 @@ interface AttachmentItem {
 interface SolveOptions {
   replaceHistory?: boolean;
   sourceLabel?: string;
+  showAllOnBoard?: boolean;
 }
 
 interface SolverPanelProps {
@@ -60,9 +65,11 @@ interface SolverPanelProps {
   history: SolverHistoryEntry[];
   onLoadHistory: (entry: SolverHistoryEntry) => void;
   onClearHistory: () => void;
+  layout?: 'side' | 'bottom';
+  incomingFiles?: { id: number; files: File[] } | null;
+  onIncomingFilesConsumed?: () => void;
 }
 
-const MAX_UPLOAD_BYTES = 24 * 1024 * 1024;
 const MAX_BATCH_FILES = 10;
 const MATH_SYMBOLS = ['+', '−', '×', '÷', '=', 'x', 'y', '²', '√(', '(', ')', '/', '^', '%'];
 
@@ -166,6 +173,9 @@ export function SolverPanel({
   history,
   onLoadHistory,
   onClearHistory,
+  layout = 'side',
+  incomingFiles,
+  onIncomingFilesConsumed,
 }: SolverPanelProps) {
   const [query, setQuery] = useState('');
   const [extractedFromFile, setExtractedFromFile] = useState(false);
@@ -219,8 +229,8 @@ export function SolverPanel({
 
     for (const file of incoming) {
       const name = file.name || 'uploaded-file';
-      if (file.size > MAX_UPLOAD_BYTES) {
-        skipped.push(`${name} (over 24 MB)`);
+      if (!isFileWithinUploadLimit(file.size)) {
+        skipped.push(`${name} (over ${MAX_UPLOAD_MB} MB)`);
         continue;
       }
       const kind = classifyDocumentFile(name, file.type || '');
@@ -325,19 +335,39 @@ export function SolverPanel({
         : Promise.resolve([]);
 
     const pdfTask = Promise.allSettled(
-      pdfFiles.map(async (f): Promise<AttachmentItem> => {
-        const name = f.name || 'document.pdf';
-        const base64 = await readFileAsBase64(f);
-        return {
-          id: makeAttachmentId(name),
-          base64,
-          mimeType: 'application/pdf',
-          fileName: name,
-          previewUrl: null,
-          sourceFile: f,
-          scanNote: 'multi-page OCR ready',
-        };
-      }),
+      pdfFiles.map(
+        async (
+          f,
+        ): Promise<
+          | { kind: 'text'; fileName: string; text: string }
+          | { kind: 'media'; item: AttachmentItem }
+        > => {
+          const name = f.name || 'document.pdf';
+          try {
+            const fast = await extractPdfTextLayerFast(f, (status) => {
+              setBanner({ type: 'info', text: status });
+            });
+            if (fast.text && fast.text.length >= 12) {
+              return { kind: 'text', fileName: name, text: fast.text };
+            }
+          } catch {
+            // Fall through to OCR upload if native PDF text layer fails
+          }
+          const base64 = await readFileAsBase64(f);
+          return {
+            kind: 'media',
+            item: {
+              id: makeAttachmentId(name),
+              base64,
+              mimeType: 'application/pdf',
+              fileName: name,
+              previewUrl: null,
+              sourceFile: f,
+              scanNote: 'scanned PDF · OCR ready',
+            },
+          };
+        },
+      ),
     );
 
     const imageTask = Promise.allSettled(
@@ -380,8 +410,15 @@ export function SolverPanel({
 
     if (pdfRes.status === 'fulfilled') {
       pdfRes.value.forEach((r, idx) => {
-        if (r.status === 'fulfilled') newMediaItems.push(r.value);
-        else warnings.push(`Could not read ${pdfFiles[idx].name}`);
+        if (r.status === 'fulfilled') {
+          if (r.value.kind === 'text') {
+            textEntries.push({ fileName: r.value.fileName, text: r.value.text });
+          } else {
+            newMediaItems.push(r.value.item);
+          }
+        } else {
+          warnings.push(`Could not read ${pdfFiles[idx].name}`);
+        }
       });
     }
 
@@ -470,6 +507,13 @@ export function SolverPanel({
   };
 
   processFilesRef.current = processFiles;
+
+  useEffect(() => {
+    if (!incomingFiles || incomingFiles.files.length === 0) return;
+    const filesToProcess = incomingFiles.files;
+    onIncomingFilesConsumed?.();
+    void processFilesRef.current(filesToProcess);
+  }, [incomingFiles, onIncomingFilesConsumed]);
 
   useEffect(() => {
     const handlePaste = (e: ClipboardEvent) => {
@@ -566,11 +610,12 @@ export function SolverPanel({
     if (attachments.length === 0) return;
     setExtracting(true);
     const startedAt = performance.now();
+    const totalCount = attachments.length;
     setBanner({
       type: 'info',
       text:
-        attachments.length > 1
-          ? `Reading all ${attachments.length} documents in parallel...`
+        totalCount > 1
+          ? `Reading ${totalCount} documents quickly in parallel...`
           : 'Reading document fast...',
     });
 
@@ -583,55 +628,137 @@ export function SolverPanel({
       return;
     }
 
-    const controller = new AbortController();
-    const timeoutId = window.setTimeout(() => controller.abort(), 35000);
-
     try {
-      const res = await fetch('/api/extract', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: controller.signal,
-        body: JSON.stringify({
-          attachments: attachments.map((a) => ({
-            base64: a.base64,
-            mimeType: a.mimeType,
-            fileName: a.fileName,
-          })),
-        }),
+      let completedCount = 0;
+      const warnings: string[] = [];
+      const extractedEntries: Array<{ fileName: string; text: string }> = [];
+
+      const settled = await runWithConcurrency(attachments, 3, async (item) => {
+        // 1. Instant native PDF text layer check before sending any bytes to server
+        if (item.mimeType === 'application/pdf' && item.sourceFile) {
+          try {
+            const fast = await extractPdfTextLayerFast(item.sourceFile);
+            if (fast.text && fast.text.length >= 12) {
+              completedCount += 1;
+              if (totalCount > 1) {
+                setBanner({
+                  type: 'info',
+                  text: `Read ${completedCount}/${totalCount} documents...`,
+                });
+              }
+              return { fileName: item.fileName, text: fast.text, source: 'native' as const };
+            }
+          } catch {
+            // Fall through to fast online OCR
+          }
+        }
+
+        // 2. Per-file online OCR with generous timeout so one slow file never cancels the batch
+        const controller = new AbortController();
+        const timeoutId = window.setTimeout(() => controller.abort(), 55000);
+        try {
+          const res = await fetch('/api/extract', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal: controller.signal,
+            body: JSON.stringify({
+              base64: item.base64,
+              mimeType: item.mimeType,
+              fileName: item.fileName,
+            }),
+          });
+          const data = (await res.json()) as {
+            text?: string;
+            warnings?: string[];
+            error?: string;
+          };
+          if (!res.ok || !data.text) {
+            throw new Error(data.error || `Could not read ${item.fileName}.`);
+          }
+          if (data.warnings?.length) warnings.push(...data.warnings);
+          completedCount += 1;
+          if (totalCount > 1) {
+            setBanner({
+              type: 'info',
+              text: `Read ${completedCount}/${totalCount} documents...`,
+            });
+          }
+          return { fileName: item.fileName, text: data.text, source: 'online' as const };
+        } catch (onlineErr) {
+          // 3. Automatic fallback to built-in local OCR when online extraction times out or stalls
+          const isTimeout = onlineErr instanceof Error && onlineErr.name === 'AbortError';
+          if (isTimeout || isNetworkOfflineError(onlineErr)) {
+            setBanner({
+              type: 'info',
+              text: `Online OCR busy — finishing ${item.fileName} with fast local OCR...`,
+            });
+            const offline = await extractAttachmentsOffline([item], (status) => {
+              setBanner({ type: 'info', text: status });
+            });
+            if (offline.entries.length > 0) {
+              if (offline.warnings.length) warnings.push(...offline.warnings);
+              completedCount += 1;
+              return {
+                fileName: offline.entries[0].fileName,
+                text: offline.entries[0].text,
+                source: 'offline' as const,
+              };
+            }
+          }
+          throw onlineErr;
+        } finally {
+          window.clearTimeout(timeoutId);
+        }
       });
-      const data = (await res.json()) as {
-        text?: string;
-        warnings?: string[];
-        error?: string;
-      };
-      if (!res.ok || !data.text) {
-        throw new Error(data.error || 'Could not extract text.');
+
+      let usedOfflineFallback = false;
+      settled.forEach((result, idx) => {
+        const label = attachments[idx].fileName || `Document ${idx + 1}`;
+        if (result.status === 'fulfilled' && result.value.text) {
+          extractedEntries.push({ fileName: result.value.fileName, text: result.value.text });
+          if (result.value.source === 'offline') usedOfflineFallback = true;
+        } else if (result.status === 'rejected') {
+          const isTimeout =
+            result.reason instanceof Error && result.reason.name === 'AbortError';
+          warnings.push(
+            isTimeout
+              ? `${label}: timed out — try splitting into fewer pages.`
+              : result.reason instanceof Error
+                ? result.reason.message
+                : `Could not read ${label}.`,
+          );
+        }
+      });
+
+      if (extractedEntries.length === 0) {
+        setBanner({
+          type: 'error',
+          text:
+            warnings[0] ||
+            'Could not read text from the file(s). Please try a clearer image or fewer pages.',
+        });
+        return;
       }
-      setQuery(data.text);
+
+      const merged = mergeExtractedTexts(extractedEntries);
+      setQuery(merged);
       setExtractedFromFile(true);
       const timing = formatDurationLabel(performance.now() - startedAt);
       setBanner({
         type: 'success',
-        text: `Read ${attachments.length} ${attachments.length === 1 ? 'document' : 'documents'} ${timing}! Click Solve All below to solve every extracted question.${
-          data.warnings?.length ? ` Note: ${data.warnings[0]}` : ''
+        text: `Read ${extractedEntries.length} ${extractedEntries.length === 1 ? 'document' : 'documents'}${usedOfflineFallback ? ' (with local OCR fallback)' : ''} ${timing}! Click Solve All below to solve every extracted question.${
+          warnings.length ? ` Note: ${warnings[0]}` : ''
         }`,
       });
     } catch (err) {
-      if (isNetworkOfflineError(err)) {
-        await runOfflineExtractIntoQuery(attachments, startedAt);
-      } else {
-        const isTimeout = err instanceof Error && err.name === 'AbortError';
-        setBanner({
-          type: 'error',
-          text: isTimeout
-            ? 'Reading took too long. Try again or upload fewer pages at once.'
-            : err instanceof Error
-              ? err.message
-              : 'Unable to extract text.',
-        });
-      }
+      setBanner({
+        type: 'error',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'Unable to extract text. Please try again.',
+      });
     } finally {
-      window.clearTimeout(timeoutId);
       setExtracting(false);
     }
   };
@@ -802,7 +929,7 @@ export function SolverPanel({
 
     const controller = new AbortController();
     activeAbortRef.current = controller;
-    const timeoutMs = hasMedia ? 40000 : 22000;
+    const timeoutMs = hasMedia ? 75000 : 28000;
     const timeoutId = window.setTimeout(() => controller.abort(), timeoutMs);
 
     setLoading(true);
@@ -847,10 +974,22 @@ export function SolverPanel({
         saveCachedSolution(queryText, data.problems);
       }
       if (!queryText.trim() && hasMedia && data.problems.length > 0) {
-        const extractedLines = data.problems
-          .map((p, idx) => `${idx + 1}. ${(p.question || '').trim()}`)
-          .filter((line) => !/^\d+\.\s*$/.test(line))
-          .join('\n');
+        const outLines: string[] = [];
+        let lastEx = '';
+        data.problems.forEach((p, idx) => {
+          const ex = (p.exercise || '').trim();
+          if (ex && ex !== lastEx) {
+            if (outLines.length > 0) outLines.push('');
+            outLines.push(ex);
+            lastEx = ex;
+          }
+          const qText = (p.question || '').trim();
+          if (!qText) return;
+          const label = (p.questionNumber || `${idx + 1}`).trim();
+          const prefix = /^Q\d+/i.test(label) ? `${label}:` : `${idx + 1}.`;
+          outLines.push(`${prefix} ${qText}`);
+        });
+        const extractedLines = outLines.join('\n');
         if (extractedLines) {
           setQuery(extractedLines);
           setExtractedFromFile(true);
@@ -876,7 +1015,12 @@ export function SolverPanel({
     } catch (err) {
       if (opts.runId !== activeRunIdRef.current) return;
       const isOffline = isNetworkOfflineError(err);
-      if (isOffline && hasMedia) {
+      const isTimeout = err instanceof Error && err.name === 'AbortError';
+      if ((isOffline || isTimeout) && hasMedia) {
+        setBanner({
+          type: 'info',
+          text: 'Online solver is slow — reading & solving locally...',
+        });
         await solveOfflineWithAttachments(
           opts.textEntries || (queryText.trim() ? [{ fileName: 'Text', text: queryText }] : []),
           mediaItems,
@@ -885,7 +1029,6 @@ export function SolverPanel({
         return;
       }
       onUploadFailed();
-      const isTimeout = err instanceof Error && err.name === 'AbortError';
       setBanner({
         type: 'error',
         text: isTimeout
@@ -1048,6 +1191,7 @@ export function SolverPanel({
       onSolved(items, outputLabel, {
         replaceHistory: shouldReplaceHistory,
         sourceLabel: outputLabel,
+        showAllOnBoard: true,
       });
       setBanner({
         type: 'success',
@@ -1121,6 +1265,7 @@ export function SolverPanel({
       onSolved(merged, outputLabel, {
         replaceHistory: shouldReplaceHistory,
         sourceLabel: outputLabel,
+        showAllOnBoard: true,
       });
       setBanner({
         type: totalSolved > 0 ? 'success' : 'error',
@@ -1160,165 +1305,6 @@ export function SolverPanel({
     }
   };
 
-  const handleSolveWordPreset = async (problemText: string, presetLabel: string) => {
-    activeAbortRef.current?.abort();
-    const runId = ++activeRunIdRef.current;
-    setAttachments([]);
-    setQuery(problemText);
-    setExtractedFromFile(false);
-
-    const localSolved = solveMathLocally(problemText);
-    if (localSolved && localSolved.length > 0) {
-      onSolved(localSolved, presetLabel);
-      const isSingleTopic = localSolved.length === 1 && localSolved[0].kind === 'topic';
-      setBanner({
-        type: 'success',
-        text: isSingleTopic
-          ? `Showing definition, explanation & example for ${localSolved[0].topic} instantly (offline mode).`
-          : `Solved ${presetLabel} instantly on the whiteboard (offline mode).`,
-      });
-      return;
-    }
-
-    const cached = lookupCachedSolution(problemText);
-    if (cached && cached.length > 0) {
-      onSolved(cached, presetLabel);
-      setBanner({
-        type: 'success',
-        text: `Loaded ${presetLabel} from offline cache.`,
-      });
-      return;
-    }
-
-    if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      setBanner({
-        type: 'error',
-        text: 'This multi-step word problem needs an internet connection to solve.',
-      });
-      return;
-    }
-
-    await runSolveRequest(problemText, [], {
-      runId,
-      sourceLabel: presetLabel,
-      replaceHistory: false,
-    });
-  };
-
-  const wordProblemExamples: Array<{ label: string; text: string }> = [
-    {
-      label: 'Speed & Time',
-      text: 'A train travels 180 km in 3 hours. What is its average speed?',
-    },
-    {
-      label: 'Profit & Loss',
-      text: 'A shopkeeper bought a bag for $500 and sold it for $625. Find the profit percent.',
-    },
-    {
-      label: 'Simple Interest',
-      text: 'Find the simple interest on a principal of $1000 at 5% for 3 years.',
-    },
-    {
-      label: 'Age (Algebra)',
-      text: 'Maria is 4 years older than twice her brother Sam. The sum of their ages is 34. How old is each?',
-    },
-    {
-      label: 'Work & Time',
-      text: 'Pipe A fills a tank in 6 hours and Pipe B fills it in 3 hours. How long to fill it together?',
-    },
-    {
-      label: 'Probability',
-      text: 'A bag has 3 red and 5 blue balls. Find the probability of picking a red ball.',
-    },
-  ];
-
-  const geometryProblemExamples = [
-    {
-      label: 'Cylinder Volume',
-      text: 'Find the volume of a cylinder with radius 7 cm and height 10 cm.',
-    },
-    {
-      label: 'Cone Volume',
-      text: 'Find the volume of a cone with radius 3 cm and height 12 cm.',
-    },
-    {
-      label: 'Trapezoid Area',
-      text: 'Find the area of a trapezoid with bases 8 cm and 12 cm and height 5 cm.',
-    },
-    {
-      label: 'Pythagoras',
-      text: 'Find the hypotenuse of a right triangle with legs 6 cm and 8 cm.',
-    },
-    {
-      label: 'Circle Area',
-      text: 'Find the area of a circle with diameter 14 cm.',
-    },
-    {
-      label: 'Cuboid Volume',
-      text: 'Find the volume of a cuboid 5 cm × 4 cm × 3 cm.',
-    },
-    {
-      label: 'Coordinate Distance',
-      text: 'Find the distance between (1, 2) and (4, 6).',
-    },
-    {
-      label: 'Complement Angle',
-      text: 'Find the complementary angle of 35°.',
-    },
-  ];
-
-  const basicGeoExamples = [
-    {
-      label: 'Clock 9:00',
-      text: 'Find the two angles between hour and minute hands of a clock at 9 o’clock.',
-    },
-    {
-      label: 'Clock 2:35',
-      text: 'Find the angle between the hands of a clock at 2:35.',
-    },
-    {
-      label: 'Compass NE→NW',
-      text: 'Through what angle do you turn clockwise from North-East to North-West?',
-    },
-    {
-      label: '5 Points Segments',
-      text: 'Find the number of line segments formed by 5 points A, B, C, D, E on a line.',
-    },
-    {
-      label: '4 Rays Angles',
-      text: 'Find the number of angles formed by 4 rays AB, AC, AD, AE from vertex A.',
-    },
-    {
-      label: '48 Spokes',
-      text: 'If a bicycle wheel has 48 spokes, find the angle between two consecutive spokes.',
-    },
-    {
-      label: 'Ruler Cut-off',
-      text: 'From line segment AB = 8.2 cm cut off AC = 3.7 cm. Measure the remaining CB.',
-    },
-    {
-      label: 'Ruler Midpoint',
-      text: 'Draw a line segment PQ = 7.2 cm and mark its midpoint O.',
-    },
-    {
-      label: 'Classify 230°',
-      text: 'Classify the angle 230°.',
-    },
-    {
-      label: 'Line Endpoints',
-      text: 'How many endpoints does a ray have?',
-    },
-  ];
-
-  const quickExamples = [
-    MATH_TOPICS[0].workedExamples[0],
-    MATH_TOPICS[6].workedExamples[0],
-    MATH_TOPICS[1].workedExamples[0],
-    MATH_TOPICS[3].workedExamples[0],
-    MATH_TOPICS[8].workedExamples[0],
-    MATH_TOPICS[10].workedExamples[0],
-  ];
-
   return (
     <div
       onDragOver={(e) => {
@@ -1336,8 +1322,10 @@ export function SolverPanel({
           void processFiles(e.dataTransfer.files);
         }
       }}
-      className={`bg-white rounded-xl border p-4 sm:p-5 space-y-4 transition-colors ${
-        isDragging ? 'border-blue-600 bg-blue-50/40' : 'border-slate-200'
+      className={`transition-colors ${
+        layout === 'bottom'
+          ? `w-full px-3 sm:px-6 py-3 space-y-2.5 ${isDragging ? 'bg-blue-50/50' : 'bg-[#faf9f8]'}`
+          : `bg-white border rounded-xl p-4 sm:p-5 space-y-4 ${isDragging ? 'border-blue-600 bg-blue-50/40' : 'border-[#d2d0ce]'}`
       }`}
     >
       <input
@@ -1367,19 +1355,22 @@ export function SolverPanel({
         }}
       />
 
-      <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
-        <label htmlFor="custom-problem-input" className="font-semibold text-slate-900 text-sm">
-          Solve Any Math Problem
-        </label>
-        <span>Multi-file: .pdf · .docx/.doc · .txt · Photos</span>
-      </div>
-
-      <div className="space-y-2">
+      <div
+        className={
+          layout === 'bottom'
+            ? 'grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_310px] gap-3 items-start'
+            : 'space-y-4'
+        }
+      >
+      <div className="space-y-2 min-w-0">
         <div className="relative">
+          <label htmlFor="custom-problem-input" className="sr-only">
+            Solve Any Math Problem
+          </label>
           <textarea
             ref={textareaRef}
             id="custom-problem-input"
-            rows={4}
+            rows={layout === 'bottom' ? 3 : 4}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
@@ -1389,7 +1380,9 @@ export function SolverPanel({
               }
             }}
             placeholder="Type any topic name for definition & example (e.g. Prime Numbers, Pythagoras Theorem), equation, word problem, or drop PDFs/Word/photos..."
-            className="w-full pl-3.5 pr-9 py-2.5 rounded-lg border border-slate-300 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600 resize-y min-h-[104px]"
+            className={`w-full pl-3.5 pr-9 py-2 rounded-sm border border-[#c8c6c4] text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600 resize-y ${
+              layout === 'bottom' ? 'min-h-[78px]' : 'min-h-[104px]'
+            }`}
           />
           {query && (
             <button
@@ -1409,23 +1402,49 @@ export function SolverPanel({
         {/* Live Book-Style Preview for extracted file text or typed fractions/exponents */}
         {query.trim() &&
           (extractedFromFile ||
-            /[\/^⁰¹²³⁴⁵⁶⁷⁸⁹¼½¾⅐⅑⅒⅓⅔⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞√∛∜]|(?:sqrt|cbrt)\s*\(/i.test(query)) && (() => {
+            /[\/^⁰¹²³⁴⁵⁶⁷⁸⁹¼½¾⅐⅑⅒⅓⅔⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞√∛∜]|(?:sqrt|cbrt)\s*\(/i.test(query) ||
+            /^(?:definition|def\.?|theorem|rule|propert(?:y|ies)|concept|formula|law|axiom|note|define|what is|what are|exercise|ex\.?)\b/im.test(query)) && (() => {
             const previewLines = query
               .split(/\r?\n/)
               .map((line) => line.trim())
               .filter(Boolean);
+            const detectedExercises = previewLines.filter((l) => Boolean(detectExerciseHeading(l))).length;
+            let attachedExamples = 0;
+            let prevWasTheory = false;
+            const classifiedPreview = previewLines.map((line) => {
+              if (detectExerciseHeading(line)) {
+                prevWasTheory = false;
+                return { kind: 'exercise' as const, line };
+              }
+              if (prevWasTheory && /^(?:example|ex\.?|e\.?\s*g\.?)\s*[:\-–—]\s+/i.test(line)) {
+                attachedExamples += 1;
+                return { kind: 'example' as const, line };
+              }
+              if (looksLikeTheoryLine(line)) {
+                prevWasTheory = true;
+                return { kind: 'theory' as const, line };
+              }
+              prevWasTheory = false;
+              return { kind: 'question' as const, line };
+            });
+            const questionLineCount = Math.max(
+              0,
+              previewLines.length - detectedExercises - attachedExamples,
+            );
             return (
               <div
                 data-testid="extracted-book-preview"
                 className="rounded-lg border border-blue-200 bg-blue-50/40 px-3.5 py-2.5 space-y-2"
               >
-                <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-blue-900">
+                <div className="flex flex-wrap items-center justify-start gap-2 text-[11px] font-semibold text-blue-900">
                   <div className="min-w-0 flex items-center gap-2">
                     <span className="truncate">
                       {extractedFromFile ? 'Extracted Data (Book Style)' : 'Book-Style Preview'}
                     </span>
                     <span className="text-blue-700/80 tabular-nums shrink-0">
-                      {previewLines.length} {previewLines.length === 1 ? 'line' : 'lines'}
+                      {detectedExercises > 0
+                        ? `${detectedExercises} ${detectedExercises === 1 ? 'exercise' : 'exercises'} · ${questionLineCount} ${questionLineCount === 1 ? 'item' : 'items'}`
+                        : `${questionLineCount} ${questionLineCount === 1 ? 'item' : 'items'}`}
                     </span>
                   </div>
                   <button
@@ -1444,8 +1463,8 @@ export function SolverPanel({
                       <>
                         <Zap className="w-3 h-3" aria-hidden="true" />
                         <span>
-                          {previewLines.length > 1
-                            ? `Solve All (${previewLines.length})`
+                          {questionLineCount > 1
+                            ? `Solve All Qs (${questionLineCount})`
                             : 'Solve'}
                         </span>
                       </>
@@ -1453,28 +1472,68 @@ export function SolverPanel({
                   </button>
                 </div>
                 <div className="max-h-64 overflow-y-auto space-y-1.5 pr-1 font-math text-sm text-slate-900 leading-[2]">
-                  {previewLines.map((line, idx) => (
-                    <div
-                      key={`prev-${idx}`}
-                      className="rounded bg-white/90 border border-blue-100 px-2.5 py-1 break-words"
-                    >
-                      <MathText text={line} />
-                    </div>
-                  ))}
+                  {classifiedPreview.map(({ kind, line }, idx) => {
+                    if (kind === 'exercise') {
+                      const exLabel = detectExerciseHeading(line) || line;
+                      return (
+                        <div
+                          key={`prev-ex-${idx}`}
+                          data-testid="preview-exercise-header"
+                          className="rounded bg-[#185abd] text-white font-sans font-bold text-xs px-2.5 py-1 tracking-wide"
+                        >
+                          {exLabel}
+                        </div>
+                      );
+                    }
+                    if (kind === 'theory') {
+                      return (
+                        <div
+                          key={`prev-th-${idx}`}
+                          data-testid="preview-theory-item"
+                          className="rounded bg-indigo-50/90 border border-indigo-200 px-2.5 py-1.5 break-words font-sans text-xs text-indigo-950 flex items-start gap-2"
+                        >
+                          <span className="px-1.5 py-0.5 rounded bg-indigo-700 text-white text-[10px] font-bold uppercase tracking-wide shrink-0 mt-0.5">
+                            Def
+                          </span>
+                          <span className="min-w-0 leading-relaxed">
+                            <MathText text={line} />
+                          </span>
+                        </div>
+                      );
+                    }
+                    if (kind === 'example') {
+                      return (
+                        <div
+                          key={`prev-exm-${idx}`}
+                          className="ml-3 rounded bg-emerald-50/80 border border-emerald-200 px-2.5 py-1 break-words font-sans text-xs text-emerald-950 leading-relaxed"
+                        >
+                          <MathText text={line} />
+                        </div>
+                      );
+                    }
+                    return (
+                      <div
+                        key={`prev-${idx}`}
+                        className="rounded bg-white/90 border border-blue-100 px-2.5 py-1 break-words"
+                      >
+                        <MathText text={line} />
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             );
           })()}
 
         {/* Quick Math Symbol Pad */}
-        <div className="flex flex-wrap gap-1" role="group" aria-label="Insert math symbols">
+        <div className="flex flex-wrap gap-1.5 sm:gap-1" role="group" aria-label="Insert math symbols">
           {MATH_SYMBOLS.map((sym) => (
             <button
               key={sym}
               type="button"
               onClick={() => insertSymbol(sym)}
               aria-label={`Insert ${sym}`}
-              className="min-w-[2rem] h-7 px-2 rounded border border-slate-200 bg-slate-50 hover:bg-blue-50 hover:border-blue-300 hover:text-blue-800 text-xs font-math font-semibold text-slate-700 transition-colors"
+              className="min-w-[2.35rem] sm:min-w-[2rem] h-9 sm:h-7 px-2 rounded border border-slate-200 bg-slate-50 hover:bg-blue-50 hover:border-blue-300 hover:text-blue-800 text-sm sm:text-xs font-math font-semibold text-slate-700 transition-colors"
             >
               {sym}
             </button>
@@ -1482,27 +1541,28 @@ export function SolverPanel({
         </div>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+      <div className="space-y-2 min-w-0">
+      <div className="grid grid-cols-2 gap-2">
         <button
           type="button"
           onClick={() => fileInputRef.current?.click()}
-          className="px-3 py-2.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
+          className="px-3 py-2.5 sm:py-2 rounded-sm bg-[#f3f2f1] hover:bg-[#e1dfdd] text-[#323130] border border-[#c8c6c4] text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
         >
-          <Upload className="w-4 h-4" aria-hidden="true" />
+          <Upload className="w-4 h-4 shrink-0" aria-hidden="true" />
           <span>Upload Files</span>
         </button>
 
         <button
           type="button"
           onClick={() => cameraInputRef.current?.click()}
-          className="px-3 py-2.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
+          className="px-3 py-2.5 sm:py-2 rounded-sm bg-[#f3f2f1] hover:bg-[#e1dfdd] text-[#323130] border border-[#c8c6c4] text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
         >
-          <Camera className="w-4 h-4" aria-hidden="true" />
+          <Camera className="w-4 h-4 shrink-0" aria-hidden="true" />
           <span>Scan Camera</span>
         </button>
       </div>
 
-      <div className="flex items-center justify-between gap-2 text-xs text-slate-600">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
         <label className="inline-flex items-center gap-2 cursor-pointer select-none">
           <input
             type="checkbox"
@@ -1512,46 +1572,46 @@ export function SolverPanel({
           />
           <span>Auto-enhance blurry or dark photos</span>
         </label>
-        <span className="text-slate-400">Up to 10 files</span>
+        <span className="text-slate-400">Up to 10 files · {MAX_UPLOAD_MB} MB max</span>
       </div>
 
-      <button
-        type="button"
-        onClick={() => void handleSolve()}
-        disabled={loading}
-        className="w-full px-4 py-2.5 rounded-lg bg-blue-700 hover:bg-blue-800 disabled:opacity-60 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors"
-      >
-        {loading ? (
-          <>
-            <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
-            <span>
-              {attachments.length > 1
-                ? `Reading & Solving ${attachments.length} Files...`
-                : attachments.length === 1
-                  ? 'Scanning & Solving...'
-                  : 'Solving Fast...'}
-            </span>
-          </>
-        ) : (
-          <>
-            <Zap className="w-4 h-4" aria-hidden="true" />
-            <span>
-              {attachments.length > 1
-                ? `Scan & Solve All (${attachments.length})`
-                : attachments.length === 1
-                  ? 'Scan & Solve on Board'
-                  : 'Solve on Whiteboard'}
-            </span>
-          </>
-        )}
-      </button>
+      {attachments.length > 0 && (
+        <button
+          type="button"
+          onClick={() => void handleSolve()}
+          disabled={loading}
+          className="w-full px-4 py-2 rounded-sm bg-[#185abd] hover:bg-[#144a9e] disabled:opacity-60 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors"
+        >
+          {loading ? (
+            <>
+              <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+              <span>
+                {attachments.length > 1
+                  ? `Reading & Solving ${attachments.length} Files...`
+                  : 'Scanning & Solving...'}
+              </span>
+            </>
+          ) : (
+            <>
+              <Zap className="w-4 h-4" aria-hidden="true" />
+              <span>
+                {attachments.length > 1
+                  ? `Scan & Solve All (${attachments.length})`
+                  : 'Scan & Solve on Board'}
+              </span>
+            </>
+          )}
+        </button>
+      )}
+      </div>
+      </div>
 
 
 
       {/* Attachments List */}
       {attachments.length > 0 && (
         <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2.5">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-start gap-3">
             <span className="text-xs font-semibold text-slate-700">
               Attached ({attachments.length})
             </span>
@@ -1645,93 +1705,10 @@ export function SolverPanel({
         </div>
       )}
 
-      {/* Geometry Problems (with Figure) */}
-      <div className="pt-2 border-t border-slate-100 space-y-2" data-testid="geometry-presets">
-        <div className="text-xs font-semibold text-slate-600">
-          Geometry Problems (Solved with Figure)
-        </div>
-        <div className="flex flex-wrap gap-1.5">
-          {geometryProblemExamples.map((gp) => (
-            <button
-              key={gp.label}
-              type="button"
-              disabled={loading}
-              onClick={() => void handleSolveWordPreset(gp.text, gp.label)}
-              title={gp.text}
-              className="px-2.5 py-1.5 rounded-md text-xs font-medium bg-indigo-50/80 hover:bg-indigo-100 text-indigo-900 border border-indigo-200 transition-colors disabled:opacity-50 whitespace-nowrap"
-            >
-              {gp.label}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* Basic Geometry (Chapter 9) */}
-      <div className="pt-2 border-t border-slate-100 space-y-2" data-testid="basic-geo-presets">
-        <div className="text-xs font-semibold text-slate-600">
-          Basic Geometric Figures (Ch. 9)
-        </div>
-        <div className="flex flex-wrap gap-1.5">
-          {basicGeoExamples.map((bg) => (
-            <button
-              key={bg.label}
-              type="button"
-              disabled={loading}
-              onClick={() => void handleSolveWordPreset(bg.text, bg.label)}
-              title={bg.text}
-              className="px-2.5 py-1.5 rounded-md text-xs font-medium bg-amber-50/80 hover:bg-amber-100 text-amber-900 border border-amber-200 transition-colors disabled:opacity-50 whitespace-nowrap"
-            >
-              {bg.label}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* Word Problem Examples */}
-      <div className="pt-2 border-t border-slate-100 space-y-2">
-        <div className="text-xs font-semibold text-slate-600">Word Problem Examples</div>
-        <div className="flex flex-wrap gap-1.5">
-          {wordProblemExamples.map((wp) => (
-            <button
-              key={wp.label}
-              type="button"
-              disabled={loading}
-              onClick={() => void handleSolveWordPreset(wp.text, wp.label)}
-              title={wp.text}
-              className="px-2.5 py-1.5 rounded-md text-xs font-medium bg-blue-50/70 hover:bg-blue-100 text-blue-900 border border-blue-200 transition-colors disabled:opacity-50 whitespace-nowrap"
-            >
-              {wp.label}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* Quick Classroom Examples */}
-      <div className="pt-2 border-t border-slate-100 space-y-2">
-        <div className="text-xs font-semibold text-slate-600">Quick Classroom Examples</div>
-        <div className="flex flex-wrap gap-1.5">
-          {quickExamples.map((ex, i) => (
-            <button
-              key={`quick-${i}`}
-              type="button"
-              onClick={() => {
-                setQuery(ex.question);
-                setExtractedFromFile(false);
-                onSolved([ex], ex.question);
-                setBanner(null);
-              }}
-              className="px-2.5 py-2 rounded-md text-xs font-medium bg-slate-100 hover:bg-blue-50 hover:text-blue-800 text-slate-800 border border-slate-200 transition-colors text-left max-w-full leading-relaxed"
-            >
-              <MathText text={ex.question} />
-            </button>
-          ))}
-        </div>
-      </div>
-
       {/* Saved Solution History */}
       {history.length > 0 && (
         <div className="pt-3 border-t border-slate-100 space-y-2">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-start gap-3">
             <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600">
               <History className="w-3.5 h-3.5" aria-hidden="true" />
               <span>Recent Solved ({history.length})</span>

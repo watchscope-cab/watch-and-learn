@@ -14,15 +14,15 @@ const EXTRA_TOPIC_GUIDES: TopicGuideSpec[] = [
       kind: 'topic',
       topic: 'Prime Numbers',
       definition:
-        'A prime number is a natural number greater than 1 that has exactly two positive factors: 1 and itself.',
+        'A prime number is a whole number greater than 1 that can only be divided evenly by 1 and itself.',
       explanation:
-        'Because a prime cannot be divided evenly by any other whole number, primes are the building blocks of all integers. The number 1 is neither prime nor composite (it has only one factor). The number 2 is the smallest and only even prime number.',
+        'Because a prime cannot be divided evenly by any other whole number, primes are the building blocks of all whole numbers. The number 1 is not prime or composite (it has only one factor). The number 2 is the smallest and only even prime number.',
       keyFormula: 'Factors of p = {1, p}  (where p > 1)',
       question: 'Check whether 17 and 18 are prime numbers.',
       steps: [
-        { lhs: 'Test 17', op: ':', rhs: 'Check divisors 2, 3, 4 (since √17 ≈ 4.1)', note: 'Only need to test up to √n' },
-        { lhs: '17 ÷ 2, 3, 4', op: '→', rhs: 'All leave remainders', note: '17 has only factors 1 and 17' },
-        { lhs: 'Test 18', op: ':', rhs: '18 ÷ 2 = 9', note: 'Factors include 1, 2, 3, 6, 9, 18' },
+        { lhs: 'Test 17', op: ':', rhs: 'Check divisors 2, 3, 4 (since √17 ≈ 4.1)', note: 'Only check numbers up to √17' },
+        { lhs: '17 ÷ 2, 3, 4', op: '→', rhs: 'All leave remainders', note: '17 only divides evenly by 1 and 17' },
+        { lhs: 'Test 18', op: ':', rhs: '18 ÷ 2 = 9', note: '18 divides by 1, 2, 3, 6, 9, and 18' },
         { lhs: 'Conclusion', op: '∴', rhs: '17 is prime; 18 is composite', note: 'More than 2 factors means composite' },
       ],
       answer: '17 is Prime, 18 is Composite',
@@ -36,7 +36,7 @@ const EXTRA_TOPIC_GUIDES: TopicGuideSpec[] = [
       definition:
         'A composite number is a natural number greater than 1 that has more than two positive factors.',
       explanation:
-        'Every composite number can be written as a product of smaller prime numbers (called prime factorization). Examples include 4, 6, 8, 9, 10, and 12. The numbers 0 and 1 are neither prime nor composite.',
+        'Every composite number can be built by multiplying smaller prime numbers together. Examples are 4, 6, 8, 9, 10, and 12. The numbers 0 and 1 are neither prime nor composite.',
       keyFormula: 'n = a × b  (with 1 < a, b < n)',
       question: 'Find all factors of 12 and write its prime factorization.',
       steps: [
@@ -74,16 +74,16 @@ const EXTRA_TOPIC_GUIDES: TopicGuideSpec[] = [
       kind: 'topic',
       topic: 'Simple Interest',
       definition:
-        'Simple interest is the extra money earned or paid calculated only on the original principal amount over time.',
+        'Simple interest is the extra money you earn or pay only on the starting amount (P).',
       explanation:
-        'Unlike compound interest, the interest added each year does not change. Multiply the principal (P), annual interest rate in percent (R), and time in years (T), then divide by 100. Add the interest back to P to get the total amount (A).',
+        'The extra money added each year stays the same. Multiply the starting money (P), the rate percent (R), and the years (T), then divide by 100. Add it back to P to get the total.',
       keyFormula: 'SI = (P × R × T) / 100,   Amount = P + SI',
       question: 'Find the simple interest and total amount on $1000 at 5% per year for 3 years.',
       steps: [
-        { lhs: 'Given', op: ':', rhs: 'P = $1000, R = 5%, T = 3 years', note: 'List principal, rate, and time' },
-        { lhs: 'SI', op: '=', rhs: '(1000 × 5 × 3) / 100', note: 'Substitute into (P × R × T) / 100' },
-        { lhs: 'SI', op: '=', rhs: '15000 / 100 = $150', note: 'Simplify fraction' },
-        { lhs: 'Amount', op: '=', rhs: '1000 + 150 = $1150', note: 'Total = Principal + Simple Interest' },
+        { lhs: 'Given', op: ':', rhs: 'P = $1000, R = 5%, T = 3 years', note: 'Write the starting money, rate, and time' },
+        { lhs: 'SI', op: '=', rhs: '(1000 × 5 × 3) / 100', note: 'Put the numbers into the formula' },
+        { lhs: 'SI', op: '=', rhs: '15000 / 100 = $150', note: 'Divide by 100' },
+        { lhs: 'Amount', op: '=', rhs: '1000 + 150 = $1150', note: 'Add starting money + interest' },
       ],
       answer: 'SI = $150, Amount = $1150',
     },
@@ -94,16 +94,16 @@ const EXTRA_TOPIC_GUIDES: TopicGuideSpec[] = [
       kind: 'topic',
       topic: 'Compound Interest',
       definition:
-        'Compound interest is interest calculated on both the initial principal and the accumulated interest from previous periods.',
+        'Compound interest is extra money earned on both the starting amount and the interest you already earned.',
       explanation:
-        'Because interest earns more interest each period, the balance grows faster than simple interest over time. Use the formula to find the total amount A first, then subtract the principal P to get the compound interest (CI).',
+        'Because old interest also earns new interest, the money grows faster each year. First find the total amount (A), then take away the starting amount (P) to get the interest (CI).',
       keyFormula: 'A = P × (1 + R/100)ⁿ,   CI = A - P',
       question: 'Find the compound interest on $1000 at 10% per year for 2 years (compounded annually).',
       steps: [
-        { lhs: 'Given', op: ':', rhs: 'P = $1000, R = 10%, n = 2 years', note: 'Identify values' },
-        { lhs: 'A', op: '=', rhs: '1000 × (1 + 10/100)²', note: 'Substitute into compound formula' },
-        { lhs: 'A', op: '=', rhs: '1000 × (1.1)² = 1000 × 1.21 = $1210', note: 'Compute growth factor' },
-        { lhs: 'CI', op: '=', rhs: '1210 - 1000 = $210', note: 'Subtract principal from amount' },
+        { lhs: 'Given', op: ':', rhs: 'P = $1000, R = 10%, n = 2 years', note: 'Write the given numbers' },
+        { lhs: 'A', op: '=', rhs: '1000 × (1 + 10/100)²', note: 'Put the numbers into the formula' },
+        { lhs: 'A', op: '=', rhs: '1000 × (1.1)² = 1000 × 1.21 = $1210', note: 'Work out the power and multiply' },
+        { lhs: 'CI', op: '=', rhs: '1210 - 1000 = $210', note: 'Take away the starting money' },
       ],
       answer: 'CI = $210 (Amount = $1210)',
     },
@@ -154,16 +154,16 @@ const EXTRA_TOPIC_GUIDES: TopicGuideSpec[] = [
       kind: 'topic',
       topic: 'Mean, Median & Mode',
       definition:
-        'Mean is the arithmetic average of a data set, Median is the middle value when sorted in order, and Mode is the value that appears most often.',
+        'Mean is the average of the numbers, Median is the middle number when put in order, and Mode is the number that shows up the most.',
       explanation:
-        'Use the Mean for balanced data, the Median when extreme outliers skew the data, and the Mode to find the most common category or score. Always sort the numbers from smallest to largest before finding the Median.',
+        'Always line up the numbers from smallest to biggest before finding the middle number (Median). To find the Mean, add all the numbers and divide by how many there are.',
       keyFormula: 'Mean = (Sum of values) / (Number of values)',
       question: 'Find the mean, median, and mode of: 4, 2, 7, 4, 8.',
       steps: [
-        { lhs: 'Sorted', op: ':', rhs: '2, 4, 4, 7, 8', note: 'Order values from least to greatest' },
-        { lhs: 'Mean', op: '=', rhs: '(2 + 4 + 4 + 7 + 8) / 5 = 25/5 = 5', note: 'Sum divided by count (5)' },
-        { lhs: 'Median', op: '=', rhs: '4', note: 'The middle (3rd) value in sorted list' },
-        { lhs: 'Mode', op: '=', rhs: '4', note: 'Appears twice (most frequent)' },
+        { lhs: 'Sorted', op: ':', rhs: '2, 4, 4, 7, 8', note: 'Put numbers from small to big' },
+        { lhs: 'Mean', op: '=', rhs: '(2 + 4 + 4 + 7 + 8) / 5 = 25/5 = 5', note: 'Add all, then divide by 5' },
+        { lhs: 'Median', op: '=', rhs: '4', note: 'Pick the middle number' },
+        { lhs: 'Mode', op: '=', rhs: '4', note: 'Shows up the most (twice)' },
       ],
       answer: 'Mean = 5, Median = 4, Mode = 4',
     },
@@ -174,16 +174,16 @@ const EXTRA_TOPIC_GUIDES: TopicGuideSpec[] = [
       kind: 'topic',
       topic: 'Pythagoras Theorem',
       definition:
-        'In any right-angled triangle, the square of the hypotenuse (longest side, opposite the 90° angle) equals the sum of the squares of the other two sides.',
+        'In any right-angle triangle, the longest side (hypotenuse, across from the 90° corner) squared equals the other two sides squared and added together.',
       explanation:
-        'Use this theorem to find a missing side of a right triangle whenever you know the other two sides. Side c must always be the hypotenuse across from the right angle.',
+        'Use this rule to find a missing side of a right triangle when you know the other two sides. Side c is always the longest side across from the 90° corner.',
       keyFormula: 'a² + b² = c²',
       question: 'Find the hypotenuse c of a right triangle with legs a = 6 cm and b = 8 cm.',
       steps: [
-        { lhs: 'Formula', op: ':', rhs: 'a² + b² = c²', note: 'Write Pythagoras Theorem' },
-        { lhs: 'c²', op: '=', rhs: '6² + 8² = 36 + 64', note: 'Substitute legs a = 6, b = 8' },
-        { lhs: 'c²', op: '=', rhs: '100', note: 'Add squares' },
-        { lhs: 'c', op: '=', rhs: '√100 = 10 cm', note: 'Take positive square root' },
+        { lhs: 'Formula', op: ':', rhs: 'a² + b² = c²', note: 'Write the Pythagoras rule' },
+        { lhs: 'c²', op: '=', rhs: '6² + 8² = 36 + 64', note: 'Put in a = 6 and b = 8' },
+        { lhs: 'c²', op: '=', rhs: '100', note: 'Add the two squares' },
+        { lhs: 'c', op: '=', rhs: '√100 = 10 cm', note: 'Take the square root' },
       ],
       answer: '10 cm',
     },
@@ -220,10 +220,10 @@ const EXTRA_TOPIC_GUIDES: TopicGuideSpec[] = [
       keyFormula: 'aₙ = a + (n - 1)d,   Sₙ = (n/2) × (2a + (n - 1)d)',
       question: 'Find the 10th term of the AP: 3, 7, 11, 15, ...',
       steps: [
-        { lhs: 'Given', op: ':', rhs: 'a = 3, d = 7 - 3 = 4, n = 10', note: 'First term, common difference, position' },
-        { lhs: 'a₁₀', op: '=', rhs: '3 + (10 - 1) × 4', note: 'Substitute into aₙ = a + (n - 1)d' },
-        { lhs: 'a₁₀', op: '=', rhs: '3 + 9 × 4 = 3 + 36', note: 'Multiply before adding' },
-        { lhs: 'a₁₀', op: '=', rhs: '39', note: '10th term of the sequence' },
+        { lhs: 'Given', op: ':', rhs: 'a = 3, d = 7 - 3 = 4, n = 10', note: 'First number, jump size, position' },
+        { lhs: 'a₁₀', op: '=', rhs: '3 + (10 - 1) × 4', note: 'Put the numbers into the formula' },
+        { lhs: 'a₁₀', op: '=', rhs: '3 + 9 × 4 = 3 + 36', note: 'Multiply first, then add' },
+        { lhs: 'a₁₀', op: '=', rhs: '39', note: 'The 10th number in the list' },
       ],
       answer: 'a₁₀ = 39',
     },
@@ -234,16 +234,16 @@ const EXTRA_TOPIC_GUIDES: TopicGuideSpec[] = [
       kind: 'topic',
       topic: 'Geometric Progression (GP)',
       definition:
-        'A geometric progression is a sequence of numbers where each term after the first is found by multiplying the previous term by a fixed non-zero number called the common ratio (r).',
+        'A geometric progression is a list of numbers where you multiply by the same number (r) each time to get the next one.',
       explanation:
-        'Use the nth-term formula with powers of r to compute far-out terms quickly. Divide any term by the previous term to verify the common ratio r.',
+        'Use the formula with powers of r to jump straight to any spot in the list. Divide any number by the one before it to find r.',
       keyFormula: 'aₙ = a × r^(n - 1)',
       question: 'Find the 5th term of the GP: 2, 6, 18, ...',
       steps: [
-        { lhs: 'Given', op: ':', rhs: 'a = 2, r = 6/2 = 3, n = 5', note: 'First term, common ratio, position' },
-        { lhs: 'a₅', op: '=', rhs: '2 × 3^(5 - 1)', note: 'Substitute into aₙ = a × r^(n - 1)' },
-        { lhs: 'a₅', op: '=', rhs: '2 × 3⁴ = 2 × 81', note: 'Evaluate power first' },
-        { lhs: 'a₅', op: '=', rhs: '162', note: '5th term of the sequence' },
+        { lhs: 'Given', op: ':', rhs: 'a = 2, r = 6/2 = 3, n = 5', note: 'First number, multiplier, position' },
+        { lhs: 'a₅', op: '=', rhs: '2 × 3^(5 - 1)', note: 'Put the numbers into the formula' },
+        { lhs: 'a₅', op: '=', rhs: '2 × 3⁴ = 2 × 81', note: 'Work out the power first' },
+        { lhs: 'a₅', op: '=', rhs: '162', note: 'The 5th number in the list' },
       ],
       answer: 'a₅ = 162',
     },
@@ -258,7 +258,7 @@ const EXTRA_TOPIC_GUIDES: TopicGuideSpec[] = [
       explanation:
         'Logarithms are the inverse (opposite) of exponents. When no base is written, log(x) usually means base 10, while ln(x) means base e (≈ 2.718).',
       keyFormula: 'log_b(x) = y  ⟺  b^y = x',
-      question: 'Evaluate log₂(32) and log₁₀(1000).',
+      question: 'Find log₂(32) and log₁₀(1000).',
       steps: [
         { lhs: 'log₂(32) = y', op: '⇒', rhs: '2^y = 32', note: 'Rewrite in exponential form' },
         { lhs: '2⁵', op: '=', rhs: '32', note: '2×2×2×2×2 = 32, so y = 5' },
@@ -314,14 +314,14 @@ const EXTRA_TOPIC_GUIDES: TopicGuideSpec[] = [
       definition:
         'Simultaneous equations are two or more equations with the same unknown variables that must all be true at the exact same time.',
       explanation:
-        'Solve them by Substitution (isolate one variable and plug it in) or Elimination (add or subtract the equations to cancel one variable). Once you find the first value, plug it back in to find the second.',
-      keyFormula: 'Eliminate one variable → Solve → Substitute back',
+        'You can solve them by plugging one variable into the other equation, or by adding/subtracting the two equations to cancel one letter out. Then put that answer back in to find the second letter.',
+      keyFormula: 'Cancel one letter → Solve → Put back in',
       question: 'Solve simultaneously: x + y = 10 and x - y = 4.',
       steps: [
         { lhs: 'Add equations', op: ':', rhs: '(x + y) + (x - y) = 10 + 4', note: '+y and -y cancel out' },
-        { lhs: '2x', op: '=', rhs: '14', note: 'Simplify' },
+        { lhs: '2x', op: '=', rhs: '14', note: 'Make it simpler' },
         { lhs: 'x', op: '=', rhs: '14/2 = 7', note: 'Divide both sides by 2' },
-        { lhs: 'y', op: '=', rhs: '10 - 7 = 3', note: 'Substitute x = 7 into x + y = 10' },
+        { lhs: 'y', op: '=', rhs: '10 - 7 = 3', note: 'Put x = 7 into x + y = 10' },
       ],
       answer: 'x = 7, y = 3',
     },
@@ -391,13 +391,13 @@ const EXTRA_TOPIC_GUIDES: TopicGuideSpec[] = [
       definition:
         'Work & Time problems find how fast people or machines finish a job by adding their individual work rates (fraction of the job completed per hour or day).',
       explanation:
-        'If a person finishes a job in A days, their 1-day rate is 1/A. Add the 1-day rates when working together, then flip (take the reciprocal of) the combined rate to get total time.',
+        'If someone finishes a job in A days, they do 1/A of it each day. Add their daily parts together, then flip the fraction upside down to get the total time.',
       keyFormula: 'Combined Rate = 1/A + 1/B,   Total Time = 1 / (1/A + 1/B)',
       question: 'A finishes a job in 6 hours and B in 3 hours. How long will they take together?',
       steps: [
-        { lhs: 'Rates', op: ':', rhs: 'A = 1/6 job/h, B = 1/3 job/h', note: 'Find each 1-hour rate' },
-        { lhs: 'Together', op: '=', rhs: '1/6 + 1/3 = 1/6 + 2/6 = 3/6 = 1/2', note: 'Add rates using common denominator' },
-        { lhs: 'Time', op: '=', rhs: '1 ÷ 1/2 = 2 hours', note: 'Take reciprocal of combined rate' },
+        { lhs: 'Rates', op: ':', rhs: 'A = 1/6 job/h, B = 1/3 job/h', note: 'Find each 1-hour part' },
+        { lhs: 'Together', op: '=', rhs: '1/6 + 1/3 = 1/6 + 2/6 = 3/6 = 1/2', note: 'Match the bottom numbers and add' },
+        { lhs: 'Time', op: '=', rhs: '1 ÷ 1/2 = 2 hours', note: 'Flip the fraction upside down' },
       ],
       answer: '2 hours',
     },
@@ -429,15 +429,15 @@ const EXTRA_TOPIC_GUIDES: TopicGuideSpec[] = [
       kind: 'topic',
       topic: 'Calculus: Derivatives & Integrals',
       definition:
-        'A derivative measures the instantaneous rate of change (slope of a curve), while an integral accumulates total area under a curve.',
+        'A derivative tells you how fast something is changing (the slope of a curve). An integral finds the total area under a curve.',
       explanation:
-        'Differentiation and integration are reverse processes. For any power term xⁿ, the Power Rule makes both quick: multiply by the exponent and lower it by 1 to differentiate, or add 1 and divide to integrate.',
+        'Derivatives and integrals are opposites of each other. For xⁿ, the Power Rule makes it easy: to find the derivative, bring the power down in front and take 1 away from it. To integrate, add 1 to the power and divide by the new power.',
       keyFormula: 'd/dx(xⁿ) = n·x^(n-1),   ∫xⁿ dx = x^(n+1)/(n+1) + C',
       question: 'Find the derivative of f(x) = x³ and the integral of x².',
       steps: [
-        { lhs: "f'(x)", op: '=', rhs: 'd/dx(x³) = 3x^(3-1) = 3x²', note: 'Power rule for derivative' },
-        { lhs: '∫x² dx', op: '=', rhs: 'x^(2+1)/(2+1) + C', note: 'Power rule for integral' },
-        { lhs: '∫x² dx', op: '=', rhs: 'x³/3 + C', note: 'Always add constant C for indefinite integral' },
+        { lhs: "f'(x)", op: '=', rhs: 'd/dx(x³) = 3x^(3-1) = 3x²', note: 'Bring power down, then subtract 1' },
+        { lhs: '∫x² dx', op: '=', rhs: 'x^(2+1)/(2+1) + C', note: 'Add 1 to the power and divide by it' },
+        { lhs: '∫x² dx', op: '=', rhs: 'x³/3 + C', note: 'Add + C at the end' },
       ],
       answer: "f'(x) = 3x²,  ∫x² dx = x³/3 + C",
     },
@@ -581,3 +581,227 @@ export function explainTopicLocally(raw: string): MathSolution | null {
 
   return null;
 }
+
+const EXPLICIT_THEORY_PREFIX_RE =
+  /^(?:(?:Q(?:uestion)?\.?\s*\d+[.):]?\s*)?(definition|def\.?|theorem|rule|propert(?:y|ies)|concept|formula|law|axiom|postulate|corollary|key\s+point|remember|note|important(?:\s+note)?))\s*[:\-–—]\s*(.+)$/i;
+
+const TERM_DEFINITION_RE =
+  /^([A-Z][A-Za-z0-9\s&()'-]{1,42})\s*[:\-–—]\s+([A-Za-z].{12,})$/;
+
+const EXAMPLE_SPLIT_RE =
+  /\s*(?:\b(?:e\.?\s*g\.?|for\s+example|example|ex)\s*[:\-–—]?\s+)(.+)$/i;
+
+const QUESTION_COMMAND_RE =
+  /^(?:solve|evaluate|calculate|compute|simplify|find|how\s+many|how\s+much|how\s+old|how\s+long|how\s+far|determine|prove\s+that|show\s+that)\b/i;
+
+const DEFINITION_VERB_RE =
+  /\b(?:is\s+(?:a|an|the|any|used|called|defined|measured|equal|always|formed|made)|are\s+(?:numbers?|angles?|lines?|shapes?|terms?|points?|values?|polygons?|fractions?|equations?|sets?|objects?|figures?|quantities?|the)|states?\s+that|means?\b|refers?\s+to|represents?\b|equals?\b|has\s+(?:exactly|two|three|four|no|only|all|equal))\b/i;
+
+function findEnrichingGuide(candidateText: string): MathSolution | null {
+  const lower = candidateText
+    .toLowerCase()
+    .replace(/[^a-z0-9\s&]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!lower) return null;
+
+  // Check geometry figures
+  const directGeo = findGeometryFigureByAlias(lower);
+  if (directGeo) {
+    return {
+      ...directGeo.solution,
+      diagram: directGeo.solution.diagram ? { ...directGeo.solution.diagram } : undefined,
+      steps: directGeo.solution.steps.map((s) => ({ ...s })),
+    };
+  }
+
+  // Check extra curated guides (match longest alias first to avoid false hits)
+  const extraMatches: Array<{ len: number; sol: MathSolution }> = [];
+  for (const entry of EXTRA_TOPIC_GUIDES) {
+    for (const alias of entry.aliases) {
+      if (alias.length >= 4 && lower.includes(alias)) {
+        extraMatches.push({ len: alias.length, sol: entry.solution });
+      }
+    }
+  }
+  if (extraMatches.length > 0) {
+    extraMatches.sort((a, b) => b.len - a.len);
+    const best = extraMatches[0].sol;
+    return {
+      ...best,
+      steps: best.steps.map((s) => ({ ...s })),
+    };
+  }
+
+  // Check curriculum topic aliases
+  for (const [topicId, aliases] of Object.entries(CURRICULUM_ALIASES)) {
+    for (const alias of aliases) {
+      if (alias.length >= 4 && lower.includes(alias)) {
+        return buildSolutionFromCurriculum(topicId);
+      }
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Returns true when a line looks like theoretical content such as a
+ * definition, theorem, rule, property, formula, or "Term: explanation sentence".
+ */
+export function looksLikeTheoryLine(rawLine: string): boolean {
+  const trimmed = String(rawLine ?? '').trim();
+  if (!trimmed || /[\r\n]/.test(trimmed)) return false;
+
+  if (EXPLICIT_THEORY_PREFIX_RE.test(trimmed)) return true;
+
+  if (looksLikeTopicQuery(trimmed)) return Boolean(explainTopicLocally(trimmed));
+
+  const termMatch = trimmed.match(TERM_DEFINITION_RE);
+  if (termMatch) {
+    const term = termMatch[1].trim();
+    const body = termMatch[2].trim();
+    if (
+      !/^(?:exercise|ex\.?|worksheet|section|part|chapter|practice\s+set|question|q\d+|answer|ans|solution|sol|given|step\s*\d+)\b/i.test(term) &&
+      !QUESTION_COMMAND_RE.test(term) &&
+      !QUESTION_COMMAND_RE.test(body) &&
+      DEFINITION_VERB_RE.test(body)
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+/**
+ * Parses a theoretical/definition line (e.g. "Definition: A prime number...",
+ * "Prime Number: A number greater than 1...", "Theorem: ...", "Formula: Area = πr²")
+ * into a student-friendly MathSolution card with Definition, Easy Explanation,
+ * Formula, and Worked Example.
+ */
+export function parseTheoryLineLocally(rawLine: string): MathSolution | null {
+  const trimmed = String(rawLine ?? '').trim();
+  if (!trimmed) return null;
+
+  // 1. Direct topic/concept lookup (e.g. "Prime Numbers", "Define Pythagoras Theorem")
+  const directTopic = explainTopicLocally(trimmed);
+  if (directTopic) return directTopic;
+
+  let kindLabel = 'Definition';
+  let termTitle = '';
+  let body = '';
+
+  // 2. Explicit theory prefix (e.g. "Definition: ...", "Theorem: ...", "Formula: ...")
+  const explicitMatch = trimmed.match(EXPLICIT_THEORY_PREFIX_RE);
+  if (explicitMatch) {
+    const rawKind = explicitMatch[1].toLowerCase().replace(/\.$/, '');
+    kindLabel =
+      rawKind === 'def'
+        ? 'Definition'
+        : rawKind.charAt(0).toUpperCase() + rawKind.slice(1);
+    body = explicitMatch[2].trim();
+
+    // If body starts with "Term - explanation" or "Term: explanation", split out title
+    const nestedTerm = body.match(/^([A-Z][A-Za-z0-9\s&()'-]{1,40})\s*[:\-–—]\s+(.+)$/);
+    if (nestedTerm && !/[=+×÷*/^]/.test(nestedTerm[1])) {
+      termTitle = nestedTerm[1].trim();
+      body = nestedTerm[2].trim();
+    }
+  } else {
+    // 3. "Term: prose definition sentence"
+    const termMatch = trimmed.match(TERM_DEFINITION_RE);
+    if (!termMatch) return null;
+    const candidateTerm = termMatch[1].trim();
+    const candidateBody = termMatch[2].trim();
+    if (
+      /^(?:exercise|ex\.?|worksheet|section|part|chapter|practice\s+set|question|q\d+|answer|ans|solution|sol|given|step\s*\d+|example)\b/i.test(candidateTerm) ||
+      QUESTION_COMMAND_RE.test(candidateTerm) ||
+      QUESTION_COMMAND_RE.test(candidateBody) ||
+      !DEFINITION_VERB_RE.test(candidateBody)
+    ) {
+      return null;
+    }
+    termTitle = candidateTerm;
+    body = candidateBody;
+  }
+
+  if (!body) return null;
+
+  // Extract inline example ("e.g. 2, 3, 5, 7" or "Example: ...")
+  let embeddedExample = '';
+  const exMatch = body.match(EXAMPLE_SPLIT_RE);
+  if (exMatch && exMatch.index !== undefined && exMatch.index > 8) {
+    embeddedExample = exMatch[1].trim().replace(/[.;]+$/, '');
+    body = body.slice(0, exMatch.index).trim().replace(/[.;,]+$/, '');
+  }
+
+  // Try enriching from our curated math topic & geometry library
+  const enriched = findEnrichingGuide(termTitle || body);
+  if (enriched) {
+    return {
+      ...enriched,
+      kind: 'topic',
+      topic: termTitle || enriched.topic,
+      definition: body || enriched.definition,
+      explanation: enriched.explanation,
+      keyFormula:
+        kindLabel === 'Formula' && body.includes('=')
+          ? body
+          : enriched.keyFormula,
+      question: embeddedExample
+        ? `Example: ${embeddedExample}`
+        : enriched.question,
+      steps: enriched.steps,
+      answer: enriched.answer,
+    };
+  }
+
+  // Infer a clean title when only "Definition: A triangle is..." was written
+  if (!termTitle) {
+    const subjMatch = body.match(/^(?:a|an|the)\s+([A-Za-z][A-Za-z\s'-]{1,28}?)\s+(?:is|are|states?|means?|refers?)\b/i);
+    if (subjMatch) {
+      termTitle = subjMatch[1]
+        .trim()
+        .replace(/\b\w/g, (c) => c.toUpperCase());
+    } else {
+      termTitle = kindLabel;
+    }
+  }
+
+  const isFormula = kindLabel === 'Formula' || (body.includes('=') && body.length <= 80);
+  const displayExample = embeddedExample || `Apply ${termTitle} to a simple textbook example.`;
+
+  return {
+    kind: 'topic',
+    topic: termTitle,
+    definition: body,
+    explanation: `In simple words: remember this ${kindLabel.toLowerCase()} for ${termTitle} and look at the example below to see how it works.`,
+    ...(isFormula ? { keyFormula: body } : {}),
+    question: embeddedExample ? `Example: ${embeddedExample}` : `Simple Example of ${termTitle}`,
+    steps: [
+      {
+        lhs: kindLabel,
+        op: ':',
+        rhs: termTitle,
+        note: 'Key idea from your notes',
+      },
+      {
+        lhs: 'Meaning',
+        op: '→',
+        rhs: body.length > 90 ? `${body.slice(0, 90).trim()}…` : body,
+        note: 'Read in plain, easy words',
+      },
+      {
+        lhs: 'Example',
+        op: '→',
+        rhs: displayExample,
+        note: embeddedExample
+          ? 'Taken straight from your text'
+          : 'Try substituting simple numbers to check',
+      },
+    ],
+    answer: embeddedExample ? embeddedExample : `${termTitle} (${kindLabel})`,
+  };
+}
+

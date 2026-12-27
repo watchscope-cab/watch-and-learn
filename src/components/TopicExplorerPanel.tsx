@@ -6,12 +6,7 @@ import { MathText } from './MathText';
 import { GeometryFigure } from './GeometryFigure';
 import { GEOMETRY_FIGURES } from '../data/geometryFigures';
 import { getTopicGeometryFigures } from '../utils/geometryMatcher';
-import {
-  ALL_CLASS_LEVELS,
-  sortTopics,
-  topicMatchesClass,
-  type TopicSortMode,
-} from '../utils/curriculumFilters';
+import { sortTopics } from '../utils/curriculumFilters';
 
 interface TopicExplorerPanelProps {
   topics: MathTopic[];
@@ -41,24 +36,22 @@ export function TopicExplorerPanel({
 }: TopicExplorerPanelProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<'All' | TopicCategory>('All');
-  const [selectedClass, setSelectedClass] = useState<'All' | number>('All');
-  const [sortMode, setSortMode] = useState<TopicSortMode>('class');
-
   const filteredTopics = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const matched = topics.filter((topic) => {
       const matchesCat = selectedCategory === 'All' || topic.category === selectedCategory;
-      const matchesClass = topicMatchesClass(topic, selectedClass);
       const matchesQuery =
         !q ||
         topic.title.toLowerCase().includes(q) ||
         topic.summary.toLowerCase().includes(q) ||
         topic.category.toLowerCase().includes(q) ||
         topic.gradeBand.toLowerCase().includes(q);
-      return matchesCat && matchesClass && matchesQuery;
+      return matchesCat && matchesQuery;
     });
-    return sortTopics(matched, sortMode);
-  }, [topics, searchQuery, selectedCategory, selectedClass, sortMode]);
+    return sortTopics(matched, 'class');
+  }, [topics, searchQuery, selectedCategory]);
+
+  const showTopicList = searchQuery.trim().length > 0 || selectedCategory !== 'All';
 
   const activeTopic =
     topics.find((t) => t.id === selectedTopicId) || filteredTopics[0] || topics[0];
@@ -77,10 +70,7 @@ export function TopicExplorerPanel({
     <div className="space-y-5">
       {/* Search & Category Filter */}
       <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
-        <div className="flex items-center justify-between gap-2 text-xs text-slate-600">
-          <span className="font-semibold text-slate-900" data-testid="topic-total-count">
-            Class 1–12 · {topics.length} Topics ({filteredTopics.length} shown)
-          </span>
+        <div className="flex items-center justify-end gap-2 text-xs text-slate-600">
           <span className="tabular-nums font-medium">
             {overallProgress.completed}/{overallProgress.total} mastered ({overallProgress.percent}%)
           </span>
@@ -118,65 +108,15 @@ export function TopicExplorerPanel({
           </div>
         </div>
 
-        {/* Class 1–12 Filter & Sort Toggle */}
-        <div className="flex items-center gap-2">
-          <label htmlFor="topic-class-filter" className="sr-only">
-            Filter by class level
-          </label>
-          <select
-            id="topic-class-filter"
-            data-testid="topic-class-filter"
-            value={selectedClass}
-            onChange={(e) => {
-              const v = e.target.value;
-              setSelectedClass(v === 'All' ? 'All' : Number(v));
-            }}
-            className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
-          >
-            <option value="All">All Classes (Class 1–12)</option>
-            {ALL_CLASS_LEVELS.map((cls) => (
-              <option key={cls} value={cls}>
-                Class {cls}
-              </option>
-            ))}
-          </select>
-
-          <div
-            className="inline-flex rounded-lg border border-slate-300 bg-slate-50 p-0.5 shrink-0"
-            role="group"
-            aria-label="Sort topics"
-          >
-            <button
-              type="button"
-              data-testid="sort-by-class"
-              onClick={() => setSortMode('class')}
-              className={`px-2 py-1 text-[11px] font-semibold rounded-md transition-colors whitespace-nowrap ${
-                sortMode === 'class' ? 'bg-slate-900 text-white' : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Class 1→12
-            </button>
-            <button
-              type="button"
-              data-testid="sort-az"
-              onClick={() => setSortMode('az')}
-              className={`px-2 py-1 text-[11px] font-semibold rounded-md transition-colors whitespace-nowrap ${
-                sortMode === 'az' ? 'bg-slate-900 text-white' : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              A–Z
-            </button>
-          </div>
-        </div>
-
         <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filter by math branch">
-          {CATEGORIES.map((cat) => {
+          {CATEGORIES.filter((cat) => cat !== 'All').map((cat) => {
             const active = selectedCategory === cat;
             return (
               <button
                 key={cat}
                 type="button"
-                onClick={() => setSelectedCategory(cat)}
+                aria-pressed={active}
+                onClick={() => setSelectedCategory(active ? 'All' : cat)}
                 className={`px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
                   active
                     ? 'bg-slate-900 text-white'
@@ -189,46 +129,48 @@ export function TopicExplorerPanel({
           })}
         </div>
 
-        {/* Topic List */}
-        <div
-          data-testid="topic-list"
-          className="max-h-72 overflow-y-auto divide-y divide-slate-100 border-t border-slate-100 pt-2 space-y-0.5"
-        >
-          {filteredTopics.length === 0 ? (
-            <p className="py-6 text-center text-sm text-slate-500">
-              No matching topics found. Try clearing your search.
-            </p>
-          ) : (
-            filteredTopics.map((topic) => {
-              const isSelected = topic.id === activeTopic.id;
-              const prog = computeTopicProgress(topic.practiceProblems, completedProblemIds);
-              return (
-                <button
-                  key={topic.id}
-                  type="button"
-                  onClick={() => onSelectTopic(topic.id)}
-                  className={`w-full text-left px-3 py-2.5 rounded-lg transition-colors flex items-center justify-between gap-3 ${
-                    isSelected
-                      ? 'bg-blue-50 text-blue-950 ring-1 ring-blue-200'
-                      : 'hover:bg-slate-50 text-slate-800'
-                  }`}
-                >
-                  <div className="min-w-0">
-                    <div className="text-sm font-semibold truncate">{topic.title}</div>
-                    <div className="text-xs text-slate-500 flex items-center gap-1.5">
-                      <span>{topic.category}</span>
-                      <span aria-hidden="true">·</span>
-                      <span>{topic.gradeBand}</span>
+        {/* Topic List (shown only when searching or filtering by branch) */}
+        {showTopicList && (
+          <div
+            data-testid="topic-list"
+            className="max-h-72 overflow-y-auto divide-y divide-slate-100 border-t border-slate-100 pt-2 space-y-0.5"
+          >
+            {filteredTopics.length === 0 ? (
+              <p className="py-6 text-center text-sm text-slate-500">
+                No matching topics found. Try clearing your search.
+              </p>
+            ) : (
+              filteredTopics.map((topic) => {
+                const isSelected = topic.id === activeTopic.id;
+                const prog = computeTopicProgress(topic.practiceProblems, completedProblemIds);
+                return (
+                  <button
+                    key={topic.id}
+                    type="button"
+                    onClick={() => onSelectTopic(topic.id)}
+                    className={`w-full text-left px-3 py-2.5 rounded-lg transition-colors flex items-center justify-between gap-3 ${
+                      isSelected
+                        ? 'bg-blue-50 text-blue-950 ring-1 ring-blue-200'
+                        : 'hover:bg-slate-50 text-slate-800'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="text-sm font-semibold truncate">{topic.title}</div>
+                      <div className="text-xs text-slate-500 flex items-center gap-1.5">
+                        <span>{topic.category}</span>
+                        <span aria-hidden="true">·</span>
+                        <span>{topic.gradeBand}</span>
+                      </div>
                     </div>
-                  </div>
-                  <div className="text-xs font-medium text-slate-600 tabular-nums shrink-0">
-                    {prog.completed}/{prog.total}
-                  </div>
-                </button>
-              );
-            })
-          )}
-        </div>
+                    <div className="text-xs font-medium text-slate-600 tabular-nums shrink-0">
+                      {prog.completed}/{prog.total}
+                    </div>
+                  </button>
+                );
+              })
+            )}
+          </div>
+        )}
       </div>
 
       {/* Clear Concept Explanation Card */}

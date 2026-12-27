@@ -92,7 +92,7 @@ export function GeometryFiguresPanel({ onLoadFigure }: GeometryFiguresPanelProps
         })}
       </div>
 
-      <div className="grid grid-cols-2 gap-2.5 max-h-[540px] overflow-y-auto pr-0.5">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-2 gap-2.5 lg:max-h-[540px] lg:overflow-y-auto pr-0.5">
         {filtered.length === 0 ? (
           <div className="col-span-2 text-center text-sm text-slate-500 py-8">
             No matching geometry figures found.

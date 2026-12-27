@@ -1,7 +1,8 @@
 import type { MathSolution, SolutionStep } from '../types/math';
 import { solveWordProblemLocally } from './localWordProblemSolver.ts';
 import { solveGeometryProblemLocally } from './localGeometrySolver.ts';
-import { explainTopicLocally } from './localTopicExplainer.ts';
+import { explainTopicLocally, parseTheoryLineLocally } from './localTopicExplainer.ts';
+import { detectExerciseHeading } from './exerciseHelpers.ts';
 
 function gcd(a: number, b: number): number {
   let x = Math.abs(Math.round(a));
@@ -191,7 +192,7 @@ function solveBinaryFraction(clean: string): MathSolution | null {
         lhs: '',
         op: '=',
         rhs: `${adj1}/${commonD} ${op} ${adj2}/${commonD}`,
-        note: `Find common denominator (LCD = ${commonD})`,
+        note: `Make both bottom numbers match (${commonD})`,
       });
     }
     resN = op === '+' ? adj1 + adj2 : adj1 - adj2;
@@ -200,7 +201,7 @@ function solveBinaryFraction(clean: string): MathSolution | null {
       lhs: '',
       op: '=',
       rhs: `${resN}/${resD}`,
-      note: `${op === '+' ? 'Add' : 'Subtract'} numerators over ${commonD}`,
+      note: `${op === '+' ? 'Add' : 'Subtract'} the top numbers over ${commonD}`,
     });
   } else if (op === '*') {
     resN = n1 * n2;
@@ -209,20 +210,20 @@ function solveBinaryFraction(clean: string): MathSolution | null {
       lhs: '',
       op: '=',
       rhs: `(${n1} × ${n2}) / (${d1} × ${d2})`,
-      note: 'Multiply numerators together and denominators together',
+      note: 'Multiply top with top and bottom with bottom',
     });
     steps.push({
       lhs: '',
       op: '=',
       rhs: `${resN}/${resD}`,
-      note: 'Compute products',
+      note: 'Multiply the top and bottom numbers',
     });
   } else {
     steps.push({
       lhs: '',
       op: '=',
       rhs: `${n1}/${d1} × ${d2}/${n2}`,
-      note: 'Keep, Change, Flip (multiply by reciprocal)',
+      note: 'Keep, Change, Flip (flip the second fraction)',
     });
     resN = n1 * d2;
     resD = d1 * n2;
@@ -230,7 +231,7 @@ function solveBinaryFraction(clean: string): MathSolution | null {
       lhs: '',
       op: '=',
       rhs: `${resN}/${resD}`,
-      note: 'Multiply numerators and denominators',
+      note: 'Multiply the top and bottom numbers',
     });
   }
 
@@ -240,7 +241,7 @@ function solveBinaryFraction(clean: string): MathSolution | null {
       lhs: '',
       op: '=',
       rhs: simplified,
-      note: 'Simplify to lowest terms',
+      note: 'Make the fraction as small as possible',
     });
   }
 
@@ -409,7 +410,7 @@ function solveArithmeticBodmas(clean: string): MathSolution | null {
         lhs: '',
         op: '=',
         rhs: tokensToString(cur),
-        note: 'Evaluate brackets first',
+        note: 'Do brackets first',
       });
       continue;
     }
@@ -464,12 +465,12 @@ function reduceOneFlatOperation(
 
   // Pick next operator index by BODMAS precedence
   let targetOpIdx = -1;
-  let note = 'Evaluate operation';
+  let note = 'Do this step';
 
   for (let i = tokens.length - 2; i >= 1; i -= 2) {
     if (tokens[i].type === 'op' && tokens[i].value === '^') {
       targetOpIdx = i;
-      note = 'Evaluate exponent / power';
+      note = 'Work out the power';
       break;
     }
   }
@@ -709,7 +710,7 @@ function solveEquation(clean: string): MathSolution | null {
         lhs: formatLinearTerms(lhsPoly.b, lhsPoly.c, v),
         op: '=',
         rhs: formatLinearTerms(rhsPoly.b, rhsPoly.c, v),
-        note: 'Expand brackets and simplify both sides',
+        note: 'Open brackets and tidy up both sides',
       });
     }
 
@@ -736,7 +737,7 @@ function solveEquation(clean: string): MathSolution | null {
         lhs: formatLinearTerms(coeff, 0, v),
         op: '=',
         rhs: formatNumber(rhsConst),
-        note: 'Simplify both sides',
+        note: 'Tidy up both sides',
       });
       steps.push({
         lhs: v,
@@ -846,7 +847,7 @@ function solveEquation(clean: string): MathSolution | null {
     lhs: v,
     op: '=',
     rhs: r1Str === r2Str ? r1Str : `${r1Str} or ${r2Str}`,
-    note: 'Compute both roots',
+    note: 'Find both answers',
   });
 
   return {
@@ -913,7 +914,8 @@ export function solveSingleMathLocally(rawLine: string): MathSolution | null {
     solveArithmeticBodmas(clean) ||
     solveGeometryProblemLocally(clean) ||
     solveWordProblemLocally(clean) ||
-    explainTopicLocally(body);
+    explainTopicLocally(body) ||
+    parseTheoryLineLocally(rawLine);
 
   if (!solved) return null;
   return questionNumber ? { ...solved, questionNumber } : solved;
@@ -960,10 +962,36 @@ export function solveMathLocally(query: string): MathSolution[] | null {
   if (rawLines.length === 0) return null;
 
   const solved: MathSolution[] = [];
+  let activeExercise: string | undefined;
   let activeParent: string | null = null;
   let plainIndex = 1;
 
   for (const line of rawLines) {
+    const exerciseHeading = detectExerciseHeading(line);
+    if (exerciseHeading) {
+      activeExercise = exerciseHeading;
+      activeParent = null;
+      plainIndex = 1;
+      continue;
+    }
+
+    // Attach a standalone "Example: ..." line directly onto the preceding definition/theory card
+    const followExMatch = line.match(/^(?:example|ex\.?|e\.?\s*g\.?)\s*[:\-–—]\s*(.+)$/i);
+    if (followExMatch && solved.length > 0 && solved[solved.length - 1].kind === 'topic') {
+      const exText = followExMatch[1].trim();
+      const prev = solved[solved.length - 1];
+      solved[solved.length - 1] = {
+        ...prev,
+        question: `Example: ${exText}`,
+        steps: [
+          ...prev.steps.filter((s) => s.lhs !== 'Example'),
+          { lhs: 'Example', op: '→', rhs: exText, note: 'Easy example from your file' },
+        ],
+        answer: exText,
+      };
+      continue;
+    }
+
     const parentNum = detectParentQuestionNumber(line);
     if (parentNum) {
       activeParent = parentNum;
@@ -976,6 +1004,7 @@ export function solveMathLocally(query: string): MathSolution[] | null {
       if (!res) return null;
       solved.push({
         ...res,
+        ...(activeExercise ? { exercise: activeExercise } : {}),
         questionNumber: `${activeParent}(${sub.subLabel})`,
       });
       continue;
@@ -987,10 +1016,14 @@ export function solveMathLocally(query: string): MathSolution[] | null {
     if (res.questionNumber) {
       const baseMatch = res.questionNumber.match(/^Q(\d+)/i);
       if (baseMatch) activeParent = `Q${baseMatch[1]}`;
-      solved.push(res);
+      solved.push({
+        ...res,
+        ...(activeExercise ? { exercise: activeExercise } : {}),
+      });
     } else {
       solved.push({
         ...res,
+        ...(activeExercise ? { exercise: activeExercise } : {}),
         questionNumber: `Q${plainIndex}`,
       });
     }
