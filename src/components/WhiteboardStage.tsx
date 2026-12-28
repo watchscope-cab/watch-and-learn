@@ -34,6 +34,7 @@ import {
   type QuestionListFilter,
 } from '../utils/mathEngine';
 import { hasExerciseGroups } from '../utils/exerciseHelpers';
+import { remapUnsolvedIndicesAfterDelete } from '../utils/inputQuality';
 import type {
   BoardFontSize,
   BoardPattern,
@@ -61,6 +62,7 @@ interface WhiteboardStageProps {
   onShowAll: () => void;
   onReplay: () => void;
   onClear: () => void;
+  onDeleteProblem?: (idx: number) => void;
   onChangeTheme: (theme: BoardTheme) => void;
   onChangePattern: (pattern: BoardPattern) => void;
   onChangeFontSize: (size: BoardFontSize) => void;
@@ -90,6 +92,7 @@ export function WhiteboardStage({
   onShowAll,
   onReplay,
   onClear,
+  onDeleteProblem,
   onChangeTheme,
   onChangePattern,
   onChangeFontSize,
@@ -116,6 +119,7 @@ export function WhiteboardStage({
   questionMenuOpenRef.current = questionMenuOpen;
   const boardScrollRef = useRef<HTMLDivElement>(null);
   const boardTopRef = useRef<HTMLDivElement>(null);
+  const skipNextResetRef = useRef(false);
 
   const focusQuestion = (idx: number, options?: { revealAll?: boolean }) => {
     if (idx < 0 || idx >= problems.length) return;
@@ -145,6 +149,10 @@ export function WhiteboardStage({
 
   // Automatically reset view, filter, right-side list, and unsolved set when a new file/batch loads
   useEffect(() => {
+    if (skipNextResetRef.current) {
+      skipNextResetRef.current = false;
+      return;
+    }
     setShowAllQuestions(Boolean(defaultShowList && problems.length > 1));
     setQuestionMenuOpen(false);
     setCopiedList(false);
@@ -352,6 +360,18 @@ export function WhiteboardStage({
     setUnsolvedIndices(new Set());
     setRightListOpen(false);
     onClear();
+  };
+
+  const handleDeleteQuestion = (idx: number) => {
+    if (problems.length <= 1 || !onDeleteProblem) {
+      handleRemoveList();
+      return;
+    }
+    skipNextResetRef.current = true;
+    setSolveError(null);
+    setSolvingIdx((prev) => (prev === idx ? null : prev !== null && prev > idx ? prev - 1 : prev));
+    setUnsolvedIndices((prev) => remapUnsolvedIndicesAfterDelete(prev, idx));
+    onDeleteProblem(idx);
   };
 
   const current = problems[activeProblemIndex] || null;
@@ -796,6 +816,17 @@ export function WhiteboardStage({
                           <Zap className="w-3.5 h-3.5" aria-hidden="true" />
                           <span>Solve All Qs</span>
                         </button>
+                        <button
+                          type="button"
+                          data-testid="delete-active-q-btn"
+                          onClick={handleRemoveList}
+                          aria-label="Delete question from output"
+                          title="Delete question"
+                          className="no-print px-2.5 py-1 rounded-lg text-xs font-sans font-semibold border border-rose-300 bg-rose-50 hover:bg-rose-100 text-rose-800 inline-flex items-center gap-1 transition-colors whitespace-nowrap"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Delete</span>
+                        </button>
                       </div>
                     ) : (
                       <>
@@ -850,6 +881,19 @@ export function WhiteboardStage({
                             </>
                           )}
                         </button>
+                        {!showAllQuestions && onDeleteProblem && (
+                          <button
+                            type="button"
+                            data-testid="delete-active-q-btn"
+                            onClick={() => handleDeleteQuestion(activeProblemIndex)}
+                            aria-label="Delete current question"
+                            title="Delete current question"
+                            className="no-print px-2.5 py-1 rounded-lg text-xs font-sans font-semibold border border-rose-300 bg-rose-50 hover:bg-rose-100 text-rose-800 inline-flex items-center gap-1 transition-colors whitespace-nowrap"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>Delete Q</span>
+                          </button>
+                        )}
                       </>
                     )}
                   </div>
@@ -959,6 +1003,19 @@ export function WhiteboardStage({
                                 <Zap className="w-3.5 h-3.5" aria-hidden="true" />
                               )}
                               <span>Solve Now</span>
+                            </button>
+                          )}
+                          {onDeleteProblem && (
+                            <button
+                              type="button"
+                              data-testid={`delete-all-q-${pIdx}`}
+                              onClick={() => handleDeleteQuestion(pIdx)}
+                              aria-label={`Delete ${prob.questionNumber || `Q${pIdx + 1}`}`}
+                              title="Delete question"
+                              className="no-print px-2 py-1 rounded-md text-xs font-sans font-semibold border border-rose-300 bg-rose-50 hover:bg-rose-100 text-rose-800 inline-flex items-center gap-1 whitespace-nowrap"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>Delete</span>
                             </button>
                           )}
                         </div>
@@ -1457,6 +1514,7 @@ export function WhiteboardStage({
                 void handleSolveQuestion(idx);
               }}
               onUnsolveQuestion={(idx) => handleUnsolveQuestion(idx)}
+              onDeleteQuestion={onDeleteProblem ? (idx) => handleDeleteQuestion(idx) : undefined}
               onSolveAll={() => void handleSolveAll()}
               onUnsolveAll={handleUnsolveAll}
               onCopyList={() => void handleCopyList()}

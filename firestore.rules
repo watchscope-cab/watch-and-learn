@@ -27,9 +27,21 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    function isAdmin() {
+      return isSignedIn()
+        && request.auth.token.email is string
+        && request.auth.token.email_verified == true
+        && request.auth.token.email.lower() == 'uae00751@gmail.com';
+    }
+
     function hasOwnerProfile(userId) {
       return exists(/databases/$(database)/documents/users/$(userId))
         && get(/databases/$(database)/documents/users/$(userId)).data.uid == request.auth.uid;
+    }
+
+    function hasOwnerBook(userId, bookId) {
+      return exists(/databases/$(database)/documents/users/$(userId)/books/$(bookId))
+        && get(/databases/$(database)/documents/users/$(userId)/books/$(bookId)).data.uid == request.auth.uid;
     }
 
     function matchesAuthEmail(email) {
@@ -86,6 +98,7 @@ service cloud.firestore {
           'pattern',
           'fontSize',
           'activeTab',
+          'selectedClass',
           'selectedTopicId',
           'completedProblemIds',
           'boardSourceLabel',
@@ -103,6 +116,7 @@ service cloud.firestore {
           'pattern',
           'fontSize',
           'activeTab',
+          'selectedClass',
           'selectedTopicId',
           'completedProblemIds',
           'boardSourceLabel',
@@ -125,7 +139,10 @@ service cloud.firestore {
         && data.fontSize is string
         && data.fontSize in ['sm', 'md', 'lg']
         && data.activeTab is string
-        && data.activeTab in ['home', 'topics', 'practice', 'solver', 'figures', 'classroom']
+        && data.activeTab in ['home', 'topics', 'practice', 'book', 'solver', 'figures', 'classroom']
+        && data.selectedClass is int
+        && data.selectedClass >= 0
+        && data.selectedClass <= 12
         && data.selectedTopicId is string
         && data.selectedTopicId.size() >= 1
         && data.selectedTopicId.size() <= 80
@@ -154,6 +171,7 @@ service cloud.firestore {
           'pattern',
           'fontSize',
           'activeTab',
+          'selectedClass',
           'selectedTopicId',
           'completedProblemIds',
           'boardSourceLabel',
@@ -264,10 +282,172 @@ service cloud.firestore {
         ]);
     }
 
-    // Owner-only private user profiles (contains PII: name, email)
+    function isValidUserBook(data, userId, bookId) {
+      return data.keys().hasAll([
+          'uid',
+          'bookId',
+          'title',
+          'fileName',
+          'classLevel',
+          'pageCount',
+          'usedOcr',
+          'extractedAt',
+          'chapters',
+          'totalExercises',
+          'totalExamples',
+          'totalQuestions',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'bookId',
+          'title',
+          'fileName',
+          'classLevel',
+          'pageCount',
+          'usedOcr',
+          'extractedAt',
+          'chapters',
+          'totalExercises',
+          'totalExamples',
+          'totalQuestions',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.uid is string
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && data.bookId is string
+        && isValidId(data.bookId)
+        && data.bookId == bookId
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 160
+        && data.fileName is string
+        && data.fileName.size() >= 1
+        && data.fileName.size() <= 200
+        && data.classLevel is int
+        && data.classLevel >= 1
+        && data.classLevel <= 12
+        && data.pageCount is int
+        && data.pageCount >= 0
+        && data.pageCount <= 2000
+        && data.usedOcr is bool
+        && data.extractedAt is string
+        && data.extractedAt.size() >= 1
+        && data.extractedAt.size() <= 60
+        && isValidBoundedStringList(data.chapters, 60)
+        && data.totalExercises is int
+        && data.totalExercises >= 0
+        && data.totalExercises <= 500
+        && data.totalExamples is int
+        && data.totalExamples >= 0
+        && data.totalExamples <= 5000
+        && data.totalQuestions is int
+        && data.totalQuestions >= 0
+        && data.totalQuestions <= 5000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isUpdateUserBookAction() {
+      return incoming().uid == existing().uid
+        && incoming().bookId == existing().bookId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title',
+          'fileName',
+          'classLevel',
+          'pageCount',
+          'usedOcr',
+          'extractedAt',
+          'chapters',
+          'totalExercises',
+          'totalExamples',
+          'totalQuestions',
+          'updatedAt'
+        ]);
+    }
+
+    function isValidUserBookExercise(data, userId, bookId, exerciseId) {
+      return data.keys().hasAll([
+          'uid',
+          'bookId',
+          'exerciseId',
+          'order',
+          'chapter',
+          'exercise',
+          'pageNumber',
+          'relatedExamples',
+          'questions',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'bookId',
+          'exerciseId',
+          'order',
+          'chapter',
+          'exercise',
+          'pageNumber',
+          'relatedExamples',
+          'questions',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.uid is string
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && data.bookId is string
+        && isValidId(data.bookId)
+        && data.bookId == bookId
+        && data.exerciseId is string
+        && isValidId(data.exerciseId)
+        && data.exerciseId == exerciseId
+        && data.order is int
+        && data.order >= 0
+        && data.order <= 500
+        && data.chapter is string
+        && data.chapter.size() >= 1
+        && data.chapter.size() <= 160
+        && data.exercise is string
+        && data.exercise.size() >= 1
+        && data.exercise.size() <= 160
+        && data.pageNumber is int
+        && data.pageNumber >= 0
+        && data.pageNumber <= 2000
+        && isValidBoundedMapList(data.relatedExamples, 20)
+        && isValidBoundedMapList(data.questions, 100)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isUpdateUserBookExerciseAction() {
+      return incoming().uid == existing().uid
+        && incoming().bookId == existing().bookId
+        && incoming().exerciseId == existing().exerciseId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'order',
+          'chapter',
+          'exercise',
+          'pageNumber',
+          'relatedExamples',
+          'questions',
+          'updatedAt'
+        ]);
+    }
+
+    // Owner-only user profiles (verified app owner has read-only access for USERs panel)
     match /users/{userId} {
-      allow get: if isSignedIn() && isValidId(userId) && isOwner(userId);
-      allow list: if false;
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isSignedIn() && isAdmin();
 
       allow create: if isSignedIn()
         && isValidId(userId)
@@ -284,9 +464,9 @@ service cloud.firestore {
 
       allow delete: if isSignedIn() && isValidId(userId) && isOwner(userId);
 
-      // Owner-only auto-saved workspace state (preferences, progress, active board)
+      // Owner-only writable auto-saved workspace state (read-only for verified app owner)
       match /appState/{stateId} {
-        allow get: if isSignedIn() && isValidId(userId) && stateId == 'workspace' && isOwner(userId);
+        allow get: if isSignedIn() && isValidId(userId) && stateId == 'workspace' && (isOwner(userId) || isAdmin());
         allow list: if false;
 
         allow create: if isSignedIn()
@@ -309,10 +489,10 @@ service cloud.firestore {
         allow delete: if isSignedIn() && isValidId(userId) && stateId == 'workspace' && isOwner(userId);
       }
 
-      // Owner-only saved math solver history entries
+      // Owner-only writable math solver history entries (read-only for verified app owner)
       match /solverHistory/{entryId} {
-        allow get: if isSignedIn() && isValidId(userId) && isValidId(entryId) && isOwner(userId);
-        allow list: if isSignedIn() && isOwner(userId) && resource.data.uid == request.auth.uid;
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(entryId) && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && ((isOwner(userId) && resource.data.uid == request.auth.uid) || isAdmin());
 
         allow create: if isSignedIn()
           && isValidId(userId)
@@ -334,10 +514,10 @@ service cloud.firestore {
         allow delete: if isSignedIn() && isValidId(userId) && isValidId(entryId) && isOwner(userId);
       }
 
-      // Owner-only custom practice problems
+      // Owner-only writable custom practice problems (read-only for verified app owner)
       match /customProblems/{problemId} {
-        allow get: if isSignedIn() && isValidId(userId) && isValidId(problemId) && isOwner(userId);
-        allow list: if isSignedIn() && isOwner(userId) && resource.data.uid == request.auth.uid;
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(problemId) && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && ((isOwner(userId) && resource.data.uid == request.auth.uid) || isAdmin());
 
         allow create: if isSignedIn()
           && isValidId(userId)
@@ -357,6 +537,60 @@ service cloud.firestore {
           && isUpdateCustomProblemAction();
 
         allow delete: if isSignedIn() && isValidId(userId) && isValidId(problemId) && isOwner(userId);
+      }
+
+      // Owner-only writable uploaded textbook metadata (read-only for verified app owner)
+      match /books/{bookId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(bookId) && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && ((isOwner(userId) && resource.data.uid == request.auth.uid) || isAdmin());
+
+        allow create: if isSignedIn()
+          && isValidId(userId)
+          && isValidId(bookId)
+          && isValidUserBook(incoming(), userId, bookId)
+          && isOwner(userId)
+          && hasOwnerProfile(userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isSignedIn()
+          && isValidId(userId)
+          && isValidId(bookId)
+          && isValidUserBook(incoming(), userId, bookId)
+          && isOwner(userId)
+          && hasOwnerProfile(userId)
+          && isUpdateUserBookAction();
+
+        allow delete: if isSignedIn() && isValidId(userId) && isValidId(bookId) && isOwner(userId);
+
+        // Extracted exercise items with related worked examples placed before each exercise
+        match /exercises/{exerciseId} {
+          allow get: if isSignedIn() && isValidId(userId) && isValidId(bookId) && isValidId(exerciseId) && (isOwner(userId) || isAdmin());
+          allow list: if isSignedIn() && ((isOwner(userId) && resource.data.uid == request.auth.uid) || isAdmin());
+
+          allow create: if isSignedIn()
+            && isValidId(userId)
+            && isValidId(bookId)
+            && isValidId(exerciseId)
+            && isValidUserBookExercise(incoming(), userId, bookId, exerciseId)
+            && isOwner(userId)
+            && hasOwnerProfile(userId)
+            && hasOwnerBook(userId, bookId)
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time;
+
+          allow update: if isSignedIn()
+            && isValidId(userId)
+            && isValidId(bookId)
+            && isValidId(exerciseId)
+            && isValidUserBookExercise(incoming(), userId, bookId, exerciseId)
+            && isOwner(userId)
+            && hasOwnerProfile(userId)
+            && hasOwnerBook(userId, bookId)
+            && isUpdateUserBookExerciseAction();
+
+          allow delete: if isSignedIn() && isValidId(userId) && isValidId(bookId) && isValidId(exerciseId) && isOwner(userId);
+        }
       }
     }
   }

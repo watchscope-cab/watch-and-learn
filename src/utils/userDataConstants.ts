@@ -28,6 +28,11 @@ export const MAX_INDEX_VALUE = 200;
 export const STEP_TEXT_MAX_LENGTH = 500;
 export const QUESTION_TEXT_MAX_LENGTH = 1200;
 export const ANSWER_TEXT_MAX_LENGTH = 500;
+export const MAX_BOOK_CHAPTERS = 60;
+export const MAX_BOOK_EXERCISES_LOAD = 120;
+export const MAX_BOOK_EXAMPLES_PER_EX = 20;
+export const MAX_BOOK_QUESTIONS_PER_EX = 100;
+export const MAX_BOOKS_LOAD = 30;
 
 const VALID_THEMES = new Set<BoardTheme>(['whiteboard', 'chalkboard']);
 const VALID_PATTERNS = new Set<BoardPattern>(['plain', 'grid', 'lined']);
@@ -36,6 +41,7 @@ const VALID_TABS = new Set<WorkspaceTab>([
   'home',
   'topics',
   'practice',
+  'book',
   'solver',
   'figures',
   'classroom',
@@ -52,6 +58,7 @@ export interface SanitizedWorkspaceFields {
   pattern: BoardPattern;
   fontSize: BoardFontSize;
   activeTab: WorkspaceTab;
+  selectedClass: number;
   selectedTopicId: string;
   completedProblemIds: string[];
   boardSourceLabel: string;
@@ -156,6 +163,7 @@ export function sanitizeWorkspacePayload(
     pattern: BoardPattern;
     fontSize: BoardFontSize;
     activeTab: WorkspaceTab;
+    selectedClass?: number;
     selectedTopicId: string;
     completedProblemIds: string[];
     boardSourceLabel: string | null;
@@ -191,6 +199,7 @@ export function sanitizeWorkspacePayload(
     pattern: VALID_PATTERNS.has(input.pattern) ? input.pattern : 'lined',
     fontSize: VALID_FONT_SIZES.has(input.fontSize) ? input.fontSize : 'md',
     activeTab: VALID_TABS.has(input.activeTab) ? input.activeTab : 'home',
+    selectedClass: clampInt(input.selectedClass ?? 0, 0, 12),
     selectedTopicId: safeTopic,
     completedProblemIds: uniqueCompleted,
     boardSourceLabel: clampString(input.boardSourceLabel ?? '', LABEL_MAX_LENGTH),
@@ -257,4 +266,156 @@ export function sanitizeCustomProblemPayload(
 
 export function buildWorkspaceFingerprint(payload: SanitizedWorkspaceFields): string {
   return JSON.stringify(payload);
+}
+
+export interface SanitizedBookMeta {
+  uid: string;
+  bookId: string;
+  title: string;
+  fileName: string;
+  classLevel: number;
+  pageCount: number;
+  usedOcr: boolean;
+  extractedAt: string;
+  chapters: string[];
+  totalExercises: number;
+  totalExamples: number;
+  totalQuestions: number;
+}
+
+export interface SanitizedBookExerciseDoc {
+  uid: string;
+  bookId: string;
+  exerciseId: string;
+  order: number;
+  chapter: string;
+  exercise: string;
+  pageNumber: number;
+  relatedExamples: Array<{
+    id: string;
+    label: string;
+    question: string;
+    solutionText: string;
+    answer: string;
+    chapter: string;
+    pageNumber: number;
+  }>;
+  questions: Array<{
+    id: string;
+    questionNumber: string;
+    text: string;
+    parts?: Array<{
+      id: string;
+      partLabel: string;
+      text: string;
+    }>;
+  }>;
+}
+
+export function sanitizeBookPayload(
+  uid: string,
+  book: {
+    id: string;
+    title: string;
+    fileName: string;
+    classLevel: number;
+    pageCount: number;
+    usedOcr: boolean;
+    extractedAt: string;
+    chapters: string[];
+    exercises: Array<{
+      id: string;
+      order: number;
+      chapter: string;
+      exercise: string;
+      pageNumber?: number;
+      relatedExamples: Array<{
+        id: string;
+        label: string;
+        question: string;
+        solutionText: string;
+        answer: string;
+        chapter?: string;
+        pageNumber?: number;
+      }>;
+      questions: Array<{
+        id: string;
+        questionNumber: string;
+        text: string;
+        parts?: Array<{
+          id: string;
+          partLabel: string;
+          text: string;
+        }>;
+      }>;
+    }>;
+  },
+): { meta: SanitizedBookMeta; exercises: SanitizedBookExerciseDoc[] } {
+  const safeUid = sanitizeDocId(uid, 'user');
+  const safeBookId = sanitizeDocId(book.id, 'book');
+  const safeExercises = (Array.isArray(book.exercises) ? book.exercises : [])
+    .slice(0, MAX_BOOK_EXERCISES_LOAD)
+    .map((ex, idx) => ({
+      uid: safeUid,
+      bookId: safeBookId,
+      exerciseId: sanitizeDocId(ex.id, `ex_${idx + 1}`),
+      order: clampInt(ex.order ?? idx, 0, 500),
+      chapter: clampString(ex.chapter || 'Chapter 1', 160).trim() || 'Chapter 1',
+      exercise: clampString(ex.exercise || `Exercise ${idx + 1}`, 160).trim() || `Exercise ${idx + 1}`,
+      pageNumber: clampInt(ex.pageNumber ?? 0, 0, 2000),
+      relatedExamples: (Array.isArray(ex.relatedExamples) ? ex.relatedExamples : [])
+        .slice(0, MAX_BOOK_EXAMPLES_PER_EX)
+        .map((eg, eIdx) => ({
+          id: sanitizeDocId(eg.id, `eg_${eIdx + 1}`),
+          label: clampString(eg.label || `Example ${eIdx + 1}`, 60),
+          question: clampString(eg.question || '', 900),
+          solutionText: clampString(eg.solutionText || '', 1200),
+          answer: clampString(eg.answer || '', 300),
+          chapter: clampString(eg.chapter || ex.chapter || 'Chapter 1', 160),
+          pageNumber: clampInt(eg.pageNumber ?? 0, 0, 2000),
+        })),
+      questions: (Array.isArray(ex.questions) ? ex.questions : [])
+        .slice(0, MAX_BOOK_QUESTIONS_PER_EX)
+        .map((q, qIdx) => {
+          const cleanParts = (Array.isArray(q.parts) ? q.parts : [])
+            .slice(0, 40)
+            .map((part, pIdx) => ({
+              id: sanitizeDocId(part.id, `p_${pIdx + 1}`),
+              partLabel: clampString(part.partLabel || `(${String.fromCharCode(97 + (pIdx % 26))})`, 20).trim(),
+              text: clampString(part.text || '', 500).trim(),
+            }))
+            .filter((part) => part.text.length > 0);
+          return {
+            id: sanitizeDocId(q.id, `q_${qIdx + 1}`),
+            questionNumber: clampString(q.questionNumber || `Q${qIdx + 1}`, 32),
+            text: clampString(q.text || '', 900),
+            ...(cleanParts.length > 0 ? { parts: cleanParts } : {}),
+          };
+        }),
+    }));
+
+  const safeChapters = Array.from(
+    new Set(
+      (Array.isArray(book.chapters) ? book.chapters : [])
+        .map((c) => clampString(c, 160).trim())
+        .filter(Boolean),
+    ),
+  ).slice(0, MAX_BOOK_CHAPTERS);
+
+  const meta: SanitizedBookMeta = {
+    uid: safeUid,
+    bookId: safeBookId,
+    title: clampString(book.title || 'Math Book', 160).trim() || 'Math Book',
+    fileName: clampString(book.fileName || 'book.pdf', 200).trim() || 'book.pdf',
+    classLevel: clampInt(book.classLevel, 1, 12),
+    pageCount: clampInt(book.pageCount, 0, 2000),
+    usedOcr: Boolean(book.usedOcr),
+    extractedAt: clampString(book.extractedAt || new Date().toISOString(), 60),
+    chapters: safeChapters,
+    totalExercises: safeExercises.length,
+    totalExamples: safeExercises.reduce((s, ex) => s + ex.relatedExamples.length, 0),
+    totalQuestions: safeExercises.reduce((s, ex) => s + ex.questions.length, 0),
+  };
+
+  return { meta, exercises: safeExercises };
 }

@@ -10,10 +10,11 @@ import {
   CheckCircle2,
   History,
   Trash2,
+  ListChecks,
 } from 'lucide-react';
 import type { MathSolution, SolverHistoryEntry } from '../types/math';
 import { MathText } from './MathText';
-import { validateSolveInput } from '../utils/mathEngine';
+import { parseUnsolvedQuestionList, validateSolveInput } from '../utils/mathEngine';
 import { solveMathLocally } from '../utils/localMathSolver';
 import { mergeSolvedOverrides, partitionLocalSolveList } from '../utils/solveList';
 import { prepareImageAttachment } from '../utils/imageEnhance';
@@ -36,6 +37,12 @@ import {
   lookupCachedSolution,
   saveCachedSolution,
 } from '../utils/offlineStorage';
+import {
+  assessInputQuality,
+  parseRawTextIntoEditableRows,
+  serializeEditableRows,
+  type EditableQuestionRow,
+} from '../utils/inputQuality';
 
 interface AttachmentItem {
   id: string;
@@ -45,6 +52,10 @@ interface AttachmentItem {
   previewUrl: string | null;
   sourceFile: File | null;
   scanNote?: string;
+  wasUpscaled?: boolean;
+  width?: number;
+  height?: number;
+  fileSize?: number;
 }
 
 interface SolveOptions {
@@ -64,6 +75,7 @@ interface SolverPanelProps {
   onUploadFailed: () => void;
   history: SolverHistoryEntry[];
   onLoadHistory: (entry: SolverHistoryEntry) => void;
+  onDeleteHistoryItem?: (entryId: string) => void;
   onClearHistory: () => void;
   layout?: 'side' | 'bottom';
   incomingFiles?: { id: number; files: File[] } | null;
@@ -172,6 +184,7 @@ export function SolverPanel({
   onUploadFailed,
   history,
   onLoadHistory,
+  onDeleteHistoryItem,
   onClearHistory,
   layout = 'side',
   incomingFiles,
@@ -179,6 +192,8 @@ export function SolverPanel({
 }: SolverPanelProps) {
   const [query, setQuery] = useState('');
   const [extractedFromFile, setExtractedFromFile] = useState(false);
+  const [editableQuestions, setEditableQuestions] = useState<EditableQuestionRow[]>([]);
+  const [lowQualityNotice, setLowQualityNotice] = useState<string[] | null>(null);
   const selectedUnsolvedClass = 6;
   const [attachments, setAttachments] = useState<AttachmentItem[]>([]);
   const [autoEnhanceScan, setAutoEnhanceScan] = useState(true);
@@ -364,6 +379,7 @@ export function SolverPanel({
               previewUrl: null,
               sourceFile: f,
               scanNote: 'scanned PDF · OCR ready',
+              fileSize: f.size,
             },
           };
         },
@@ -382,6 +398,10 @@ export function SolverPanel({
           previewUrl: prepared.previewUrl,
           sourceFile: f,
           scanNote: prepared.summaryNote,
+          wasUpscaled: prepared.wasUpscaled,
+          width: prepared.width,
+          height: prepared.height,
+          fileSize: f.size,
         };
       }),
     );
@@ -446,13 +466,56 @@ export function SolverPanel({
           ? allNames[0]
           : `${allNames.length} files: ${allNames.slice(0, 2).join(', ')}${allNames.length > 2 ? '…' : ''}`;
 
-      // Immediately replace old attached list, old text, old board questions, and old history
+      // Immediately replace old attached list, old text, old extracted list
       setQuery(mergedText);
       setExtractedFromFile(Boolean(mergedText.trim()));
       setAttachments(newMediaItems.slice(0, MAX_BATCH_FILES));
+      setEditableQuestions([]);
+      setLowQualityNotice(null);
+
+      // Check if input looks low quality (photos, camera scans, scanned PDFs, upscaled images, or noisy text)
+      const collectedReasons: string[] = [];
+      for (const m of newMediaItems) {
+        const assessment = assessInputQuality({
+          fileName: m.fileName,
+          mimeType: m.mimeType,
+          scanNote: m.scanNote,
+          hasNativePdfText: m.mimeType === 'application/pdf' ? false : undefined,
+          wasUpscaled: m.wasUpscaled,
+          width: m.width,
+          height: m.height,
+          fileSize: m.fileSize,
+        });
+        collectedReasons.push(...assessment.reasons);
+      }
+      if (mergedText) {
+        const textCheck = assessInputQuality({ extractedText: mergedText });
+        collectedReasons.push(...textCheck.reasons);
+      }
+      const uniqueReasons = Array.from(new Set(collectedReasons));
+
+      // Low-quality input → FIRST extract text into an editable Question List (with delete/edit per row)
+      if (uniqueReasons.length > 0) {
+        if (newMediaItems.length > 0) {
+          await extractIntoQuestionListFirst(textEntries, newMediaItems, {
+            sourceLabel: uploadLabel,
+            startedAt,
+            warnings,
+            lowQualityReasons: uniqueReasons,
+          });
+        } else {
+          applyExtractedQuestionList(mergedText, uploadLabel, uniqueReasons, {
+            sendToBoard: true,
+            timingLabel: timing,
+            extraWarnings: warnings,
+          });
+        }
+        return;
+      }
+
       onStartUpload(uploadLabel);
 
-      // Instant 0ms offline solve when all uploaded text/DOCX questions are locally solvable
+      // Instant 0ms offline solve when all uploaded clean text/DOCX/PDF questions are locally solvable
       if (mergedText && newMediaItems.length === 0) {
         const solvedGroups: Array<{ fileName: string; problems: MathSolution[] }> = [];
         let allLocallySolved = true;
@@ -478,7 +541,7 @@ export function SolverPanel({
         }
       }
 
-      // Offline-first handling for PDFs, photos, and Word/text docs with word problems
+      // Offline-first handling for clean PDFs and Word/text docs with word problems
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
         await solveOfflineWithAttachments(textEntries, newMediaItems, {
           runId,
@@ -577,6 +640,231 @@ export function SolverPanel({
     setBanner({ type: 'success', text: 'Photo clarity updated.' });
   };
 
+  const applyExtractedQuestionList = (
+    mergedText: string,
+    sourceLabel: string,
+    reasons: string[],
+    opts?: {
+      sendToBoard?: boolean;
+      timingLabel?: string;
+      extraWarnings?: string[];
+      usedOfflineFallback?: boolean;
+    },
+  ) => {
+    const rows = parseRawTextIntoEditableRows(mergedText);
+    const cleanedText = serializeEditableRows(rows) || mergedText;
+    setQuery(cleanedText);
+    setExtractedFromFile(true);
+    setEditableQuestions(rows);
+    setLowQualityNotice(reasons.length > 0 ? reasons : null);
+
+    const questionRows = rows.filter((r) => r.kind === 'question');
+    const unsolvedItems = parseUnsolvedQuestionList(
+      cleanedText,
+      `Class ${selectedUnsolvedClass} Practice`,
+    );
+
+    if (opts?.sendToBoard && unsolvedItems.length > 0 && onLoadUnsolvedList) {
+      onLoadUnsolvedList(unsolvedItems, sourceLabel, true);
+    }
+
+    const timingPart = opts?.timingLabel ? ` ${opts.timingLabel}` : '';
+    const warnPart = opts?.extraWarnings?.length ? ` Note: ${opts.extraWarnings[0]}` : '';
+    const fallbackPart = opts?.usedOfflineFallback ? ' (local OCR)' : '';
+
+    if (reasons.length > 0) {
+      setBanner({
+        type: 'info',
+        text: `Low-quality scan found — extracted ${questionRows.length || rows.length} ${questionRows.length === 1 ? 'line' : 'lines'} into a Question List first${fallbackPart}${timingPart}. Edit or delete bad lines below, then click Solve All Qs.${warnPart}`,
+      });
+    } else {
+      setBanner({
+        type: 'success',
+        text: `Extracted ${questionRows.length || rows.length} ${questionRows.length === 1 ? 'question' : 'questions'} into a Question List${fallbackPart}${timingPart}. Review, edit, or delete lines, then click Solve All Qs.${warnPart}`,
+      });
+    }
+  };
+
+  const handleClearInputAll = () => {
+    setQuery('');
+    setExtractedFromFile(false);
+    setEditableQuestions([]);
+    setLowQualityNotice(null);
+    setBanner(null);
+  };
+
+  const handleUpdateEditableRow = (id: string, nextText: string) => {
+    setEditableQuestions((prev) => {
+      const updated = prev.map((row) => (row.id === id ? { ...row, text: nextText } : row));
+      setQuery(serializeEditableRows(updated));
+      return updated;
+    });
+  };
+
+  const handleDeleteEditableRow = (id: string) => {
+    setEditableQuestions((prev) => {
+      const updated = prev.filter((row) => row.id !== id);
+      const nextText = serializeEditableRows(updated);
+      setQuery(nextText);
+      if (updated.length === 0) {
+        setExtractedFromFile(false);
+        setLowQualityNotice(null);
+      }
+      return updated;
+    });
+  };
+
+  const handleSendEditableListToBoard = () => {
+    const clean = serializeEditableRows(editableQuestions) || query.trim();
+    if (!clean) {
+      setBanner({ type: 'error', text: 'No questions to send. Type or upload a file first.' });
+      return;
+    }
+    const items = parseUnsolvedQuestionList(clean, `Class ${selectedUnsolvedClass} Practice`);
+    if (items.length === 0) {
+      setBanner({ type: 'error', text: 'Could not find any questions in the list.' });
+      return;
+    }
+    const label =
+      attachments.length === 1
+        ? `${attachments[0].fileName} (Question List)`
+        : `Question List (${items.length})`;
+    if (onLoadUnsolvedList) {
+      onLoadUnsolvedList(items, label, true);
+      setBanner({
+        type: 'success',
+        text: `Loaded ${items.length} ${items.length === 1 ? 'question' : 'questions'} to the board list as Unsolved.`,
+      });
+    }
+  };
+
+  const extractIntoQuestionListFirst = async (
+    baseTextEntries: Array<{ fileName: string; text: string }>,
+    mediaItems: AttachmentItem[],
+    opts: {
+      sourceLabel: string;
+      startedAt: number;
+      warnings: string[];
+      lowQualityReasons: string[];
+    },
+  ) => {
+    setExtracting(true);
+    setBanner({
+      type: 'info',
+      text: `Low-quality file detected — extracting text into a Question List first (${opts.sourceLabel})...`,
+    });
+
+    const warnings = [...opts.warnings];
+    const extractedEntries: Array<{ fileName: string; text: string }> = [...baseTextEntries];
+    let usedOfflineFallback = false;
+
+    try {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        const offline = await extractAttachmentsOffline(mediaItems, (status) => {
+          setBanner({ type: 'info', text: status });
+        });
+        setAttachments(offline.updatedItems);
+        extractedEntries.push(...offline.entries);
+        warnings.push(...offline.warnings);
+        usedOfflineFallback = true;
+      } else {
+        const settled = await runWithConcurrency(mediaItems, 3, async (item) => {
+          if (item.mimeType === 'application/pdf' && item.sourceFile) {
+            try {
+              const fast = await extractPdfTextLayerFast(item.sourceFile);
+              if (fast.text && fast.text.length >= 12) {
+                return { fileName: item.fileName, text: fast.text, source: 'native' as const };
+              }
+            } catch {
+              // Fall through to OCR
+            }
+          }
+
+          const controller = new AbortController();
+          const timeoutId = window.setTimeout(() => controller.abort(), 55000);
+          try {
+            const res = await fetch('/api/extract', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              signal: controller.signal,
+              body: JSON.stringify({
+                base64: item.base64,
+                mimeType: item.mimeType,
+                fileName: item.fileName,
+              }),
+            });
+            const data = (await res.json()) as {
+              text?: string;
+              warnings?: string[];
+              error?: string;
+            };
+            if (!res.ok || !data.text) {
+              throw new Error(data.error || `Could not read ${item.fileName}.`);
+            }
+            if (data.warnings?.length) warnings.push(...data.warnings);
+            return { fileName: item.fileName, text: data.text, source: 'online' as const };
+          } catch {
+            // Fall back to local OCR automatically so users still get a Question List
+            setBanner({
+              type: 'info',
+              text: `Reading ${item.fileName} with local OCR to build Question List...`,
+            });
+            const offline = await extractAttachmentsOffline([item], (status) => {
+              setBanner({ type: 'info', text: status });
+            });
+            if (offline.entries.length > 0) {
+              if (offline.warnings.length) warnings.push(...offline.warnings);
+              return {
+                fileName: offline.entries[0].fileName,
+                text: offline.entries[0].text,
+                source: 'offline' as const,
+              };
+            }
+            throw new Error(`Could not read ${item.fileName}.`);
+          } finally {
+            window.clearTimeout(timeoutId);
+          }
+        });
+
+        settled.forEach((result, idx) => {
+          if (result.status === 'fulfilled' && result.value.text) {
+            extractedEntries.push({ fileName: result.value.fileName, text: result.value.text });
+            if (result.value.source === 'offline') usedOfflineFallback = true;
+          } else if (result.status === 'rejected') {
+            warnings.push(
+              result.reason instanceof Error
+                ? result.reason.message
+                : `Could not read ${mediaItems[idx].fileName}.`,
+            );
+          }
+        });
+      }
+
+      const merged = mergeExtractedTexts(extractedEntries);
+      if (!merged) {
+        setBanner({
+          type: 'error',
+          text:
+            warnings[0] ||
+            'Could not read text from this low-quality file. Try a clearer photo or type questions above.',
+        });
+        return;
+      }
+
+      const textReasons = assessInputQuality({ extractedText: merged }).reasons;
+      const allReasons = Array.from(new Set([...opts.lowQualityReasons, ...textReasons]));
+      const timing = formatDurationLabel(performance.now() - opts.startedAt);
+      applyExtractedQuestionList(merged, `${opts.sourceLabel} (Question List)`, allReasons, {
+        sendToBoard: true,
+        timingLabel: timing,
+        extraWarnings: warnings,
+        usedOfflineFallback,
+      });
+    } finally {
+      setExtracting(false);
+    }
+  };
+
   const runOfflineExtractIntoQuery = async (
     items: AttachmentItem[],
     startedAt: number,
@@ -595,19 +883,34 @@ export function SolverPanel({
       });
       return;
     }
-    setQuery(merged);
-    setExtractedFromFile(true);
     const timing = formatDurationLabel(performance.now() - startedAt);
-    setBanner({
-      type: 'success',
-      text: `Read ${offline.entries.length} ${offline.entries.length === 1 ? 'document' : 'documents'} offline ${timing}! Click Solve All below to solve every extracted question.${
-        offline.warnings.length ? ` Note: ${offline.warnings[0]}` : ''
-      }`,
+    const reasons = assessInputQuality({ extractedText: merged }).reasons;
+    const label =
+      items.length === 1 ? `${items[0].fileName} (Question List)` : `Question List (${items.length} files)`;
+    applyExtractedQuestionList(merged, label, reasons, {
+      sendToBoard: true,
+      timingLabel: timing,
+      extraWarnings: offline.warnings,
+      usedOfflineFallback: true,
     });
   };
 
   const handleExtractOnly = async () => {
-    if (attachments.length === 0) return;
+    if (attachments.length === 0) {
+      const trimmed = query.trim();
+      if (!trimmed) {
+        setBanner({
+          type: 'error',
+          text: 'Upload a file or paste/type questions above first to extract a Question List.',
+        });
+        return;
+      }
+      const reasons = assessInputQuality({ extractedText: trimmed }).reasons;
+      applyExtractedQuestionList(trimmed, 'Question List', reasons, {
+        sendToBoard: true,
+      });
+      return;
+    }
     setExtracting(true);
     const startedAt = performance.now();
     const totalCount = attachments.length;
@@ -741,14 +1044,30 @@ export function SolverPanel({
       }
 
       const merged = mergeExtractedTexts(extractedEntries);
-      setQuery(merged);
-      setExtractedFromFile(true);
       const timing = formatDurationLabel(performance.now() - startedAt);
-      setBanner({
-        type: 'success',
-        text: `Read ${extractedEntries.length} ${extractedEntries.length === 1 ? 'document' : 'documents'}${usedOfflineFallback ? ' (with local OCR fallback)' : ''} ${timing}! Click Solve All below to solve every extracted question.${
-          warnings.length ? ` Note: ${warnings[0]}` : ''
-        }`,
+      const textReasons = assessInputQuality({ extractedText: merged }).reasons;
+      const mediaReasons = attachments.flatMap(
+        (m) =>
+          assessInputQuality({
+            fileName: m.fileName,
+            mimeType: m.mimeType,
+            scanNote: m.scanNote,
+            wasUpscaled: m.wasUpscaled,
+            width: m.width,
+            height: m.height,
+            fileSize: m.fileSize,
+          }).reasons,
+      );
+      const allReasons = Array.from(new Set([...mediaReasons, ...textReasons]));
+      const label =
+        attachments.length === 1
+          ? `${attachments[0].fileName} (Question List)`
+          : `Question List (${attachments.length} files)`;
+      applyExtractedQuestionList(merged, label, allReasons, {
+        sendToBoard: true,
+        timingLabel: timing,
+        extraWarnings: warnings,
+        usedOfflineFallback,
       });
     } catch (err) {
       setBanner({
@@ -1387,17 +1706,111 @@ export function SolverPanel({
           {query && (
             <button
               type="button"
-              onClick={() => {
-                setQuery('');
-                setExtractedFromFile(false);
-              }}
-              aria-label="Clear problem input"
-              className="absolute right-2.5 top-2.5 text-slate-400 hover:text-slate-700 p-0.5"
+              data-testid="clear-input-btn"
+              onClick={handleClearInputAll}
+              aria-label="Delete input text"
+              title="Delete input"
+              className="absolute right-2 top-2 inline-flex items-center gap-1 rounded px-1.5 py-1 text-[11px] font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 transition-colors"
             >
-              <X className="w-4 h-4" aria-hidden="true" />
+              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">Delete</span>
             </button>
           )}
         </div>
+
+        {/* Reviewable Question List (shown first for low-quality scans/images or after Extract) */}
+        {editableQuestions.length > 0 && (
+          <div
+            data-testid="extracted-question-list"
+            className="rounded-lg border border-amber-300 bg-amber-50/50 px-3.5 py-2.5 space-y-2"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0 flex items-center gap-2 text-[11px] font-semibold text-amber-950">
+                <ListChecks className="w-4 h-4 text-amber-700 shrink-0" aria-hidden="true" />
+                <span>
+                  Question List ({editableQuestions.filter((r) => r.kind === 'question').length})
+                </span>
+                {lowQualityNotice && lowQualityNotice.length > 0 && (
+                  <span className="rounded bg-amber-200/80 px-1.5 py-0.5 text-[10px] font-bold text-amber-950">
+                    Review scan first
+                  </span>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={handleSendEditableListToBoard}
+                  className="inline-flex items-center gap-1 rounded-md border border-blue-300 bg-white hover:bg-blue-50 text-[#185abd] px-2 py-1 text-[11px] font-semibold transition-colors"
+                >
+                  <ListChecks className="w-3 h-3" aria-hidden="true" />
+                  <span>Send to Board</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleSolveGivenList()}
+                  disabled={loading || extracting}
+                  className="inline-flex items-center gap-1 rounded-md bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white px-2.5 py-1 text-[11px] font-semibold transition-colors"
+                >
+                  <Zap className="w-3 h-3" aria-hidden="true" />
+                  <span>Solve All Qs</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="delete-all-extracted-btn"
+                  onClick={handleClearInputAll}
+                  className="inline-flex items-center gap-1 rounded-md border border-rose-300 bg-rose-50 hover:bg-rose-100 text-rose-800 px-2 py-1 text-[11px] font-semibold transition-colors"
+                >
+                  <Trash2 className="w-3 h-3" aria-hidden="true" />
+                  <span>Delete All</span>
+                </button>
+              </div>
+            </div>
+
+            {lowQualityNotice && lowQualityNotice.length > 0 && (
+              <p className="text-[11px] text-amber-900 leading-relaxed">
+                Low-quality input found ({lowQualityNotice[0]}). Fix any wrong text or delete noisy
+                lines below, then solve.
+              </p>
+            )}
+
+            <div className="max-h-56 overflow-y-auto space-y-1.5 pr-1">
+              {editableQuestions.map((row, idx) => (
+                <div
+                  key={row.id}
+                  data-testid={`extracted-row-${idx}`}
+                  className="flex items-center gap-1.5"
+                >
+                  <span
+                    className={`shrink-0 px-1.5 py-1 rounded text-[10px] font-bold min-w-[2.2rem] text-center ${
+                      row.kind === 'exercise'
+                        ? 'bg-[#185abd] text-white'
+                        : 'bg-amber-200/80 text-amber-950'
+                    }`}
+                  >
+                    {row.kind === 'exercise' ? 'EX' : `Q${idx + 1}`}
+                  </span>
+                  <input
+                    type="text"
+                    value={row.text}
+                    onChange={(e) => handleUpdateEditableRow(row.id, e.target.value)}
+                    aria-label={`Edit extracted line ${idx + 1}`}
+                    className="flex-1 min-w-0 rounded border border-amber-300 bg-white px-2 py-1 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                  <button
+                    type="button"
+                    data-testid={`delete-extracted-row-${idx}`}
+                    onClick={() => handleDeleteEditableRow(row.id)}
+                    aria-label={`Delete line ${idx + 1}`}
+                    title="Delete line"
+                    className="shrink-0 p-1.5 rounded border border-rose-200 bg-white hover:bg-rose-50 text-rose-700 transition-colors"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Live Book-Style Preview for extracted file text or typed fractions/exponents */}
         {query.trim() &&
@@ -1447,29 +1860,41 @@ export function SolverPanel({
                         : `${questionLineCount} ${questionLineCount === 1 ? 'item' : 'items'}`}
                     </span>
                   </div>
-                  <button
-                    type="button"
-                    data-testid="solve-all-extracted-btn"
-                    onClick={() => void handleSolveGivenList()}
-                    disabled={loading || extracting}
-                    className="shrink-0 inline-flex items-center gap-1 rounded-md bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white px-2.5 py-1 text-[11px] font-semibold transition-colors"
-                  >
-                    {loading ? (
-                      <>
-                        <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
-                        <span>Solving...</span>
-                      </>
-                    ) : (
-                      <>
-                        <Zap className="w-3 h-3" aria-hidden="true" />
-                        <span>
-                          {questionLineCount > 1
-                            ? `Solve All Qs (${questionLineCount})`
-                            : 'Solve'}
-                        </span>
-                      </>
-                    )}
-                  </button>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      data-testid="solve-all-extracted-btn"
+                      onClick={() => void handleSolveGivenList()}
+                      disabled={loading || extracting}
+                      className="shrink-0 inline-flex items-center gap-1 rounded-md bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white px-2.5 py-1 text-[11px] font-semibold transition-colors"
+                    >
+                      {loading ? (
+                        <>
+                          <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
+                          <span>Solving...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Zap className="w-3 h-3" aria-hidden="true" />
+                          <span>
+                            {questionLineCount > 1
+                              ? `Solve All Qs (${questionLineCount})`
+                              : 'Solve'}
+                          </span>
+                        </>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleClearInputAll}
+                      aria-label="Delete preview text"
+                      title="Delete input"
+                      className="shrink-0 inline-flex items-center gap-1 rounded-md border border-rose-300 bg-rose-50 hover:bg-rose-100 text-rose-800 px-2 py-1 text-[11px] font-semibold transition-colors"
+                    >
+                      <Trash2 className="w-3 h-3" aria-hidden="true" />
+                      <span>Delete</span>
+                    </button>
+                  </div>
                 </div>
                 <div className="max-h-64 overflow-y-auto space-y-1.5 pr-1 font-math text-sm text-slate-900 leading-[2]">
                   {classifiedPreview.map(({ kind, line }, idx) => {
@@ -1575,6 +2000,26 @@ export function SolverPanel({
         <span className="text-slate-400">Up to 10 files · {MAX_UPLOAD_MB} MB max</span>
       </div>
 
+      <button
+        type="button"
+        data-testid="extract-question-list-btn"
+        onClick={() => void handleExtractOnly()}
+        disabled={extracting || (attachments.length === 0 && !query.trim())}
+        className="w-full px-3 py-2 rounded-sm bg-amber-50 hover:bg-amber-100 disabled:opacity-45 text-amber-950 border border-amber-300 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
+      >
+        {extracting ? (
+          <>
+            <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+            <span>Extracting Question List...</span>
+          </>
+        ) : (
+          <>
+            <ListChecks className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Extract Question List First</span>
+          </>
+        )}
+      </button>
+
       {attachments.length > 0 && (
         <button
           type="button"
@@ -1628,15 +2073,15 @@ export function SolverPanel({
                     ? 'Read All Text'
                     : 'Extract Text Only'}
               </button>
-              {attachments.length > 1 && (
-                <button
-                  type="button"
-                  onClick={clearAllAttachments}
-                  className="text-xs font-semibold text-rose-700 hover:underline"
-                >
-                  Clear All
-                </button>
-              )}
+              <button
+                type="button"
+                data-testid="delete-all-attachments-btn"
+                onClick={clearAllAttachments}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded border border-rose-200 bg-rose-50 hover:bg-rose-100 text-xs font-semibold text-rose-700 transition-colors"
+              >
+                <Trash2 className="w-3 h-3" aria-hidden="true" />
+                <span>{attachments.length > 1 ? 'Delete All' : 'Delete'}</span>
+              </button>
             </div>
           </div>
 
@@ -1724,29 +2169,45 @@ export function SolverPanel({
           </div>
           <div className="space-y-1.5 max-h-48 overflow-y-auto pr-0.5">
             {history.map((entry) => (
-              <button
+              <div
                 key={entry.id}
-                type="button"
-                onClick={() => {
-                  onLoadHistory(entry);
-                  setBanner({
-                    type: 'success',
-                    text: `Loaded saved solution (${entry.problems.length} ${entry.problems.length === 1 ? 'question' : 'questions'}).`,
-                  });
-                }}
-                className="w-full text-left px-3 py-2 rounded-lg border border-slate-200 hover:border-blue-300 hover:bg-blue-50/40 transition-colors flex items-center justify-between gap-2"
+                className="w-full rounded-lg border border-slate-200 hover:border-blue-300 hover:bg-blue-50/40 transition-colors flex items-center gap-1 pr-1.5"
               >
-                <div className="min-w-0">
-                  <div className="text-xs font-semibold text-slate-800 truncate leading-relaxed py-0.5">
-                    <MathText text={entry.label} />
+                <button
+                  type="button"
+                  onClick={() => {
+                    onLoadHistory(entry);
+                    setBanner({
+                      type: 'success',
+                      text: `Loaded saved solution (${entry.problems.length} ${entry.problems.length === 1 ? 'question' : 'questions'}).`,
+                    });
+                  }}
+                  className="flex-1 min-w-0 text-left px-3 py-2 flex items-center justify-between gap-2"
+                >
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-slate-800 truncate leading-relaxed py-0.5">
+                      <MathText text={entry.label} />
+                    </div>
+                    <div className="text-[11px] text-slate-500 tabular-nums">
+                      {entry.problems.length} {entry.problems.length === 1 ? 'item' : 'items'} ·{' '}
+                      {entry.savedAt}
+                    </div>
                   </div>
-                  <div className="text-[11px] text-slate-500 tabular-nums">
-                    {entry.problems.length} {entry.problems.length === 1 ? 'item' : 'items'} ·{' '}
-                    {entry.savedAt}
-                  </div>
-                </div>
-                <span className="text-[11px] font-semibold text-blue-700 shrink-0">Load</span>
-              </button>
+                  <span className="text-[11px] font-semibold text-blue-700 shrink-0">Load</span>
+                </button>
+                {onDeleteHistoryItem && (
+                  <button
+                    type="button"
+                    data-testid={`delete-history-${entry.id}`}
+                    onClick={() => onDeleteHistoryItem(entry.id)}
+                    aria-label={`Delete ${entry.label}`}
+                    title="Delete history item"
+                    className="p-1.5 rounded text-slate-400 hover:text-rose-700 hover:bg-rose-50 shrink-0 transition-colors"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
             ))}
           </div>
         </div>

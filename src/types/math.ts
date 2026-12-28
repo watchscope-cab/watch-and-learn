@@ -1,7 +1,7 @@
 export type BoardTheme = 'whiteboard' | 'chalkboard';
 export type BoardPattern = 'plain' | 'grid' | 'lined';
 export type BoardFontSize = 'sm' | 'md' | 'lg';
-export type WorkspaceTab = 'home' | 'topics' | 'practice' | 'solver' | 'figures' | 'classroom';
+export type WorkspaceTab = 'home' | 'topics' | 'practice' | 'book' | 'solver' | 'figures' | 'classroom';
 
 export type GeometryFigureCategory =
   | '2D Shapes'
@@ -123,4 +123,63 @@ export interface SolverHistoryEntry {
   label: string;
   savedAt: string;
   problems: MathSolution[];
+}
+
+export interface BookExampleItem {
+  id: string;
+  label: string;
+  question: string;
+  solutionText: string;
+  answer: string;
+  chapter?: string;
+  pageNumber?: number;
+}
+
+export interface BookQuestionPart {
+  id: string;
+  partLabel: string;
+  text: string;
+}
+
+export interface BookQuestionItem {
+  id: string;
+  questionNumber: string;
+  text: string;
+  parts?: BookQuestionPart[];
+}
+
+export interface BookExerciseItem {
+  id: string;
+  order: number;
+  chapter: string;
+  exercise: string;
+  pageNumber?: number;
+  relatedExamples: BookExampleItem[];
+  questions: BookQuestionItem[];
+}
+
+export interface BookChapterGroup {
+  id: string;
+  chapterKey: string;
+  chapterLabel: string;
+  chapterName: string;
+  fullTitle: string;
+  exercises: BookExerciseItem[];
+  totalQuestions: number;
+  totalParts: number;
+  totalExamples: number;
+}
+
+export interface ExtractedBookRecord {
+  id: string;
+  title: string;
+  fileName: string;
+  classLevel: number;
+  pageCount: number;
+  usedOcr: boolean;
+  extractedAt: string;
+  chapters: string[];
+  exercises: BookExerciseItem[];
+  totalQuestions: number;
+  totalExamples: number;
 }

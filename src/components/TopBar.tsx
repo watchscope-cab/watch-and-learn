@@ -2,12 +2,14 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { WorkspaceTab } from '../types/math';
 import {
+  BookOpen,
   Calculator,
   Camera,
   Check,
   ChevronDown,
   Download,
   FileText,
+  GraduationCap,
   Loader2,
   LogOut,
   MailCheck,
@@ -17,6 +19,7 @@ import {
   Smartphone,
   Upload,
   UserPlus,
+  Users,
   X,
 } from 'lucide-react';
 import {
@@ -47,6 +50,10 @@ interface TopBarProps {
   onUpdateAccountName?: (name: string) => Promise<void>;
   onSendVerificationEmail?: () => Promise<void>;
   onSignOut?: () => Promise<void>;
+  showOwnerUsersButton?: boolean;
+  onOpenOwnerUsers?: () => void;
+  selectedClass?: number;
+  onOpenClassPicker?: () => void;
 }
 
 export function TopBar({
@@ -69,11 +76,16 @@ export function TopBar({
   onUpdateAccountName,
   onSendVerificationEmail,
   onSignOut,
+  showOwnerUsersButton = false,
+  onOpenOwnerUsers,
+  selectedClass = 0,
+  onOpenClassPicker,
 }: TopBarProps) {
   const navItems: { id: WorkspaceTab; label: string }[] = [
     { id: 'home', label: 'Home' },
     { id: 'topics', label: 'Topics' },
     { id: 'practice', label: 'Practice' },
+    { id: 'book', label: 'My Book' },
     { id: 'figures', label: 'Figures' },
     { id: 'classroom', label: 'Classroom' },
   ];
@@ -317,6 +329,19 @@ export function TopBar({
         </div>
 
         <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+          {onOpenClassPicker && isSignedIn && (
+            <button
+              type="button"
+              data-testid="topbar-class-btn"
+              onClick={onOpenClassPicker}
+              className="py-1 px-2 text-[11px] sm:text-xs font-semibold whitespace-nowrap shrink-0 rounded-sm bg-white/15 hover:bg-white/25 text-white border border-white/25 inline-flex items-center gap-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+              title="Select your class (Class 1 to Class 12)"
+            >
+              <GraduationCap className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>{selectedClass >= 1 ? `Class ${selectedClass}` : 'Class'}</span>
+            </button>
+          )}
+
           {showInstallButton && onOpenInstall && (
             <button
               type="button"
@@ -326,6 +351,19 @@ export function TopBar({
               <Smartphone className="w-3.5 h-3.5 hidden sm:inline shrink-0" aria-hidden="true" />
               <span className="hidden sm:inline">Install App</span>
               <span className="sm:hidden">Install</span>
+            </button>
+          )}
+
+          {showOwnerUsersButton && onOpenOwnerUsers && (
+            <button
+              type="button"
+              data-testid="topbar-owner-users-btn"
+              onClick={onOpenOwnerUsers}
+              className="py-1 px-2 text-[11px] sm:text-xs font-bold whitespace-nowrap shrink-0 rounded-sm bg-amber-300 hover:bg-amber-200 text-slate-900 border border-amber-400/70 inline-flex items-center gap-1 shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+              title="Owner only: View all users and saved data"
+            >
+              <Users className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>USERs</span>
             </button>
           )}
 
@@ -473,6 +511,31 @@ export function TopBar({
                 </span>
                 <span className="block text-[11px] text-slate-500">
                   Type & solve math step by step
+                </span>
+              </span>
+            </button>
+
+            <div className="my-1 border-t border-slate-100" />
+
+            <button
+              type="button"
+              role="menuitem"
+              data-testid="file-menu-book-btn"
+              onClick={() => {
+                setFileMenuOpen(false);
+                onSelectTab('book');
+              }}
+              className={`w-full px-3 py-2.5 text-left flex items-center gap-3 transition-colors focus-visible:outline-none focus-visible:bg-[#eff6ff] ${
+                activeTab === 'book' ? 'bg-[#eff6ff] hover:bg-[#dbeafe]' : 'hover:bg-[#f3f2f1]'
+              }`}
+            >
+              <span className="w-8 h-8 rounded-sm bg-amber-50 text-amber-700 inline-flex items-center justify-center shrink-0">
+                <BookOpen className="w-4 h-4" aria-hidden="true" />
+              </span>
+              <span className="min-w-0">
+                <span className="block text-xs font-semibold text-slate-900">My Book (PDF)</span>
+                <span className="block text-[11px] text-slate-500">
+                  Full book exercises &amp; examples
                 </span>
               </span>
             </button>

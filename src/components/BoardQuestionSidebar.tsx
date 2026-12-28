@@ -31,6 +31,7 @@ interface BoardQuestionSidebarProps {
   onSelectQuestion: (idx: number) => void;
   onSolveQuestion: (idx: number) => void;
   onUnsolveQuestion: (idx: number) => void;
+  onDeleteQuestion?: (idx: number) => void;
   onSolveAll: () => void;
   onUnsolveAll: () => void;
   onCopyList: () => void;
@@ -55,6 +56,7 @@ export function BoardQuestionSidebar({
   onSelectQuestion,
   onSolveQuestion,
   onUnsolveQuestion,
+  onDeleteQuestion,
   onSolveAll,
   onUnsolveAll,
   onCopyList,
@@ -209,29 +211,43 @@ export function BoardQuestionSidebar({
 
                 <div className="flex items-center justify-between gap-2 pt-0.5">
                   <span className="text-[10px] text-slate-500 truncate">{prob.topic}</span>
-                  {solved ? (
-                    <button
-                      type="button"
-                      onClick={() => onUnsolveQuestion(index)}
-                      className="px-2 py-0.5 rounded border border-amber-300 bg-white hover:bg-amber-50 text-amber-800 text-[10px] font-semibold whitespace-nowrap shrink-0"
-                    >
-                      Unsolve
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      disabled={solvingIdx === index}
-                      onClick={() => onSolveQuestion(index)}
-                      className="px-2 py-0.5 rounded bg-emerald-700 hover:bg-emerald-800 text-white text-[10px] font-semibold inline-flex items-center gap-1 disabled:opacity-50 whitespace-nowrap shrink-0"
-                    >
-                      {solvingIdx === index ? (
-                        <Loader2 className="w-2.5 h-2.5 animate-spin" aria-hidden="true" />
-                      ) : (
-                        <Zap className="w-2.5 h-2.5" aria-hidden="true" />
-                      )}
-                      <span>Solve</span>
-                    </button>
-                  )}
+                  <div className="flex items-center gap-1 shrink-0">
+                    {solved ? (
+                      <button
+                        type="button"
+                        onClick={() => onUnsolveQuestion(index)}
+                        className="px-2 py-0.5 rounded border border-amber-300 bg-white hover:bg-amber-50 text-amber-800 text-[10px] font-semibold whitespace-nowrap shrink-0"
+                      >
+                        Unsolve
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={solvingIdx === index}
+                        onClick={() => onSolveQuestion(index)}
+                        className="px-2 py-0.5 rounded bg-emerald-700 hover:bg-emerald-800 text-white text-[10px] font-semibold inline-flex items-center gap-1 disabled:opacity-50 whitespace-nowrap shrink-0"
+                      >
+                        {solvingIdx === index ? (
+                          <Loader2 className="w-2.5 h-2.5 animate-spin" aria-hidden="true" />
+                        ) : (
+                          <Zap className="w-2.5 h-2.5" aria-hidden="true" />
+                        )}
+                        <span>Solve</span>
+                      </button>
+                    )}
+                    {onDeleteQuestion && (
+                      <button
+                        type="button"
+                        data-testid={`delete-sidebar-q-${index}`}
+                        onClick={() => onDeleteQuestion(index)}
+                        aria-label={`Delete ${label}`}
+                        title={`Delete ${label}`}
+                        className="p-1 rounded border border-rose-200 bg-white hover:bg-rose-50 text-rose-700 transition-colors shrink-0"
+                      >
+                        <Trash2 className="w-3 h-3" aria-hidden="true" />
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
               );

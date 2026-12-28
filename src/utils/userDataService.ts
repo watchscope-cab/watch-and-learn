@@ -1,5 +1,6 @@
 import {
   collection,
+  deleteDoc,
   doc,
   getDoc,
   getDocs,
@@ -21,20 +22,28 @@ import type {
   BoardFontSize,
   BoardPattern,
   BoardTheme,
+  BookExampleItem,
+  BookExerciseItem,
+  BookQuestionItem,
+  ExtractedBookRecord,
   MathSolution,
   PracticeProblem,
   SolverHistoryEntry,
   WorkspaceTab,
 } from '../types/math';
 import {
+  MAX_BOOK_EXERCISES_LOAD,
+  MAX_BOOKS_LOAD,
   MAX_CUSTOM_PROBLEMS_LOAD,
   MAX_HISTORY_ENTRIES,
+  sanitizeBookPayload,
   sanitizeCustomProblemPayload,
   sanitizeDocId,
   sanitizeSolverHistoryPayload,
   sanitizeWorkspacePayload,
   type SanitizedWorkspaceFields,
 } from './userDataConstants';
+import { normalizeBookHierarchy } from './bookExtractor';
 
 export interface LoadedUserCloudData {
   workspace: SanitizedWorkspaceFields | null;
@@ -46,6 +55,7 @@ const VALID_TABS = new Set<WorkspaceTab>([
   'home',
   'topics',
   'practice',
+  'book',
   'solver',
   'figures',
   'classroom',
@@ -80,6 +90,7 @@ export async function loadUserCloudData(uid: string): Promise<LoadedUserCloudDat
             ? (data.fontSize as BoardFontSize)
             : 'md',
         activeTab: VALID_TABS.has(rawTab) ? rawTab : 'home',
+        selectedClass: Number(data.selectedClass) || 0,
         selectedTopicId: String(data.selectedTopicId || 'linear'),
         completedProblemIds: Array.isArray(data.completedProblemIds)
           ? data.completedProblemIds.map(String)
@@ -186,6 +197,7 @@ export async function saveUserWorkspaceState(
         pattern: payload.pattern,
         fontSize: payload.fontSize,
         activeTab: payload.activeTab,
+        selectedClass: payload.selectedClass,
         selectedTopicId: payload.selectedTopicId,
         completedProblemIds: payload.completedProblemIds,
         boardSourceLabel: payload.boardSourceLabel,
@@ -246,6 +258,20 @@ export async function saveSolverHistoryItem(
   }
 }
 
+export async function deleteSolverHistoryItemCloud(
+  uid: string,
+  entryId: string,
+): Promise<void> {
+  const safeEntryId = sanitizeDocId(entryId, 'hist');
+  const path = `users/${uid}/solverHistory/${safeEntryId}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'solverHistory', safeEntryId));
+  } catch (error) {
+    if (isFirestoreOfflineError(error)) return;
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
 export async function clearAllSolverHistoryCloud(uid: string): Promise<void> {
   const path = `users/${uid}/solverHistory`;
   try {
@@ -287,5 +313,127 @@ export async function saveCustomProblemsCloud(
   } catch (error) {
     if (isFirestoreOfflineError(error)) return;
     handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function saveUserBookCloud(
+  uid: string,
+  book: ExtractedBookRecord,
+): Promise<void> {
+  const { meta, exercises } = sanitizeBookPayload(uid, book);
+  const bookPath = `users/${meta.uid}/books/${meta.bookId}`;
+  try {
+    await setDoc(doc(db, 'users', meta.uid, 'books', meta.bookId), {
+      ...meta,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    if (isFirestoreOfflineError(error)) return;
+    handleFirestoreError(error, OperationType.CREATE, bookPath);
+  }
+
+  // Write exercises in safe batches (Firestore allows max 500 ops/batch)
+  const chunkSize = 40;
+  for (let i = 0; i < exercises.length; i += chunkSize) {
+    const chunk = exercises.slice(i, i + chunkSize);
+    try {
+      const batch = writeBatch(db);
+      chunk.forEach((ex) => {
+        const ref = doc(db, 'users', meta.uid, 'books', meta.bookId, 'exercises', ex.exerciseId);
+        batch.set(ref, {
+          ...ex,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      });
+      await batch.commit();
+    } catch (error) {
+      if (isFirestoreOfflineError(error)) return;
+      handleFirestoreError(error, OperationType.WRITE, `${bookPath}/exercises`);
+    }
+  }
+}
+
+export async function loadUserBooksCloud(uid: string): Promise<ExtractedBookRecord[] | null> {
+  const booksPath = `users/${uid}/books`;
+  try {
+    const q = query(
+      collection(db, 'users', uid, 'books'),
+      where('uid', '==', uid),
+      limit(MAX_BOOKS_LOAD),
+    );
+    const bookSnap = await getDocs(q);
+    if (bookSnap.empty) return [];
+
+    const records: ExtractedBookRecord[] = [];
+    for (const d of bookSnap.docs) {
+      const meta = d.data();
+      const bookId = String(meta.bookId || d.id);
+      const exQuery = query(
+        collection(db, 'users', uid, 'books', bookId, 'exercises'),
+        where('uid', '==', uid),
+        limit(MAX_BOOK_EXERCISES_LOAD),
+      );
+      const exSnap = await getDocs(exQuery);
+      const exercises: BookExerciseItem[] = exSnap.docs
+        .map((ed) => {
+          const eData = ed.data();
+          return {
+            id: String(eData.exerciseId || ed.id),
+            order: Number(eData.order) || 0,
+            chapter: String(eData.chapter || 'Chapter 1'),
+            exercise: String(eData.exercise || 'Exercise'),
+            pageNumber: Number(eData.pageNumber) || 1,
+            relatedExamples: Array.isArray(eData.relatedExamples)
+              ? (eData.relatedExamples as BookExampleItem[])
+              : [],
+            questions: Array.isArray(eData.questions)
+              ? (eData.questions as BookQuestionItem[])
+              : [],
+          };
+        })
+        .sort((a, b) => a.order - b.order);
+
+      const rawRecord: ExtractedBookRecord = {
+        id: bookId,
+        title: String(meta.title || 'Math Book'),
+        fileName: String(meta.fileName || 'book.pdf'),
+        classLevel: Math.min(12, Math.max(1, Number(meta.classLevel) || 1)),
+        pageCount: Number(meta.pageCount) || 0,
+        usedOcr: Boolean(meta.usedOcr),
+        extractedAt: String(meta.extractedAt || ''),
+        chapters: Array.isArray(meta.chapters) ? meta.chapters.map(String) : [],
+        exercises,
+        totalExamples: Number(meta.totalExamples) || 0,
+        totalQuestions: Number(meta.totalQuestions) || 0,
+      };
+      records.push(normalizeBookHierarchy(rawRecord).book);
+    }
+    records.sort((a, b) => (b.extractedAt || '').localeCompare(a.extractedAt || ''));
+    return records;
+  } catch (error) {
+    if (isFirestoreOfflineError(error)) return null;
+    handleFirestoreError(error, OperationType.LIST, booksPath);
+  }
+}
+
+export async function deleteUserBookCloud(uid: string, bookId: string): Promise<void> {
+  const safeBookId = sanitizeDocId(bookId, 'book');
+  const bookPath = `users/${uid}/books/${safeBookId}`;
+  try {
+    const exQuery = query(
+      collection(db, 'users', uid, 'books', safeBookId, 'exercises'),
+      where('uid', '==', uid),
+      limit(MAX_BOOK_EXERCISES_LOAD),
+    );
+    const exSnap = await getDocs(exQuery);
+    const batch = writeBatch(db);
+    exSnap.docs.forEach((d) => batch.delete(d.ref));
+    batch.delete(doc(db, 'users', uid, 'books', safeBookId));
+    await batch.commit();
+  } catch (error) {
+    if (isFirestoreOfflineError(error)) return;
+    handleFirestoreError(error, OperationType.DELETE, bookPath);
   }
 }

@@ -5,6 +5,7 @@ import type {
   BoardFontSize,
   BoardPattern,
   BoardTheme,
+  ExtractedBookRecord,
   MathSolution,
   PracticeProblem,
   SolverHistoryEntry,
@@ -13,6 +14,7 @@ import type {
 import { TopBar } from './components/TopBar';
 import { TopicExplorerPanel } from './components/TopicExplorerPanel';
 import { PracticePanel } from './components/PracticePanel';
+import { BookLibraryPanel } from './components/BookLibraryPanel';
 import { SolverPanel } from './components/SolverPanel';
 import { GeometryFiguresPanel } from './components/GeometryFiguresPanel';
 import { ClassroomPanel } from './components/ClassroomPanel';
@@ -20,6 +22,8 @@ import { WhiteboardStage } from './components/WhiteboardStage';
 import { ExportModal } from './components/ExportModal';
 import { InstallAppModal } from './components/InstallAppModal';
 import { AuthModal, type AuthModalMode } from './components/AuthModal';
+import { ClassSelectorModal } from './components/ClassSelectorModal';
+import { OwnerUsersModal } from './components/OwnerUsersModal';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { usePWAInstall } from './hooks/usePWAInstall';
@@ -32,17 +36,23 @@ import {
   updateAccountDisplayName,
   type UserProfileDoc,
 } from './utils/userAccountService';
+import { isOwnerAdmin } from './utils/adminUsersService';
 import {
   buildWorkspaceFingerprint,
   sanitizeWorkspacePayload,
 } from './utils/userDataConstants';
 import {
   clearAllSolverHistoryCloud,
+  deleteSolverHistoryItemCloud,
+  deleteUserBookCloud,
+  loadUserBooksCloud,
   loadUserCloudData,
   saveCustomProblemsCloud,
   saveSolverHistoryItem,
+  saveUserBookCloud,
   saveUserWorkspaceState,
 } from './utils/userDataService';
+import { normalizeBookHierarchy } from './utils/bookExtractor';
 import { ensureQuestionNumbers } from './utils/mathEngine';
 import { solveSingleMathLocally } from './utils/localMathSolver';
 import { prewarmOfflineOcrAssets } from './utils/offlineOcr';
@@ -58,6 +68,28 @@ const STORAGE_PROGRESS_KEY = 'mathboard_completed_problems_v1';
 const STORAGE_PREFS_KEY = 'mathboard_board_prefs_v1';
 const STORAGE_CUSTOM_PROBLEMS_KEY = 'mathboard_custom_problems_v1';
 const STORAGE_HISTORY_KEY = 'mathboard_solver_history_v1';
+const STORAGE_CLASS_KEY = 'mathboard_selected_class_v1';
+const STORAGE_BOOKS_KEY = 'mathboard_books_v1';
+
+function loadSelectedClass(): number {
+  try {
+    const raw = Number(localStorage.getItem(STORAGE_CLASS_KEY));
+    return Number.isFinite(raw) && raw >= 1 && raw <= 12 ? Math.floor(raw) : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function loadSavedBooks(): ExtractedBookRecord[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_BOOKS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as ExtractedBookRecord[]) : [];
+  } catch {
+    return [];
+  }
+}
 
 interface BoardPrefs {
   theme: BoardTheme;
@@ -143,6 +175,9 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<WorkspaceTab>(
     initialSession?.activeTab || 'home',
   );
+  const [selectedClass, setSelectedClass] = useState<number>(loadSelectedClass);
+  const [classPickerOpen, setClassPickerOpen] = useState<boolean>(false);
+  const [books, setBooks] = useState<ExtractedBookRecord[]>(loadSavedBooks);
   const [selectedTopicId, setSelectedTopicId] = useState<string>(initialTopic.id);
   const [completedProblemIds, setCompletedProblemIds] = useState<string[]>(loadCompletedIds);
   const [customProblemsByTopic, setCustomProblemsByTopic] = useState<
@@ -173,6 +208,7 @@ export default function App() {
   const [installOpen, setInstallOpen] = useState<boolean>(false);
   const [authModalOpen, setAuthModalOpen] = useState<boolean>(false);
   const [authModalMode, setAuthModalMode] = useState<AuthModalMode>('signup');
+  const [ownerUsersOpen, setOwnerUsersOpen] = useState<boolean>(false);
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [userProfile, setUserProfile] = useState<UserProfileDoc | null>(null);
   const [authReady, setAuthReady] = useState<boolean>(false);
@@ -184,6 +220,7 @@ export default function App() {
     files: File[];
   } | null>(null);
   const { isInstallable, isInstalled, platform, install } = usePWAInstall();
+  const canManageUsers = isOwnerAdmin(currentUser);
 
   const workspaceExistsInCloudRef = useRef<boolean>(false);
   const lastSavedWorkspaceFpRef = useRef<string>('');
@@ -192,6 +229,7 @@ export default function App() {
   const localSnapshotRef = useRef({
     prefs,
     activeTab,
+    selectedClass,
     selectedTopicId,
     completedProblemIds,
     boardProblems,
@@ -202,11 +240,13 @@ export default function App() {
     boardStartUnsolved,
     solverHistory,
     customProblemsByTopic,
+    books,
   });
 
   localSnapshotRef.current = {
     prefs,
     activeTab,
+    selectedClass,
     selectedTopicId,
     completedProblemIds,
     boardProblems,
@@ -217,6 +257,7 @@ export default function App() {
     boardStartUnsolved,
     solverHistory,
     customProblemsByTopic,
+    books,
   };
 
   const resetUserWorkspaceLocal = useCallback(() => {
@@ -232,6 +273,9 @@ export default function App() {
     lastSavedWorkspaceFpRef.current = '';
     setCloudHydratedUid(null);
     setUserProfile(null);
+    setSelectedClass(0);
+    setClassPickerOpen(false);
+    setBooks([]);
     setCompletedProblemIds([]);
     setCustomProblemsByTopic({});
     setSolverHistory([]);
@@ -254,6 +298,8 @@ export default function App() {
       localStorage.removeItem(STORAGE_CUSTOM_PROBLEMS_KEY);
       localStorage.removeItem(STORAGE_HISTORY_KEY);
       localStorage.removeItem(STORAGE_PREFS_KEY);
+      localStorage.removeItem(STORAGE_CLASS_KEY);
+      localStorage.removeItem(STORAGE_BOOKS_KEY);
       localStorage.removeItem(STORAGE_BOARD_SESSION_KEY);
     } catch {
       // Ignore storage access errors
@@ -323,6 +369,7 @@ export default function App() {
             fontSize: ws.fontSize,
           });
           setActiveTab(ws.activeTab);
+          setSelectedClass(ws.selectedClass || 0);
           setSelectedTopicId(restoredTopic.id);
           setCompletedProblemIds(ws.completedProblemIds);
           setBoardProblems(restoredProblems);
@@ -346,6 +393,7 @@ export default function App() {
             pattern: snap.prefs.pattern,
             fontSize: snap.prefs.fontSize,
             activeTab: snap.activeTab,
+            selectedClass: snap.selectedClass,
             selectedTopicId: snap.selectedTopicId,
             completedProblemIds: snap.completedProblemIds,
             boardSourceLabel: snap.boardSourceLabel,
@@ -384,6 +432,28 @@ export default function App() {
           }
         }
 
+        // Load saved extracted PDF books for this user and auto-upgrade legacy books to Chapters -> Exercises -> Parts
+        const cloudBooks = await loadUserBooksCloud(uid);
+        if (!cancelled && cloudBooks !== null) {
+          if (cloudBooks.length > 0) {
+            const upgradedResults = cloudBooks.map((b) => normalizeBookHierarchy(b));
+            setBooks(upgradedResults.map((r) => r.book));
+            for (const res of upgradedResults) {
+              if (res.upgraded) {
+                await saveUserBookCloud(uid, res.book);
+                if (cancelled) return;
+              }
+            }
+          } else if (localSnapshotRef.current.books.length > 0) {
+            const upgradedLocal = localSnapshotRef.current.books.map((b) => normalizeBookHierarchy(b).book);
+            setBooks(upgradedLocal);
+            for (const localBook of upgradedLocal) {
+              await saveUserBookCloud(uid, localBook);
+              if (cancelled) return;
+            }
+          }
+        }
+
         if (!cancelled) {
           setCloudHydratedUid(uid);
         }
@@ -413,6 +483,7 @@ export default function App() {
       pattern: prefs.pattern,
       fontSize: prefs.fontSize,
       activeTab,
+      selectedClass,
       selectedTopicId,
       completedProblemIds,
       boardSourceLabel,
@@ -454,6 +525,7 @@ export default function App() {
     isBoardLoading,
     prefs,
     activeTab,
+    selectedClass,
     selectedTopicId,
     completedProblemIds,
     boardProblems,
@@ -463,6 +535,26 @@ export default function App() {
     boardDefaultShowList,
     boardStartUnsolved,
   ]);
+
+  useEffect(() => {
+    try {
+      if (selectedClass >= 1 && selectedClass <= 12) {
+        localStorage.setItem(STORAGE_CLASS_KEY, String(selectedClass));
+      } else {
+        localStorage.removeItem(STORAGE_CLASS_KEY);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }, [selectedClass]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_BOOKS_KEY, JSON.stringify(books));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [books]);
 
   useEffect(() => {
     try {
@@ -827,6 +919,32 @@ export default function App() {
     setVisibleStepCount(0);
   }, []);
 
+  const handleDeleteBoardProblem = useCallback(
+    (idx: number) => {
+      setIsAutoPlaying(false);
+      setVisibleStepCount(0);
+      setBoardProblems((prev) => {
+        if (idx < 0 || idx >= prev.length) return prev;
+        const next = prev.filter((_, i) => i !== idx);
+        if (next.length === 0) {
+          setBoardSourceLabel(null);
+          setBoardDefaultShowList(false);
+          setBoardStartUnsolved(false);
+          setBoardRightListOpen(false);
+          setBoardUnsolvedIndices(new Set());
+          setActiveProblemIndex(0);
+        } else {
+          setActiveProblemIndex((curr) => {
+            if (idx < curr) return curr - 1;
+            return Math.min(curr, next.length - 1);
+          });
+        }
+        return next;
+      });
+    },
+    [],
+  );
+
   const handleToggleAutoPlay = useCallback(() => {
     if (!activeBoardSolution || totalSteps === 0) return;
     setIsAutoPlaying((prev) => {
@@ -960,6 +1078,10 @@ export default function App() {
           initialMode="signup"
           showInstallButton={!isInstalled}
           onOpenInstall={() => setInstallOpen(true)}
+          isInstallable={isInstallable}
+          isInstalled={isInstalled}
+          platform={platform}
+          onInstall={install}
           onAuthenticated={(profile) => {
             if (profile) setUserProfile(profile);
           }}
@@ -1005,9 +1127,14 @@ export default function App() {
         }}
         onSendVerificationEmail={sendAccountVerificationEmail}
         onSignOut={async () => {
+          setOwnerUsersOpen(false);
           await signOutAccount();
           resetUserWorkspaceLocal();
         }}
+        showOwnerUsersButton={canManageUsers}
+        onOpenOwnerUsers={() => setOwnerUsersOpen(true)}
+        selectedClass={selectedClass}
+        onOpenClassPicker={() => setClassPickerOpen(true)}
       />
 
       <main
@@ -1065,6 +1192,33 @@ export default function App() {
             />
           )}
 
+          {activeTab === 'book' && (
+            <BookLibraryPanel
+              selectedClass={selectedClass}
+              books={books}
+              onOpenClassPicker={() => setClassPickerOpen(true)}
+              onAddBook={(book) => {
+                setBooks((prev) => [book, ...prev.filter((b) => b.id !== book.id)].slice(0, 20));
+                if (currentUser) {
+                  void saveUserBookCloud(currentUser.uid, book).catch(() => {
+                    // Structured error already logged by handleFirestoreError
+                  });
+                }
+              }}
+              onDeleteBook={(bookId) => {
+                setBooks((prev) => prev.filter((b) => b.id !== bookId));
+                if (currentUser) {
+                  void deleteUserBookCloud(currentUser.uid, bookId).catch(() => {
+                    // Structured error already logged by handleFirestoreError
+                  });
+                }
+              }}
+              onLoadSolutions={(solutions, startIndex = 0, sourceLabel, showList = false) =>
+                loadSolutionsToBoard(solutions, startIndex, sourceLabel, showList)
+              }
+            />
+          )}
+
           <div className={activeTab === 'solver' ? '' : 'hidden'}>
             <SolverPanel
               layout="bottom"
@@ -1080,6 +1234,17 @@ export default function App() {
               onLoadHistory={(entry) =>
                 loadSolutionsToBoard(entry.problems, 0, entry.label, false)
               }
+              onDeleteHistoryItem={(entryId) => {
+                setSolverHistory((prev) => prev.filter((item) => item.id !== entryId));
+                if (currentUser) {
+                  const uid = currentUser.uid;
+                  historySyncChainRef.current = historySyncChainRef.current
+                    .then(() => deleteSolverHistoryItemCloud(uid, entryId))
+                    .catch(() => {
+                      // Structured error already logged by handleFirestoreError
+                    });
+                }
+              }}
               onClearHistory={() => {
                 setSolverHistory([]);
                 if (currentUser) {
@@ -1143,6 +1308,7 @@ export default function App() {
             onShowAll={handleShowAll}
             onReplay={handleReplay}
             onClear={handleClear}
+            onDeleteProblem={handleDeleteBoardProblem}
             onChangeTheme={(theme) => setPrefs((p) => ({ ...p, theme }))}
             onChangePattern={(pattern) => setPrefs((p) => ({ ...p, pattern }))}
             onChangeFontSize={(fontSize) => setPrefs((p) => ({ ...p, fontSize }))}
@@ -1178,6 +1344,24 @@ export default function App() {
         onAuthenticated={(profile) => {
           if (profile) setUserProfile(profile);
         }}
+      />
+
+      {canManageUsers && (
+        <OwnerUsersModal
+          open={ownerUsersOpen}
+          onClose={() => setOwnerUsersOpen(false)}
+        />
+      )}
+
+      <ClassSelectorModal
+        open={classPickerOpen || (Boolean(currentUser) && cloudHydratedUid === currentUser?.uid && selectedClass === 0)}
+        selectedClass={selectedClass}
+        required={Boolean(currentUser) && selectedClass === 0}
+        onSelectClass={(lvl) => {
+          setSelectedClass(lvl);
+          setClassPickerOpen(false);
+        }}
+        onClose={() => setClassPickerOpen(false)}
       />
 
       <MobileBottomNav

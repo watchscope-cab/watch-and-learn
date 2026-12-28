@@ -1,16 +1,23 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   AlertCircle,
+  ArrowLeft,
+  ArrowRight,
   CheckCircle2,
+  Download,
   Eye,
   EyeOff,
+  Laptop,
   Loader2,
   Lock,
   Mail,
+  Monitor,
+  Share,
   Smartphone,
   User as UserIcon,
   X,
 } from 'lucide-react';
+import type { AppPlatform } from '../utils/pwaHelpers';
 import {
   NAME_MAX_LENGTH,
   EMAIL_MAX_LENGTH,
@@ -39,6 +46,10 @@ interface AuthModalProps {
   required?: boolean;
   showInstallButton?: boolean;
   onOpenInstall?: () => void;
+  isInstallable?: boolean;
+  isInstalled?: boolean;
+  platform?: AppPlatform;
+  onInstall?: () => Promise<boolean>;
 }
 
 export function AuthModal({
@@ -49,8 +60,17 @@ export function AuthModal({
   required = false,
   showInstallButton = false,
   onOpenInstall,
+  isInstallable = false,
+  isInstalled = false,
+  platform = 'desktop',
+  onInstall,
 }: AuthModalProps) {
   const [mode, setMode] = useState<AuthModalMode>(initialMode);
+  const [onboardingStep, setOnboardingStep] = useState<'install' | 'account'>(
+    required && !isInstalled ? 'install' : 'account',
+  );
+  const [installing, setInstalling] = useState(false);
+  const [justInstalled, setJustInstalled] = useState(false);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -63,6 +83,14 @@ export function AuthModal({
   const nameInputRef = useRef<HTMLInputElement | null>(null);
   const emailInputRef = useRef<HTMLInputElement | null>(null);
 
+  const installCompleted = isInstalled || justInstalled;
+
+  useEffect(() => {
+    if (installCompleted && onboardingStep === 'install') {
+      setOnboardingStep('account');
+    }
+  }, [installCompleted, onboardingStep]);
+
   useEffect(() => {
     if (!open) return;
     setMode(initialMode);
@@ -71,15 +99,19 @@ export function AuthModal({
     setFormNotice(null);
     setPassword('');
     setShowPassword(false);
+  }, [open, initialMode]);
+
+  useEffect(() => {
+    if (!open || (required && onboardingStep === 'install')) return;
     const t = window.setTimeout(() => {
-      if (initialMode === 'signup') {
+      if (mode === 'signup') {
         nameInputRef.current?.focus();
       } else {
         emailInputRef.current?.focus();
       }
     }, 30);
     return () => window.clearTimeout(t);
-  }, [open, initialMode]);
+  }, [open, required, onboardingStep, mode]);
 
   useEffect(() => {
     if (!open || required || !onClose) return;
@@ -512,7 +544,26 @@ export function AuthModal({
       </div>
   );
 
+  const handleDirectInstall = async () => {
+    if (!onInstall) {
+      onOpenInstall?.();
+      return;
+    }
+    setInstalling(true);
+    try {
+      const accepted = await onInstall();
+      if (accepted) {
+        setJustInstalled(true);
+        setOnboardingStep('account');
+      }
+    } finally {
+      setInstalling(false);
+    }
+  };
+
   if (required) {
+    const showInstallStep = !installCompleted && onboardingStep === 'install';
+
     return (
       <div
         className="min-h-dvh flex flex-col bg-[#f3f2f1] text-[#201f1e]"
@@ -544,17 +595,216 @@ export function AuthModal({
         </header>
 
         <main className="flex-1 flex flex-col items-center justify-center p-4 sm:p-6">
-          <div className="text-center mb-5 max-w-md">
+          <div className="text-center mb-4 max-w-md">
             <h1 className="font-display text-xl sm:text-2xl font-bold text-slate-900">
               Welcome to Digi-MBS
             </h1>
             <p className="mt-1.5 text-xs sm:text-sm text-slate-600">
-              Create your free account or sign in to access your math whiteboard and solver.
+              {showInstallStep
+                ? 'Step 1: Download and install the app on your device, then create your account.'
+                : 'Step 2: Create your free account or sign in to open your math whiteboard.'}
             </p>
           </div>
-          <div className="w-full max-w-[420px]" data-testid="auth-modal">
-            {card}
+
+          {/* 2-Step Onboarding Progress */}
+          <div
+            className="w-full max-w-[420px] grid grid-cols-2 gap-2 mb-3.5"
+            aria-label="Setup steps"
+          >
+            <button
+              type="button"
+              data-testid="onboarding-step-install"
+              onClick={() => {
+                if (!installCompleted) setOnboardingStep('install');
+              }}
+              className={`rounded-sm border px-3 py-2 text-left flex items-center gap-2 transition-colors ${
+                showInstallStep
+                  ? 'border-[#185abd] bg-white shadow-sm'
+                  : installCompleted
+                    ? 'border-emerald-200 bg-emerald-50/80'
+                    : 'border-slate-200 bg-white/70 hover:bg-white'
+              }`}
+            >
+              <span
+                className={`w-5 h-5 rounded-full text-[11px] font-bold inline-flex items-center justify-center shrink-0 ${
+                  installCompleted
+                    ? 'bg-emerald-600 text-white'
+                    : showInstallStep
+                      ? 'bg-[#185abd] text-white'
+                      : 'bg-slate-200 text-slate-600'
+                }`}
+              >
+                {installCompleted ? <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" /> : '1'}
+              </span>
+              <span className="min-w-0">
+                <span className="block text-[11px] font-bold text-slate-900 truncate">
+                  {installCompleted ? 'App Installed' : 'Download & Install'}
+                </span>
+              </span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="onboarding-step-account"
+              onClick={() => setOnboardingStep('account')}
+              className={`rounded-sm border px-3 py-2 text-left flex items-center gap-2 transition-colors ${
+                !showInstallStep
+                  ? 'border-[#185abd] bg-white shadow-sm'
+                  : 'border-slate-200 bg-white/70 hover:bg-white'
+              }`}
+            >
+              <span
+                className={`w-5 h-5 rounded-full text-[11px] font-bold inline-flex items-center justify-center shrink-0 ${
+                  !showInstallStep ? 'bg-[#185abd] text-white' : 'bg-slate-200 text-slate-600'
+                }`}
+              >
+                2
+              </span>
+              <span className="min-w-0">
+                <span className="block text-[11px] font-bold text-slate-900 truncate">
+                  Create Account
+                </span>
+              </span>
+            </button>
           </div>
+
+          {showInstallStep ? (
+            <div
+              className="w-full max-w-[420px] rounded-md border border-[#c8c6c4] bg-white shadow-2xl overflow-hidden"
+              data-testid="install-first-card"
+            >
+              <div className="flex items-center gap-2.5 px-5 py-3.5 bg-[#185abd] text-white">
+                <Download className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <h2 className="text-sm font-bold">Download &amp; Install Digi-MBS</h2>
+              </div>
+
+              <div className="p-5 space-y-4">
+                <div className="flex items-center gap-3 rounded-sm bg-[#faf9f8] border border-slate-200 p-3">
+                  <span className="w-11 h-11 rounded-lg overflow-hidden bg-[#0a1732] shrink-0 inline-flex items-center justify-center">
+                    <img
+                      src="/assets/aistudio/Gemini_Generated_Image_d616e6879ed27705__1__64f5b802.jpeg"
+                      alt="Digi-MBS app icon"
+                      className="w-full h-full object-cover scale-[1.36]"
+                    />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-sm font-bold text-slate-900">Digi-MBS App</p>
+                    <p className="text-[11px] text-slate-600">
+                      Works offline on phone, tablet, and computer.
+                    </p>
+                  </div>
+                </div>
+
+                {isInstallable ? (
+                  <button
+                    type="button"
+                    data-testid="onboarding-install-btn"
+                    disabled={installing}
+                    onClick={() => void handleDirectInstall()}
+                    className="w-full h-11 rounded-sm bg-[#185abd] hover:bg-[#134a9e] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-60 shadow-sm"
+                  >
+                    {installing ? (
+                      <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <Download className="w-4 h-4" aria-hidden="true" />
+                    )}
+                    <span>{installing ? 'Opening Installer…' : 'Download & Install App'}</span>
+                  </button>
+                ) : (
+                  <div className="rounded-sm border border-blue-200 bg-blue-50/70 p-3.5 text-xs text-slate-700 space-y-1.5">
+                    <p className="font-bold text-slate-900 inline-flex items-center gap-1.5">
+                      {platform === 'android' ? (
+                        <Smartphone className="w-4 h-4 text-[#185abd]" aria-hidden="true" />
+                      ) : platform === 'ios' ? (
+                        <Laptop className="w-4 h-4 text-[#185abd]" aria-hidden="true" />
+                      ) : (
+                        <Monitor className="w-4 h-4 text-[#185abd]" aria-hidden="true" />
+                      )}
+                      <span>
+                        {platform === 'android'
+                          ? 'How to install on Android'
+                          : platform === 'ios'
+                            ? 'How to install on iPhone / iPad'
+                            : 'How to install on Computer'}
+                      </span>
+                    </p>
+                    {platform === 'android' ? (
+                      <p className="leading-relaxed">
+                        Tap the browser menu (<strong>⋮</strong>) at the top right, then tap{' '}
+                        <strong>Install app</strong> or <strong>Add to Home screen</strong>.
+                      </p>
+                    ) : platform === 'ios' ? (
+                      <p className="leading-relaxed">
+                        Tap the Safari{' '}
+                        <Share className="w-3.5 h-3.5 inline mx-0.5 text-[#185abd]" aria-hidden="true" />{' '}
+                        <strong>Share</strong> button, then tap <strong>Add to Home Screen</strong>.
+                      </p>
+                    ) : (
+                      <p className="leading-relaxed">
+                        Click the <strong>Install app</strong> icon in your browser address bar, or open menu (<strong>⋯ / ⋮</strong>) → <strong>Apps</strong> → <strong>Install Digi-MBS</strong>.
+                      </p>
+                    )}
+                    {onOpenInstall && (
+                      <button
+                        type="button"
+                        onClick={onOpenInstall}
+                        className="text-[11px] font-semibold text-[#185abd] hover:underline pt-0.5"
+                      >
+                        See steps for all devices
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                <div className="pt-1 space-y-2.5">
+                  <button
+                    type="button"
+                    data-testid="onboarding-continue-btn"
+                    onClick={() => {
+                      setMode('signup');
+                      setOnboardingStep('account');
+                    }}
+                    className={`w-full h-10 rounded-sm text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors ${
+                      isInstallable
+                        ? 'bg-white hover:bg-slate-50 border border-[#c8c6c4] text-slate-800'
+                        : 'bg-[#185abd] hover:bg-[#134a9e] text-white shadow-sm'
+                    }`}
+                  >
+                    <span>Continue to Create Account</span>
+                    <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+
+                  <p className="text-center text-[11px] text-slate-500">
+                    Already have an account?{' '}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMode('signin');
+                        setOnboardingStep('account');
+                      }}
+                      className="font-semibold text-[#185abd] hover:underline"
+                    >
+                      Sign In
+                    </button>
+                  </p>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="w-full max-w-[420px] space-y-2.5" data-testid="auth-modal">
+              {!installCompleted && (
+                <button
+                  type="button"
+                  onClick={() => setOnboardingStep('install')}
+                  className="text-xs font-semibold text-[#185abd] hover:underline inline-flex items-center gap-1"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Back to Download &amp; Install</span>
+                </button>
+              )}
+              {card}
+            </div>
+          )}
         </main>
       </div>
     );

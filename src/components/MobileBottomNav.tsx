@@ -17,8 +17,8 @@ export function MobileBottomNav({
   const tabs: { id: WorkspaceTab; label: string; icon: typeof BookOpen }[] = [
     { id: 'home', label: 'Home', icon: Home },
     { id: 'topics', label: 'Topics', icon: BookOpen },
+    { id: 'book', label: 'My Book', icon: GraduationCap },
     { id: 'practice', label: 'Practice', icon: CheckSquare },
-    { id: 'classroom', label: 'Classroom', icon: GraduationCap },
   ];
 
   return (

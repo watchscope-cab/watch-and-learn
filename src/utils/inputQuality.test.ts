@@ -1,0 +1,68 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  assessInputQuality,
+  parseRawTextIntoEditableRows,
+  remapUnsolvedIndicesAfterDelete,
+  serializeEditableRows,
+} from './inputQuality.ts';
+
+test('assessInputQuality flags images and scanned PDFs as low quality', () => {
+  const imgResult = assessInputQuality({
+    fileName: 'photo.jpg',
+    mimeType: 'image/jpeg',
+    width: 1600,
+    height: 1200,
+  });
+  assert.equal(imgResult.isLowQuality, true);
+  assert.ok(imgResult.reasons.length >= 1);
+
+  const scanPdfResult = assessInputQuality({
+    fileName: 'notes.pdf',
+    mimeType: 'application/pdf',
+    hasNativePdfText: false,
+    scanNote: 'scanned PDF · OCR ready',
+  });
+  assert.equal(scanPdfResult.isLowQuality, true);
+});
+
+test('assessInputQuality flags noisy OCR text and short broken lines', () => {
+  const noisy = assessInputQuality({
+    fileName: 'sheet.txt',
+    mimeType: 'text/plain',
+    extractedText: '1. 2x + 3 = 7\n||| ~~\n¤¤ ##\na\nb\nc',
+  });
+  assert.equal(noisy.isLowQuality, true);
+  assert.ok(noisy.reasons.some((r) => /noisy|broken/i.test(r)));
+
+  const cleanDigital = assessInputQuality({
+    fileName: 'homework.pdf',
+    mimeType: 'application/pdf',
+    hasNativePdfText: true,
+    extractedText: '1. Solve 2x + 3 = 11\n2. Find 15% of 200',
+  });
+  assert.equal(cleanDigital.isLowQuality, false);
+  assert.equal(cleanDigital.reasons.length, 0);
+});
+
+test('parseRawTextIntoEditableRows preserves exercises and skips file headers', () => {
+  const raw = '--- page1.jpg ---\nExercise 1.2\n1. 2x + 4 = 10\n2. 3x - 1 = 8\n';
+  const rows = parseRawTextIntoEditableRows(raw);
+  assert.equal(rows.length, 3);
+  assert.equal(rows[0].kind, 'exercise');
+  assert.equal(rows[1].kind, 'question');
+  assert.equal(rows[1].exerciseLabel, 'Exercise 1.2');
+  assert.equal(rows[2].text, '2. 3x - 1 = 8');
+
+  const withoutBad = rows.filter((_, i) => i !== 1);
+  assert.equal(serializeEditableRows(withoutBad), 'Exercise 1.2\n2. 3x - 1 = 8');
+});
+
+test('remapUnsolvedIndicesAfterDelete drops deleted index and shifts higher ones down', () => {
+  const prev = new Set([0, 2, 4]);
+  const afterDelete1 = remapUnsolvedIndicesAfterDelete(prev, 1);
+  assert.deepEqual([...afterDelete1].sort((a, b) => a - b), [0, 1, 3]);
+
+  const afterDelete2 = remapUnsolvedIndicesAfterDelete(prev, 2);
+  assert.deepEqual([...afterDelete2].sort((a, b) => a - b), [0, 3]);
+});

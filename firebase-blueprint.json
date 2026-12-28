@@ -74,7 +74,11 @@
         "activeTab": {
           "type": "string",
           "description": "Last active workspace tab.",
-          "enum": ["home", "topics", "practice", "solver", "figures", "classroom"]
+          "enum": ["home", "topics", "practice", "book", "solver", "figures", "classroom"]
+        },
+        "selectedClass": {
+          "type": "integer",
+          "description": "Selected class level for the user (0 = not yet selected, 1..12 = Class 1 to Class 12)."
         },
         "selectedTopicId": {
           "type": "string",
@@ -129,6 +133,7 @@
         "pattern",
         "fontSize",
         "activeTab",
+        "selectedClass",
         "selectedTopicId",
         "completedProblemIds",
         "boardSourceLabel",
@@ -269,6 +274,158 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "UserBook": {
+      "title": "UserBook",
+      "description": "Metadata for a user's uploaded PDF textbook extracted exercise-wise.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "bookId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "fileName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "classLevel": {
+          "type": "integer",
+          "description": "Class level (1 to 12)."
+        },
+        "pageCount": {
+          "type": "integer",
+          "description": "Total PDF pages read."
+        },
+        "usedOcr": {
+          "type": "boolean"
+        },
+        "extractedAt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "chapters": {
+          "type": "array",
+          "description": "Bounded list of chapter names (max 60 strings)."
+        },
+        "totalExercises": {
+          "type": "integer"
+        },
+        "totalExamples": {
+          "type": "integer"
+        },
+        "totalQuestions": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "bookId",
+        "title",
+        "fileName",
+        "classLevel",
+        "pageCount",
+        "usedOcr",
+        "extractedAt",
+        "chapters",
+        "totalExercises",
+        "totalExamples",
+        "totalQuestions",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserBookExercise": {
+      "title": "UserBookExercise",
+      "description": "One extracted textbook exercise along with its related worked examples placed before the exercise.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "bookId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "exerciseId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "order": {
+          "type": "integer"
+        },
+        "chapter": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "exercise": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "pageNumber": {
+          "type": "integer"
+        },
+        "relatedExamples": {
+          "type": "array",
+          "description": "Related worked examples shown before this exercise (bounded list, max 20 maps)."
+        },
+        "questions": {
+          "type": "array",
+          "description": "Extracted exercise questions with optional sub-parts array (bounded list, max 100 maps; max 40 parts per question)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "bookId",
+        "exerciseId",
+        "order",
+        "chapter",
+        "exercise",
+        "pageNumber",
+        "relatedExamples",
+        "questions",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -276,25 +433,37 @@
       "schema": {
         "$ref": "#/entities/UserProfile"
       },
-      "description": "Owner-only user profile documents containing name and email (PII). Collection listing is denied."
+      "description": "Owner-only user profile documents containing name and email (PII). Verified app owner (uae00751@gmail.com) has read-only list/get access for the USERs panel."
     },
     "/users/{userId}/appState/{stateId}": {
       "schema": {
         "$ref": "#/entities/UserWorkspaceState"
       },
-      "description": "Owner-only auto-saved workspace state (stateId = 'workspace'). Preferences, progress, and active board session."
+      "description": "Owner-only writable auto-saved workspace state (stateId = 'workspace'). Verified app owner has read-only get access."
     },
     "/users/{userId}/solverHistory/{entryId}": {
       "schema": {
         "$ref": "#/entities/SolverHistoryItem"
       },
-      "description": "Owner-only saved math solver history entries."
+      "description": "Owner-only writable math solver history entries. Verified app owner has read-only get/list access."
     },
     "/users/{userId}/customProblems/{problemId}": {
       "schema": {
         "$ref": "#/entities/CustomPracticeProblem"
       },
-      "description": "Owner-only custom practice problems generated or saved by the user."
+      "description": "Owner-only writable custom practice problems. Verified app owner has read-only get/list access."
+    },
+    "/users/{userId}/books/{bookId}": {
+      "schema": {
+        "$ref": "#/entities/UserBook"
+      },
+      "description": "Owner-only writable extracted textbook PDF metadata. Verified app owner has read-only get/list access."
+    },
+    "/users/{userId}/books/{bookId}/exercises/{exerciseId}": {
+      "schema": {
+        "$ref": "#/entities/UserBookExercise"
+      },
+      "description": "Owner-only writable extracted exercise items with related worked examples ordered before each exercise. Verified app owner has read-only get/list access."
     }
   }
 }
