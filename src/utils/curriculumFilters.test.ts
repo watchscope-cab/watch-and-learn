@@ -5,7 +5,9 @@ import { checkPracticeAnswer } from './mathEngine.ts';
 import {
   ALL_CLASS_LEVELS,
   buildClassUnsolvedQuestions,
+  formatSelectedClassLabel,
   parseGradeBand,
+  resolveDisplayedTopicLabel,
   sortTopics,
   topicMatchesClass,
 } from './curriculumFilters.ts';
@@ -75,3 +77,17 @@ test('buildClassUnsolvedQuestions produces numbered curriculum questions for eve
   }
 });
 
+test('formatSelectedClassLabel and resolveDisplayedTopicLabel show selected class and strip legacy Class 6 Practice', () => {
+  assert.equal(formatSelectedClassLabel(0), '');
+  assert.equal(formatSelectedClassLabel(undefined), '');
+  assert.equal(formatSelectedClassLabel(15), '');
+  assert.equal(formatSelectedClassLabel(1), 'Class 1');
+  assert.equal(formatSelectedClassLabel(9), 'Class 9');
+  assert.equal(formatSelectedClassLabel(12), 'Class 12');
+
+  assert.equal(resolveDisplayedTopicLabel('Class 6 Practice', 8), 'Class 8');
+  assert.equal(resolveDisplayedTopicLabel('Class 6 Practice', 6), 'Class 6');
+  assert.equal(resolveDisplayedTopicLabel('Class 6 Practice', 0), 'Question');
+  assert.equal(resolveDisplayedTopicLabel('Linear Equations', 8), 'Linear Equations');
+  assert.equal(resolveDisplayedTopicLabel('', 4), 'Class 4');
+});

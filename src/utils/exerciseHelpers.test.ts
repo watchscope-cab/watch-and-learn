@@ -18,6 +18,11 @@ test('detectExerciseHeading recognizes common textbook exercise and section labe
   assert.equal(detectExerciseHeading('Section a'), 'Section A');
   assert.equal(detectExerciseHeading('Part II'), 'Part II');
   assert.equal(detectExerciseHeading('Chapter 2 Exercise 2.1'), 'Chapter 2 Exercise 2.1');
+  assert.equal(detectExerciseHeading('Exercise-2.1'), 'Exercise 2.1');
+  assert.equal(detectExerciseHeading('Exercise No. 3.2'), 'Exercise 3.2');
+  assert.equal(detectExerciseHeading('Exercise 4a'), 'Exercise 4A');
+  assert.equal(detectExerciseHeading('Revision Exercise'), 'Revision Exercise');
+  assert.equal(detectExerciseHeading('Chapter Test'), 'Chapter Test');
 });
 
 test('detectExerciseHeading rejects regular math questions and equations', () => {
@@ -27,6 +32,7 @@ test('detectExerciseHeading rejects regular math questions and equations', () =>
   assert.equal(detectExerciseHeading('1. Solve 3x + 2 = 11'), null);
   assert.equal(detectExerciseHeading('Find the area of a triangle'), null);
   assert.equal(detectExerciseHeading('Exercise'), null);
+  assert.equal(detectExerciseHeading('Exercise 1.1 ........ 14'), null);
 });
 
 test('groupByExercise groups consecutive items in order and detects exercise presence', () => {

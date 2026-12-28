@@ -11,12 +11,14 @@ import {
   History,
   Trash2,
   ListChecks,
+  GraduationCap,
 } from 'lucide-react';
 import type { MathSolution, SolverHistoryEntry } from '../types/math';
 import { MathText } from './MathText';
 import { parseUnsolvedQuestionList, validateSolveInput } from '../utils/mathEngine';
 import { solveMathLocally } from '../utils/localMathSolver';
 import { mergeSolvedOverrides, partitionLocalSolveList } from '../utils/solveList';
+import { formatSelectedClassLabel } from '../utils/curriculumFilters';
 import { prepareImageAttachment } from '../utils/imageEnhance';
 import {
   MAX_UPLOAD_MB,
@@ -80,6 +82,8 @@ interface SolverPanelProps {
   layout?: 'side' | 'bottom';
   incomingFiles?: { id: number; files: File[] } | null;
   onIncomingFilesConsumed?: () => void;
+  selectedClass?: number;
+  onOpenClassPicker?: () => void;
 }
 
 const MAX_BATCH_FILES = 10;
@@ -189,12 +193,14 @@ export function SolverPanel({
   layout = 'side',
   incomingFiles,
   onIncomingFilesConsumed,
+  selectedClass = 0,
+  onOpenClassPicker,
 }: SolverPanelProps) {
   const [query, setQuery] = useState('');
   const [extractedFromFile, setExtractedFromFile] = useState(false);
   const [editableQuestions, setEditableQuestions] = useState<EditableQuestionRow[]>([]);
   const [lowQualityNotice, setLowQualityNotice] = useState<string[] | null>(null);
-  const selectedUnsolvedClass = 6;
+  const selectedClassLabel = formatSelectedClassLabel(selectedClass) || undefined;
   const [attachments, setAttachments] = useState<AttachmentItem[]>([]);
   const [autoEnhanceScan, setAutoEnhanceScan] = useState(true);
   const [isDragging, setIsDragging] = useState(false);
@@ -659,10 +665,7 @@ export function SolverPanel({
     setLowQualityNotice(reasons.length > 0 ? reasons : null);
 
     const questionRows = rows.filter((r) => r.kind === 'question');
-    const unsolvedItems = parseUnsolvedQuestionList(
-      cleanedText,
-      `Class ${selectedUnsolvedClass} Practice`,
-    );
+    const unsolvedItems = parseUnsolvedQuestionList(cleanedText, selectedClassLabel);
 
     if (opts?.sendToBoard && unsolvedItems.length > 0 && onLoadUnsolvedList) {
       onLoadUnsolvedList(unsolvedItems, sourceLabel, true);
@@ -720,7 +723,7 @@ export function SolverPanel({
       setBanner({ type: 'error', text: 'No questions to send. Type or upload a file first.' });
       return;
     }
-    const items = parseUnsolvedQuestionList(clean, `Class ${selectedUnsolvedClass} Practice`);
+    const items = parseUnsolvedQuestionList(clean, selectedClassLabel);
     if (items.length === 0) {
       setBanner({ type: 'error', text: 'Could not find any questions in the list.' });
       return;
@@ -1164,10 +1167,7 @@ export function SolverPanel({
 
     // 2. Hybrid local solve: solve every supported question (plus per-item offline cache), keep remaining on left list
     const strippedMerged = merged.replace(/^---\s+.+?\s+---\s*$/gm, '').trim();
-    const parsed = partitionLocalSolveList(
-      strippedMerged || merged,
-      `Class ${selectedUnsolvedClass} Practice`,
-    );
+    const parsed = partitionLocalSolveList(strippedMerged || merged, selectedClassLabel);
     let offlineSolvedCount = parsed.solvedCount;
     const offlineItems = [...parsed.items];
     const offlineUnresolved: number[] = [];
@@ -1475,7 +1475,7 @@ export function SolverPanel({
     }
 
     const { items: rawItems, unresolvedIndices: rawUnresolved, solvedCount: rawSolvedCount } =
-      partitionLocalSolveList(clean, `Class ${selectedUnsolvedClass} Practice`);
+      partitionLocalSolveList(clean, selectedClassLabel);
 
     if (rawItems.length === 0) {
       setBanner({
@@ -1730,6 +1730,22 @@ export function SolverPanel({
                 <span>
                   Question List ({editableQuestions.filter((r) => r.kind === 'question').length})
                 </span>
+                {onOpenClassPicker ? (
+                  <button
+                    type="button"
+                    onClick={onOpenClassPicker}
+                    data-testid="solver-selected-class-btn"
+                    title="Change selected class"
+                    className="inline-flex items-center gap-1 rounded bg-blue-50 hover:bg-blue-100 border border-blue-200 px-1.5 py-0.5 text-[10px] font-bold text-[#185abd] whitespace-nowrap"
+                  >
+                    <GraduationCap className="w-3 h-3 shrink-0" aria-hidden="true" />
+                    <span>{selectedClassLabel || 'Select Class'}</span>
+                  </button>
+                ) : selectedClassLabel ? (
+                  <span className="inline-flex items-center gap-1 rounded bg-blue-50 border border-blue-200 px-1.5 py-0.5 text-[10px] font-bold text-[#185abd] whitespace-nowrap">
+                    {selectedClassLabel}
+                  </span>
+                ) : null}
                 {lowQualityNotice && lowQualityNotice.length > 0 && (
                   <span className="rounded bg-amber-200/80 px-1.5 py-0.5 text-[10px] font-bold text-amber-950">
                     Review scan first

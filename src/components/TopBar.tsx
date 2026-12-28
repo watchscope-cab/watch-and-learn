@@ -16,6 +16,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Pencil,
+  RotateCw,
   Smartphone,
   Upload,
   UserPlus,
@@ -54,6 +55,8 @@ interface TopBarProps {
   onOpenOwnerUsers?: () => void;
   selectedClass?: number;
   onOpenClassPicker?: () => void;
+  landscapeMode?: boolean;
+  onToggleLandscape?: () => void;
 }
 
 export function TopBar({
@@ -80,6 +83,8 @@ export function TopBar({
   onOpenOwnerUsers,
   selectedClass = 0,
   onOpenClassPicker,
+  landscapeMode = false,
+  onToggleLandscape,
 }: TopBarProps) {
   const navItems: { id: WorkspaceTab; label: string }[] = [
     { id: 'home', label: 'Home' },
@@ -279,7 +284,7 @@ export function TopBar({
       />
 
       {/* Row 1: Classic MS Word Blue Title Bar with Quick Access + Document Title */}
-      <div className="w-full px-2 h-10 sm:h-9 flex items-center justify-between gap-2 border-b border-white/10">
+      <div className="mobile-landscape-header-row w-full px-2 h-10 sm:h-9 flex items-center justify-between gap-2 border-b border-white/10">
         <div className="flex items-center gap-1.5 min-w-0">
           {onTogglePanel && activeTab !== 'home' && (
             <button
@@ -354,6 +359,25 @@ export function TopBar({
             </button>
           )}
 
+          {onToggleLandscape && (
+            <button
+              type="button"
+              data-testid="topbar-landscape-btn"
+              onClick={onToggleLandscape}
+              aria-pressed={landscapeMode}
+              title={landscapeMode ? 'Exit landscape view' : 'Switch to mobile landscape view'}
+              className={`lg:hidden py-1 px-1.5 sm:px-2 text-[11px] sm:text-xs font-semibold whitespace-nowrap shrink-0 rounded-sm border inline-flex items-center gap-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white ${
+                landscapeMode
+                  ? 'bg-white text-[#185abd] border-white shadow-sm'
+                  : 'bg-white/15 hover:bg-white/25 text-white border-white/25'
+              }`}
+            >
+              <RotateCw className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span className="hidden sm:inline">{landscapeMode ? 'Portrait' : 'Landscape'}</span>
+              <span className="sr-only sm:hidden">{landscapeMode ? 'Portrait' : 'Landscape'}</span>
+            </button>
+          )}
+
           {showOwnerUsersButton && onOpenOwnerUsers && (
             <button
               type="button"
@@ -420,7 +444,7 @@ export function TopBar({
       {/* Row 2: Connected MS Word Ribbon Tab Strip with File Menu */}
       <nav
         aria-label="Workspace views"
-        className="w-full px-1 sm:px-2 pt-1 flex items-end justify-start gap-0 sm:gap-0.5 overflow-x-auto no-scrollbar"
+        className="mobile-landscape-tab-strip w-full px-1 sm:px-2 pt-1 flex items-end justify-start gap-0 sm:gap-0.5 overflow-x-auto no-scrollbar"
       >
         <button
           ref={fileBtnRef}
@@ -432,7 +456,7 @@ export function TopBar({
             if (!fileMenuOpen) updateMenuPosition();
             setFileMenuOpen((v) => !v);
           }}
-          className={`relative px-2 sm:px-4 h-8 sm:h-7 text-[11px] sm:text-xs font-semibold whitespace-nowrap shrink-0 rounded-t-[3px] inline-flex items-center gap-0.5 sm:gap-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-inset ${
+          className={`mobile-landscape-tab relative px-2 sm:px-4 h-8 sm:h-7 text-[11px] sm:text-xs font-semibold whitespace-nowrap shrink-0 rounded-t-[3px] inline-flex items-center gap-0.5 sm:gap-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-inset ${
             fileMenuOpen
               ? 'bg-white text-[#185abd]'
               : activeTab === 'solver'
@@ -455,7 +479,7 @@ export function TopBar({
               type="button"
               onClick={() => onSelectTab(item.id)}
               aria-current={isActive ? 'page' : undefined}
-              className={`relative px-2 sm:px-4 h-8 sm:h-7 text-[11px] sm:text-xs whitespace-nowrap shrink-0 rounded-t-[3px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-inset ${
+              className={`mobile-landscape-tab relative px-2 sm:px-4 h-8 sm:h-7 text-[11px] sm:text-xs whitespace-nowrap shrink-0 rounded-t-[3px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-inset ${
                 isActive
                   ? 'bg-[#f3f2f1] text-[#185abd] font-semibold'
                   : 'text-white/95 hover:bg-white/15 font-medium'

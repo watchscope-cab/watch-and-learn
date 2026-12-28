@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   CheckCircle2,
   AlertCircle,
@@ -32,6 +32,7 @@ interface PracticePanelProps {
   onLoadSolution: (solution: MathSolution) => void;
   onLoadSolutions?: (solutions: MathSolution[], startIndex?: number, sourceLabel?: string) => void;
   onAddCustomProblems: (topicId: string, newProblems: PracticeProblem[]) => void;
+  userSelectedClass?: number;
 }
 
 export function PracticePanel({
@@ -45,13 +46,22 @@ export function PracticePanel({
   onLoadSolution,
   onLoadSolutions,
   onAddCustomProblems,
+  userSelectedClass = 0,
 }: PracticePanelProps) {
-  const [selectedClass, setSelectedClass] = useState<'All' | number>('All');
+  const [selectedClass, setSelectedClass] = useState<'All' | number>(() =>
+    userSelectedClass >= 1 && userSelectedClass <= 12 ? userSelectedClass : 'All',
+  );
+  useEffect(() => {
+    if (userSelectedClass >= 1 && userSelectedClass <= 12) {
+      setSelectedClass(userSelectedClass);
+    }
+  }, [userSelectedClass]);
   const filteredTopics = sortTopics(
     topics.filter((t) => topicMatchesClass(t, selectedClass)),
     'class',
   );
-  const activeTopic = topics.find((t) => t.id === selectedTopicId) || filteredTopics[0] || topics[0];
+  const activeTopic =
+    filteredTopics.find((t) => t.id === selectedTopicId) || filteredTopics[0] || topics[0];
   const allProblems = [
     ...activeTopic.practiceProblems,
     ...(customProblemsByTopic[activeTopic.id] || []),

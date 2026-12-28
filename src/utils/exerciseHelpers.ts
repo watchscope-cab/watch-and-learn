@@ -5,11 +5,13 @@ export interface ExerciseGroup<T> {
 }
 
 const STANDALONE_HEADING_RE =
-  /^(?:(chapter\s+\d+(?:\.\d+)?)\s*[-:·,]?\s*)?(exercise|ex\.?|practice\s+set|practice\s+exercise|review\s+exercise|miscellaneous\s+exercise|worksheet|section|part)(?:\s+([0-9]+(?:\.[0-9]+)*|[A-Z]|[IVX]{1,4}))?(?:\s*[-:–—]\s*(.+))?$/i;
+  /^(?:((?:chapter|unit)\s+(?:no\.?\s*)?\d+(?:\.\d+)?)\s*[-:·,]?\s*)?(exercise|ex\.?|practice\s+set|practice\s+exercise|review\s+exercise|revision\s+exercise|miscellaneous\s+exercise|chapter\s+test|worksheet|section|part)(?:\s*(?:no\.?|[-:])?\s*([0-9]+(?:\.[0-9]+)*[A-Za-z]?|\d+\s*\([A-Za-z]\)|[A-Z]|[IVX]{1,4}))?(?:\s*[-:–—]\s*(.+))?$/i;
 
 const NO_NUMBER_ALLOWED = new Set([
   'review exercise',
+  'revision exercise',
   'miscellaneous exercise',
+  'chapter test',
 ]);
 
 function normalizeHeadingPrefix(rawPrefix: string): string {
@@ -19,7 +21,9 @@ function normalizeHeadingPrefix(rawPrefix: string): string {
   if (lower === 'practice set') return 'Practice Set';
   if (lower === 'practice exercise') return 'Practice Exercise';
   if (lower === 'review exercise') return 'Review Exercise';
+  if (lower === 'revision exercise') return 'Revision Exercise';
   if (lower === 'miscellaneous exercise') return 'Miscellaneous Exercise';
+  if (lower === 'chapter test') return 'Chapter Test';
   if (lower === 'worksheet') return 'Worksheet';
   if (lower === 'section') return 'Section';
   if (lower === 'part') return 'Part';
@@ -28,20 +32,25 @@ function normalizeHeadingPrefix(rawPrefix: string): string {
 
 /**
  * Detects a textbook exercise or section heading line such as:
- * "Exercise 1.1", "Ex. 2.3", "Practice Set 1.2", "Review Exercise",
+ * "Exercise 1.1", "Ex. 2.3", "Exercise-2.1", "Exercise 4A", "Exercise No. 1.2",
+ * "Practice Set 1.2", "Review Exercise", "Revision Exercise", "Chapter Test",
  * "Worksheet 4", "Section A", "Part B: Word Problems".
- * Returns a normalized display label, or null when the line is a math question.
+ * Returns a normalized display label, or null when the line is a math question or TOC row.
  */
 export function detectExerciseHeading(rawLine: string): string | null {
   const trimmed = String(rawLine ?? '')
     .trim()
     .replace(/^#+\s*/, '')
     .replace(/^\*+(.+?)\*+$/, '$1')
+    .replace(/\s*\((?:contd\.?|continued)\)\s*$/i, '')
     .replace(/\s+/g, ' ')
     .replace(/\.+$/, '')
     .trim();
 
-  if (!trimmed || trimmed.length > 80) return null;
+  if (!trimmed || trimmed.length > 90) return null;
+
+  // Reject Table of Contents dot-leader lines (e.g. "Exercise 1.1 ....... 14")
+  if (/\.{3,}\s*\d*\s*$/.test(trimmed)) return null;
 
   // Reject actual equations or arithmetic expressions
   if (/[=+×÷*/^√<>≤≥]/.test(trimmed)) return null;
@@ -58,10 +67,10 @@ export function detectExerciseHeading(rawLine: string): string | null {
 
   const chapterPart = (m[1] || '').trim();
   const prefix = normalizeHeadingPrefix(m[2]);
-  const numPart = (m[3] || '').trim();
+  const numPart = (m[3] || '').trim().replace(/\s+/g, '');
   const subtitle = (m[4] || '').trim();
 
-  // Require a number/letter identifier unless it is explicitly "Review Exercise" / "Miscellaneous Exercise"
+  // Require a number/letter identifier unless it is explicitly "Review Exercise" / "Revision Exercise" / "Miscellaneous Exercise" / "Chapter Test"
   if (!numPart && !NO_NUMBER_ALLOWED.has(prefix.toLowerCase())) {
     return null;
   }
@@ -71,10 +80,16 @@ export function detectExerciseHeading(rawLine: string): string | null {
     return null;
   }
 
-  const formattedNum =
-    numPart && /^[a-z]$/i.test(numPart) ? numPart.toUpperCase() : numPart;
+  const formattedNum = numPart
+    ? /^[a-z]$/i.test(numPart)
+      ? numPart.toUpperCase()
+      : numPart.replace(/([a-z])$/i, (c) => c.toUpperCase())
+    : '';
   const formattedChapter = chapterPart
-    ? chapterPart.replace(/^chapter/i, 'Chapter')
+    ? chapterPart
+        .replace(/^(?:chapter|unit)\s*(?:no\.?\s*)?/i, 'Chapter ')
+        .replace(/\s+/g, ' ')
+        .trim()
     : '';
 
   const core = [formattedChapter, prefix, formattedNum].filter(Boolean).join(' ');

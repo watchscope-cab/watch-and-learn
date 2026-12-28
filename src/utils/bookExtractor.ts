@@ -11,21 +11,91 @@ import { detectExerciseHeading } from './exerciseHelpers.ts';
 import { solveSingleMathLocally } from './localMathSolver.ts';
 import { groupPdfTextItemsIntoLines, type PositionedPdfTextItem } from './offlinePdf.ts';
 import { cleanOfflineOcrText, recognizeImageTextOffline } from './offlineOcr.ts';
+import { formatBookStyleWriting } from './bookStyleFormat.ts';
 
 export const PAGE_MARKER_PREFIX = '[[PAGE:';
 const PAGE_MARKER_RE = /^\[\[PAGE:(\d+)\]\]$/;
 
 const CHAPTER_HEADING_RE =
-  /^(?:chapter|unit)\s+([0-9]+|[IVX]{1,5})(?:\s*[:.\-–—]\s*(.+))?$/i;
+  /^(?:chapter|unit|lesson|ch\.?)\s*(?:no\.?|[-:])?\s*([0-9]+|[IVX]{1,5})(?:\s*[:.\-–—]\s*(.+)|\s+(.+))?$/i;
 
 const EXAMPLE_HEADING_RE =
   /^(?:solved\s+|worked\s+)?(example|illustration|sample\s+problem)(?:\s+([0-9]+(?:\.[0-9]+)*|[A-Z]))?(?:\s*[:.\-–—]\s*(.*))?$/i;
 
 const QUESTION_START_RE =
-  /^(?:Q\.?\s*(\d+)[.)\s:]?|(\d+)[.)]\s+|\((\d+)\)\s+)(.+)$/i;
+  /^(?:Question(?:\s+No\.?)?\s*(\d+)[.):\s-]*|Q\.?(?:\s*No\.?)?\s*(\d+)[.):\s-]*|(\d+)[.)]\s+|\((\d+)\)\s+)(.+)$/i;
+
+const BARE_QUESTION_START_RE =
+  /^(?:Question(?:\s+No\.?)?\s*(\d+)[.):\s-]*|Q\.?(?:\s*No\.?)?\s*(\d+)[.):\s-]*|(\d+)[.)]|\((\d+)\))$/i;
 
 const ANSWER_PREFIX_RE = /^(?:ans(?:wer)?|soln?\s*ans)\s*[:.\-–—]\s*(.+)$/i;
 const SOLUTION_PREFIX_RE = /^(?:sol(?:ution)?|step\s+1|proof)\s*[:.\-–—]\s*(.*)$/i;
+const EXERCISE_END_HEADING_RE =
+  /^(?:summary|key\s+points?|answer\s+key|answers?|solutions?|glossary|did\s+you\s+know\??|learning\s+objectives?|remember|important\s+notes?|project|activity|activities)\s*[:.\-–—]?\s*$/i;
+
+const SMALL_TITLE_WORDS = new Set([
+  'a',
+  'an',
+  'and',
+  'as',
+  'at',
+  'by',
+  'for',
+  'from',
+  'in',
+  'into',
+  'of',
+  'on',
+  'or',
+  'the',
+  'to',
+  'with',
+]);
+
+function normalizeTitleCaseIfAllCaps(text: string): string {
+  const letters = text.replace(/[^A-Za-z]/g, '');
+  if (letters.length < 4) return text;
+  const isAllCaps = letters === letters.toUpperCase();
+  if (!isAllCaps) return text;
+  return text
+    .toLowerCase()
+    .split(' ')
+    .map((word, idx) => {
+      if (!word) return word;
+      if (idx > 0 && SMALL_TITLE_WORDS.has(word)) return word;
+      return word.charAt(0).toUpperCase() + word.slice(1);
+    })
+    .join(' ');
+}
+
+function appendWrappedText(existing: string, nextLine: string): string {
+  const left = existing.trim();
+  const right = nextLine.trim();
+  if (!left) return right;
+  if (!right) return left;
+  // Rejoin hyphenated words broken across PDF lines (e.g. "equa-" + "tion" -> "equation")
+  if (/[A-Za-z]-$/.test(left) && /^[a-z]/.test(right)) {
+    return `${left.slice(0, -1)}${right}`;
+  }
+  return `${left} ${right}`;
+}
+
+function isLikelyTocLine(line: string): boolean {
+  return /\.{3,}\s*\d+\s*$/.test(line) || /\.{4,}\s*$/.test(line) || /\s{3,}\d{1,4}\s*$/.test(line);
+}
+
+function isValidChapterNameCandidate(line: string): boolean {
+  const clean = line.trim();
+  if (!clean || clean.length < 3 || clean.length > 90) return false;
+  if (isLikelyTocLine(clean)) return false;
+  if (/[=+×÷*/^√<>≤≥]/.test(clean)) return false;
+  if (/^\d+[.)]/.test(clean)) return false;
+  if (QUESTION_START_RE.test(clean) || BARE_QUESTION_START_RE.test(clean)) return false;
+  if (detectExerciseHeading(clean)) return false;
+  if (detectExampleHeading(clean)) return false;
+  if (!/[A-Za-z]{2,}/.test(clean)) return false;
+  return true;
+}
 
 const MATH_KEYWORDS = [
   'addition',
@@ -123,13 +193,20 @@ export function detectChapterHeading(rawLine: string): string | null {
   const line = String(rawLine || '')
     .trim()
     .replace(/^#+\s*/, '')
+    .replace(/^\*+(.+?)\*+$/, '$1')
     .replace(/\s+/g, ' ');
-  if (!line || line.length > 90) return null;
+  if (!line || line.length > 100) return null;
+  if (isLikelyTocLine(line)) return null;
   if (/[=+×÷*/^√<>≤≥]/.test(line)) return null;
+  // Avoid mistaking "Chapter 2 Exercise 2.1" for a chapter heading
+  if (/\b(?:exercise|ex\.?|worksheet|review\s+exercise|revision\s+exercise|chapter\s+test)\b/i.test(line)) {
+    return null;
+  }
   const m = line.match(CHAPTER_HEADING_RE);
   if (!m) return null;
   const num = m[1].toUpperCase();
-  const title = (m[2] || '').trim();
+  const rawTitle = (m[2] || m[3] || '').trim().replace(/^[–—:\-.\s]+/, '').trim();
+  const title = rawTitle ? normalizeTitleCaseIfAllCaps(rawTitle) : '';
   return title ? `Chapter ${num}: ${title}` : `Chapter ${num}`;
 }
 
@@ -139,16 +216,19 @@ export function parseChapterTitle(rawChapter: string): {
   fullTitle: string;
 } {
   const clean = String(rawChapter || 'Chapter 1').trim().replace(/\s+/g, ' ');
-  const m = clean.match(/^(?:chapter|unit)\s+([0-9]+|[IVX]{1,5})(?:\s*[:.\-–—]\s*(.+))?$/i);
+  const m = clean.match(
+    /^(?:chapter|unit|lesson|ch\.?)\s*(?:no\.?|[-:])?\s*([0-9]+|[IVX]{1,5})(?:\s*[:.\-–—]\s*(.+)|\s+(.+))?$/i,
+  );
   if (!m) {
     return {
       chapterLabel: 'Chapter',
-      chapterName: clean,
-      fullTitle: clean,
+      chapterName: normalizeTitleCaseIfAllCaps(clean),
+      fullTitle: normalizeTitleCaseIfAllCaps(clean),
     };
   }
   const num = m[1].toUpperCase();
-  const name = (m[2] || '').trim();
+  const rawName = (m[2] || m[3] || '').trim();
+  const name = rawName ? normalizeTitleCaseIfAllCaps(rawName) : '';
   const label = `Chapter ${num}`;
   return {
     chapterLabel: label,
@@ -160,20 +240,28 @@ export function parseChapterTitle(rawChapter: string): {
 export function formatExerciseNumberLabel(rawExercise: string): string {
   const clean = String(rawExercise || '').trim().replace(/\s+/g, ' ');
   if (!clean) return 'Exercise';
-  const match = clean.match(/(?:review\s+)?(?:exercise|ex\.?)\s*([0-9]+(?:\.[0-9]+)*|[A-Z])?/i);
+  const match = clean.match(
+    /(?:(review|revision|miscellaneous)\s+)?(?:exercise|ex\.?)\s*(?:no\.?|[-:])?\s*([0-9]+(?:\.[0-9]+)*[A-Za-z]?|\d+\([A-Za-z]\)|[A-Z])?/i,
+  );
   if (!match) return clean;
-  const isReview = /^review/i.test(match[0]);
-  const num = (match[1] || '').trim();
-  if (isReview) return num ? `Review Exercise ${num}` : 'Review Exercise';
+  const qualifier = (match[1] || '').trim().toLowerCase();
+  const num = (match[2] || '')
+    .trim()
+    .replace(/([a-z])$/i, (c) => c.toUpperCase());
+  if (qualifier === 'review') return num ? `Review Exercise ${num}` : 'Review Exercise';
+  if (qualifier === 'revision') return num ? `Revision Exercise ${num}` : 'Revision Exercise';
+  if (qualifier === 'miscellaneous') {
+    return num ? `Miscellaneous Exercise ${num}` : 'Miscellaneous Exercise';
+  }
   return num ? `Exercise ${num}` : clean;
 }
 
 const SUB_PART_MARKER_RE =
-  /(?:^|[\s:;,\n])(\((?:x|ix|viii|vii|vi|v|iv|iii|ii|i|[a-h])\)|(?:x|ix|viii|vii|vi|v|iv|iii|ii|i|[a-h])\))\s+/gi;
+  /(?:^|[\s:;,\n])(\((?:xv|xiv|xiii|xii|xi|x|ix|viii|vii|vi|v|iv|iii|ii|i|[a-pA-P])\)|(?:xv|xiv|xiii|xii|xi|x|ix|viii|vii|vi|v|iv|iii|ii|i|[a-pA-P])\)|(?:xv|xiv|xiii|xii|xi|x|ix|viii|vii|vi|v|iv|iii|ii|i|[a-pA-P])\.)\s+/gi;
 
 /**
  * Splits a question body into its instruction stem and individual sub-parts
- * such as (a), (b), (c) or (i), (ii), (iii), or a), b), c).
+ * such as (a)-(p), (i)-(xv), a), b), or a., b., i., ii.
  */
 export function parseQuestionParts(
   rawText: string,
@@ -187,11 +275,24 @@ export function parseQuestionParts(
   let m: RegExpExecArray | null;
   while ((m = SUB_PART_MARKER_RE.exec(text)) !== null) {
     const full = m[0];
-    const token = m[1];
+    const token = m[1].trim();
     const tokenOffset = full.indexOf(token);
     const markerStart = m.index + tokenOffset;
     const markerEnd = m.index + full.length;
-    const normalizedLabel = token.startsWith('(') ? token.toLowerCase() : `(${token.replace(/\)$/, '').toLowerCase()})`;
+    const bare = token.replace(/^[(\s]+|[).\s]+$/g, '').toLowerCase();
+    const normalizedLabel = `(${bare})`;
+    // Ignore "e." from "e.g." or "i." from "i.e."
+    if ((bare === 'e' && /^g\./i.test(text.slice(markerEnd))) || (bare === 'i' && /^e\./i.test(text.slice(markerEnd)))) {
+      continue;
+    }
+    // For parenthesized parts like (a), require start-of-text or non-alphanumeric before '(' so f(a) / 2(b) are ignored
+    if (token.startsWith('(') && markerStart > 0 && /[A-Za-z0-9]/.test(text[markerStart - 1])) {
+      continue;
+    }
+    // For dot-style markers (a., b., i.), require start-of-text or whitespace right before
+    if (token.endsWith('.') && markerStart > 0 && !/[\s\n]/.test(text[markerStart - 1])) {
+      continue;
+    }
     matches.push({
       index: m.index,
       markerStart,
@@ -298,6 +399,12 @@ function shouldIgnoreNoiseLine(line: string): boolean {
   if (!trimmed) return true;
   if (/^\d{1,4}$/.test(trimmed)) return true; // standalone page number
   if (/^(?:page\s+\d+(?:\s+of\s+\d+)?)$/i.test(trimmed)) return true;
+  if (/^\d{1,4}\s*[|•–-]\s*[A-Za-z\s]{2,40}$/.test(trimmed)) return true; // running footer "12 | Mathematics"
+  if (/^[A-Za-z\s]{2,40}\s*[|•]\s*\d{1,4}$/.test(trimmed)) return true; // running header "Mathematics | 12"
+  if (/^(?:https?:\/\/|www\.|downloaded\s+from|all\s+rights\s+reserved|copyright\s*©)/i.test(trimmed)) {
+    return true;
+  }
+  if (isLikelyTocLine(trimmed)) return true;
   if (/^[-_=·•]{3,}$/.test(trimmed)) return true;
   return false;
 }
@@ -327,6 +434,8 @@ export function parseTextbookExercisesFromText(
 
   let currentPage = 1;
   let currentChapter = 'Chapter 1';
+  let pendingChapterName = false;
+  let pendingQuestionNumber: string | null = null;
   const chapterSet = new Set<string>();
 
   type ParsingState = 'idle' | 'example_q' | 'example_sol' | 'exercise';
@@ -334,6 +443,7 @@ export function parseTextbookExercisesFromText(
 
   let pendingExamples: BookExampleItem[] = [];
   const allExamplesByChapter = new Map<string, BookExampleItem[]>();
+  const orphanQuestionsByChapter = new Map<string, BookQuestionItem[]>();
   let activeExample: BookExampleItem | null = null;
   let activeExercise: BookExerciseItem | null = null;
   let activeQuestion: BookQuestionItem | null = null;
@@ -341,9 +451,9 @@ export function parseTextbookExercisesFromText(
 
   const finalizeActiveExample = () => {
     if (!activeExample) return;
-    activeExample.question = activeExample.question.trim().slice(0, 900);
-    activeExample.solutionText = activeExample.solutionText.trim().slice(0, 1200);
-    activeExample.answer = activeExample.answer.trim().slice(0, 300);
+    activeExample.question = formatBookStyleWriting(activeExample.question.trim()).slice(0, 900);
+    activeExample.solutionText = formatBookStyleWriting(activeExample.solutionText.trim()).slice(0, 1200);
+    activeExample.answer = formatBookStyleWriting(activeExample.answer.trim()).slice(0, 300);
     if (activeExample.question || activeExample.solutionText) {
       pendingExamples.push(activeExample);
       const list = allExamplesByChapter.get(currentChapter) || [];
@@ -355,11 +465,14 @@ export function parseTextbookExercisesFromText(
 
   const finalizeActiveQuestion = () => {
     if (!activeExercise || !activeQuestion) return;
-    activeQuestion.text = activeQuestion.text.trim().slice(0, 900);
+    activeQuestion.text = formatBookStyleWriting(activeQuestion.text.trim()).slice(0, 1400);
     if (activeQuestion.text) {
       const parsedParts = parseQuestionParts(activeQuestion.text, activeQuestion.id);
       if (parsedParts.parts.length > 0) {
-        activeQuestion.parts = parsedParts.parts;
+        activeQuestion.parts = parsedParts.parts.map((part) => ({
+          ...part,
+          text: formatBookStyleWriting(part.text),
+        }));
       }
       activeExercise.questions.push(activeQuestion);
     }
@@ -383,7 +496,7 @@ export function parseTextbookExercisesFromText(
     }
     if (shouldIgnoreNoiseLine(trimmed)) continue;
 
-    // 1. Chapter / Unit heading
+    // 1. Chapter / Unit heading (supports two-line "CHAPTER 2" + "FRACTIONS AND DECIMALS")
     const chapterHeading = detectChapterHeading(trimmed);
     if (chapterHeading) {
       finalizeActiveExample();
@@ -391,8 +504,25 @@ export function parseTextbookExercisesFromText(
       currentChapter = chapterHeading.slice(0, 160);
       chapterSet.add(currentChapter);
       pendingExamples = [];
+      pendingQuestionNumber = null;
+      // If heading has no chapter name yet (e.g. just "Chapter 2"), watch the next line for its name
+      pendingChapterName = !/:/.test(currentChapter);
       state = 'idle';
       continue;
+    }
+
+    // Two-line chapter name stitching: attach title line immediately following bare "Chapter 2"
+    if (pendingChapterName) {
+      if (isValidChapterNameCandidate(trimmed)) {
+        const prevChapter = currentChapter;
+        const cleanName = normalizeTitleCaseIfAllCaps(trimmed);
+        currentChapter = `${prevChapter}: ${cleanName}`.slice(0, 160);
+        chapterSet.delete(prevChapter);
+        chapterSet.add(currentChapter);
+        pendingChapterName = false;
+        continue;
+      }
+      pendingChapterName = false;
     }
 
     // 2. Exercise heading
@@ -406,12 +536,13 @@ export function parseTextbookExercisesFromText(
         id: slugId('ex', nextOrder + 1, exHeading),
         order: nextOrder,
         chapter: currentChapter,
-        exercise: exHeading.slice(0, 160),
+        exercise: formatExerciseNumberLabel(exHeading).slice(0, 160),
         pageNumber: currentPage,
         relatedExamples: pendingExamples.slice(0, 20),
         questions: [],
       };
       pendingExamples = [];
+      pendingQuestionNumber = null;
       state = 'exercise';
       continue;
     }
@@ -458,9 +589,7 @@ export function parseTextbookExercisesFromText(
         continue;
       }
       if (state === 'example_q') {
-        activeExample.question = activeExample.question
-          ? `${activeExample.question} ${trimmed}`
-          : trimmed;
+        activeExample.question = appendWrappedText(activeExample.question, trimmed);
       } else {
         activeExample.solutionText = activeExample.solutionText
           ? `${activeExample.solutionText}\n${trimmed}`
@@ -469,16 +598,37 @@ export function parseTextbookExercisesFromText(
       continue;
     }
 
-    // 5. Inside an active Exercise -> parse numbered questions & sub-parts
+    // 5. Inside an active Exercise -> parse numbered questions, statements, & sub-parts
     if (state === 'exercise' && activeExercise) {
+      // Stop appending chapter-end boilerplate headings (e.g. Summary, Answer Key) into the last question
+      if (EXERCISE_END_HEADING_RE.test(trimmed)) {
+        finalizeActiveExercise();
+        pendingQuestionNumber = null;
+        state = 'idle';
+        continue;
+      }
+
       if (activeExercise.questions.length >= 100 && !activeQuestion) continue;
+
+      // Support bare question markers alone on a line (e.g. "Q1.", "1.", "Question 2")
+      const bareQMatch = trimmed.match(BARE_QUESTION_START_RE);
+      if (bareQMatch) {
+        const bareNum = bareQMatch[1] || bareQMatch[2] || bareQMatch[3] || bareQMatch[4];
+        if (bareNum) {
+          finalizeActiveQuestion();
+          pendingQuestionNumber = `Q${bareNum}`;
+          continue;
+        }
+      }
+
       const qMatch = trimmed.match(QUESTION_START_RE);
       if (qMatch) {
-        const qNum = qMatch[1] || qMatch[2] || qMatch[3];
-        const qBody = (qMatch[4] || '').trim();
+        const qNum = qMatch[1] || qMatch[2] || qMatch[3] || qMatch[4];
+        const qBody = (qMatch[5] || '').trim();
         // Avoid accidentally treating short "2) + 3" continuation as a new question
         if (qNum && qBody && qBody.length >= 2) {
           finalizeActiveQuestion();
+          pendingQuestionNumber = null;
           if (activeExercise.questions.length < 100) {
             activeQuestion = {
               id: slugId(`q${activeExercise.order + 1}`, activeExercise.questions.length + 1),
@@ -490,8 +640,18 @@ export function parseTextbookExercisesFromText(
         }
       }
 
+      if (pendingQuestionNumber && activeExercise.questions.length < 100) {
+        activeQuestion = {
+          id: slugId(`q${activeExercise.order + 1}`, activeExercise.questions.length + 1),
+          questionNumber: pendingQuestionNumber,
+          text: trimmed,
+        };
+        pendingQuestionNumber = null;
+        continue;
+      }
+
       if (activeQuestion) {
-        activeQuestion.text = `${activeQuestion.text} ${trimmed}`;
+        activeQuestion.text = appendWrappedText(activeQuestion.text, trimmed);
       } else if (activeExercise.questions.length < 100 && trimmed.length >= 4) {
         // Unnumbered first prompt line under an exercise heading
         activeQuestion = {
@@ -499,6 +659,31 @@ export function parseTextbookExercisesFromText(
           questionNumber: `Q${activeExercise.questions.length + 1}`,
           text: trimmed,
         };
+      }
+      continue;
+    }
+
+    // 6. Outside any Exercise heading: capture clear numbered questions as a fallback so worksheets aren't lost
+    if (state === 'idle') {
+      const qMatch = trimmed.match(QUESTION_START_RE);
+      if (qMatch) {
+        const qNum = qMatch[1] || qMatch[2] || qMatch[3] || qMatch[4];
+        const qBody = (qMatch[5] || '').trim();
+        if (qNum && qBody && qBody.length >= 4) {
+          const list = orphanQuestionsByChapter.get(currentChapter) || [];
+          if (list.length < 100) {
+            const qId = slugId(`orphan_${list.length + 1}`, list.length + 1);
+            const parsedParts = parseQuestionParts(qBody, qId);
+            list.push({
+              id: qId,
+              questionNumber: `Q${qNum}`,
+              text: qBody.slice(0, 900),
+              ...(parsedParts.parts.length > 0 ? { parts: parsedParts.parts } : {}),
+            });
+            orphanQuestionsByChapter.set(currentChapter, list);
+            chapterSet.add(currentChapter);
+          }
+        }
       }
     }
   }
@@ -548,7 +733,27 @@ export function parseTextbookExercisesFromText(
     return ex;
   });
 
-  // Fallback when a PDF had worked examples or questions without explicit Exercise headings
+  // Fallback when a PDF had numbered questions without explicit Exercise headings (e.g. worksheets)
+  if (matchedExercises.length === 0 && orphanQuestionsByChapter.size > 0) {
+    let order = 0;
+    for (const [ch, qs] of orphanQuestionsByChapter.entries()) {
+      const chMatch = ch.match(/Chapter\s+(\d+)/i);
+      const exLabel = chMatch ? `Exercise ${chMatch[1]}.1` : `Exercise ${order + 1}`;
+      matchedExercises.push({
+        id: slugId('ex', order + 1, exLabel),
+        order,
+        chapter: ch,
+        exercise: exLabel,
+        pageNumber: 1,
+        relatedExamples: (allExamplesByChapter.get(ch) || []).slice(0, 20),
+        questions: qs,
+      });
+      chapterSet.add(ch);
+      order++;
+    }
+  }
+
+  // Fallback when a PDF had worked examples without explicit Exercise headings or questions
   if (matchedExercises.length === 0 && (pendingExamples.length > 0 || allExamplesByChapter.size > 0)) {
     const fallbackExamples = Array.from(allExamplesByChapter.values()).flat().slice(0, 20);
     matchedExercises.push({
@@ -641,10 +846,13 @@ export function buildBookQuestionPrompt(
 ): string {
   if (!part) return q.text;
   const parsed = parseQuestionParts(q.text, q.id);
-  const stem = parsed.stem.trim().replace(/[:;]+$/, '');
-  // If stem is a short instruction like "Solve" or "Evaluate the following", combine it cleanly
-  if (stem && stem.length <= 70 && !/[=+×÷*/^√]/.test(stem)) {
-    return `${stem}: ${part.text}`;
+  const stem = parsed.stem.trim().replace(/[:;]+$/, '').trim();
+  // Always keep the question statement together with the part so word problems and formulas stay complete
+  if (stem) {
+    if (stem.length <= 75 && !/[.?!]$/.test(stem)) {
+      return `${stem}: ${part.text}`;
+    }
+    return `${stem}\n${part.partLabel} ${part.text}`;
   }
   return part.text;
 }
@@ -665,6 +873,7 @@ export function bookQuestionPartToBoardSolution(
       exercise: exerciseLabel,
       questionNumber: label,
       topic: `${chapter} (Class ${classLevel})`,
+      question: prompt,
     };
   }
   return {
@@ -788,6 +997,8 @@ export function normalizeBookHierarchy(book: ExtractedBookRecord): {
 } {
   let upgraded = false;
   const normalizedExercises = (book.exercises || []).map((ex) => {
+    const nextChapter = parseChapterTitle(ex.chapter).fullTitle;
+    if (nextChapter !== ex.chapter) upgraded = true;
     const nextExercise = formatExerciseNumberLabel(ex.exercise);
     if (nextExercise !== ex.exercise) upgraded = true;
 
@@ -803,12 +1014,15 @@ export function normalizeBookHierarchy(book: ExtractedBookRecord): {
 
     return {
       ...ex,
+      chapter: nextChapter,
       exercise: nextExercise,
       questions: nextQuestions,
     };
   });
 
-  const declaredChapters = new Set<string>(book.chapters || []);
+  const declaredChapters = new Set<string>(
+    (book.chapters || []).map((ch) => parseChapterTitle(ch).fullTitle),
+  );
   normalizedExercises.forEach((ex) => declaredChapters.add(ex.chapter));
   const nextChapters = Array.from(declaredChapters).filter(Boolean);
   if (nextChapters.length !== (book.chapters || []).length) upgraded = true;
@@ -877,10 +1091,17 @@ export async function extractFullBookFromPdfFile(
     for (const rawItem of content.items) {
       if ('str' in rawItem && typeof rawItem.str === 'string') {
         const transform = Array.isArray(rawItem.transform) ? rawItem.transform : [1, 0, 0, 1, 0, 0];
+        const rawWidth = 'width' in rawItem ? Number(rawItem.width) : NaN;
+        const rawHeight =
+          'height' in rawItem && Number(rawItem.height) > 0
+            ? Number(rawItem.height)
+            : Math.abs(Number(transform[3]) || Number(transform[0]) || 0);
         items.push({
           str: rawItem.str,
           x: Number(transform[4]) || 0,
           y: Number(transform[5]) || 0,
+          ...(Number.isFinite(rawWidth) && rawWidth > 0 ? { width: rawWidth } : {}),
+          ...(Number.isFinite(rawHeight) && rawHeight > 0 ? { height: rawHeight } : {}),
         });
       }
     }
@@ -895,9 +1116,9 @@ export async function extractFullBookFromPdfFile(
   let combinedText = cleanOfflineOcrText(pageBlocks.join('\n\n'));
 
   if (charCount < 24) {
-    // Scanned / image-only PDF fallback (up to 12 pages locally)
+    // Scanned / image-only PDF fallback (up to 15 pages locally)
     usedOcr = true;
-    const ocrPages = Math.min(pageCount, 12);
+    const ocrPages = Math.min(pageCount, 15);
     const ocrBlocks: string[] = [];
     for (let p = 1; p <= ocrPages; p++) {
       const pct = 10 + Math.round((p / Math.max(1, ocrPages)) * 75);
@@ -918,7 +1139,7 @@ export async function extractFullBookFromPdfFile(
     combinedText = cleanOfflineOcrText(ocrBlocks.join('\n\n'));
   }
 
-  onProgress?.('Organizing chapters, examples, and exercises…', 90);
+  onProgress?.('Extracting chapters, exercises, questions & parts…', 90);
   const record = parseTextbookExercisesFromText(combinedText, {
     fileName: file.name,
     classLevel,

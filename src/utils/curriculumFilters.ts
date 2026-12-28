@@ -51,6 +51,27 @@ export function sortTopics(topics: MathTopic[], mode: TopicSortMode): MathTopic[
 
 export const ALL_CLASS_LEVELS: number[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
 
+export function formatSelectedClassLabel(selectedClass?: number): string {
+  return typeof selectedClass === 'number' &&
+    Number.isFinite(selectedClass) &&
+    selectedClass >= 1 &&
+    selectedClass <= 12
+    ? `Class ${Math.floor(selectedClass)}`
+    : '';
+}
+
+export function resolveDisplayedTopicLabel(
+  topic: string | undefined,
+  selectedClass?: number,
+): string {
+  const trimmed = (topic || '').trim();
+  const classLabel = formatSelectedClassLabel(selectedClass);
+  if (/^Class\s+6\s+Practice$/i.test(trimmed)) {
+    return classLabel || 'Question';
+  }
+  return trimmed || classLabel || 'Question';
+}
+
 /**
  * Collects curriculum practice problems for a specific Class (1–12) as numbered
  * MathSolution items with solutions intact so the board can display them initially
@@ -76,4 +97,3 @@ export function buildClassUnsolvedQuestions(
   }
   return list;
 }
-

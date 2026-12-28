@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { MathText } from './MathText';
 import { groupByExercise, hasExerciseGroups } from '../utils/exerciseHelpers';
+import { resolveDisplayedTopicLabel } from '../utils/curriculumFilters';
 import type { QuestionListFilter, QuestionListItem } from '../utils/mathEngine';
 
 interface BoardQuestionSidebarProps {
@@ -27,6 +28,7 @@ interface BoardQuestionSidebarProps {
   solvingProgress?: { done: number; total: number } | null;
   copiedList: boolean;
   isFullscreen?: boolean;
+  selectedClass?: number;
   onChangeFilter: (filter: QuestionListFilter) => void;
   onSelectQuestion: (idx: number) => void;
   onSolveQuestion: (idx: number) => void;
@@ -52,6 +54,7 @@ export function BoardQuestionSidebar({
   solvingProgress = null,
   copiedList,
   isFullscreen = false,
+  selectedClass,
   onChangeFilter,
   onSelectQuestion,
   onSolveQuestion,
@@ -210,7 +213,9 @@ export function BoardQuestionSidebar({
                 </button>
 
                 <div className="flex items-center justify-between gap-2 pt-0.5">
-                  <span className="text-[10px] text-slate-500 truncate">{prob.topic}</span>
+                  <span className="text-[10px] text-slate-500 truncate">
+                    {resolveDisplayedTopicLabel(prob.topic, selectedClass)}
+                  </span>
                   <div className="flex items-center gap-1 shrink-0">
                     {solved ? (
                       <button

@@ -21,6 +21,7 @@ import {
   Maximize2,
   Minimize2,
   PanelLeft,
+  RotateCw,
 } from 'lucide-react';
 import { MathText } from './MathText';
 import { GeometryFigure } from './GeometryFigure';
@@ -34,6 +35,7 @@ import {
   type QuestionListFilter,
 } from '../utils/mathEngine';
 import { hasExerciseGroups } from '../utils/exerciseHelpers';
+import { resolveDisplayedTopicLabel } from '../utils/curriculumFilters';
 import { remapUnsolvedIndicesAfterDelete } from '../utils/inputQuality';
 import type {
   BoardFontSize,
@@ -55,6 +57,9 @@ interface WhiteboardStageProps {
   loadingLabel?: string | null;
   defaultShowList?: boolean;
   defaultStartUnsolved?: boolean;
+  selectedClass?: number;
+  landscapeMode?: boolean;
+  onToggleLandscape?: () => void;
   onSelectProblemIndex: (idx: number, revealAll?: boolean) => void;
   onPrevStep: () => void;
   onNextStep: () => void;
@@ -85,6 +90,9 @@ export function WhiteboardStage({
   loadingLabel,
   defaultShowList = false,
   defaultStartUnsolved = false,
+  selectedClass,
+  landscapeMode = false,
+  onToggleLandscape,
   onSelectProblemIndex,
   onPrevStep,
   onNextStep,
@@ -176,10 +184,16 @@ export function WhiteboardStage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [batchSignature]);
 
+  const prevBatchSigRef = useRef<string>(batchSignature);
+
   useEffect(() => {
+    if (prevBatchSigRef.current !== batchSignature) {
+      prevBatchSigRef.current = batchSignature;
+      return;
+    }
     setShowAllQuestions(false);
     setQuestionMenuOpen(false);
-  }, [activeProblemIndex]);
+  }, [activeProblemIndex, batchSignature]);
 
   useEffect(() => {
     onRightListOpenChange?.(rightListOpen && problems.length > 0 && !isFullscreen);
@@ -389,7 +403,10 @@ export function WhiteboardStage({
     pattern === 'grid' ? 'bg-grid' : pattern === 'lined' ? 'bg-lined' : '';
   const sizeClass = `board-size-${fontSize}`;
 
-  const docTitle = sourceLabel || current?.topic || 'Digi-MBS Document';
+  const docTitle =
+    sourceLabel ||
+    (current ? resolveDisplayedTopicLabel(current.topic, selectedClass) : '') ||
+    'Digi-MBS Document';
 
   return (
     <div
@@ -398,7 +415,7 @@ export function WhiteboardStage({
       className={
         isFullscreen
           ? `fixed inset-0 z-50 flex flex-col overflow-hidden ${theme === 'chalkboard' ? 'bg-[#1c3a2b]' : 'bg-white'}`
-          : `flex flex-col flex-1 lg:min-h-0 min-w-0 ${theme === 'chalkboard' ? 'bg-[#1c3a2b]' : 'bg-white'}`
+          : `mobile-landscape-min-h-0 flex flex-col flex-1 lg:min-h-0 min-w-0 ${theme === 'chalkboard' ? 'bg-[#1c3a2b]' : 'bg-white'}`
       }
     >
       {/* MS Word Full-Screen Title Bar */}
@@ -412,6 +429,18 @@ export function WhiteboardStage({
             </span>
           </div>
           <div className="flex items-center gap-2 shrink-0">
+            {onToggleLandscape && (
+              <button
+                type="button"
+                onClick={onToggleLandscape}
+                aria-pressed={landscapeMode}
+                aria-label={landscapeMode ? 'Exit landscape view' : 'Landscape view'}
+                className="lg:hidden px-2 py-1.5 sm:py-1 rounded bg-white/15 hover:bg-white/25 text-white border border-white/30 text-xs font-semibold inline-flex items-center gap-1 transition-colors whitespace-nowrap"
+              >
+                <RotateCw className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>{landscapeMode ? 'Portrait' : 'Landscape'}</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setIsFullscreen(false)}
@@ -429,7 +458,7 @@ export function WhiteboardStage({
       {/* Authentic MS Word Ribbon Bar with Labeled Vertical Groups */}
       <div
         data-testid="board-toolbar"
-        className="no-print bg-[#f3f2f1] border-b border-[#d2d0ce] px-1.5 sm:px-2 py-1.5 sm:py-1 flex flex-nowrap sm:flex-wrap items-center sm:items-stretch justify-start gap-y-1 overflow-x-auto sm:overflow-visible no-scrollbar shrink-0"
+        className="mobile-landscape-toolbar no-print bg-[#f3f2f1] border-b border-[#d2d0ce] px-1.5 sm:px-2 py-1.5 sm:py-1 flex flex-nowrap sm:flex-wrap items-center sm:items-stretch justify-start gap-y-1 overflow-x-auto sm:overflow-visible no-scrollbar shrink-0"
       >
         {/* Group 1: Steps */}
         <div className="word-ribbon-group !pl-0.5 shrink-0">
@@ -611,6 +640,25 @@ export function WhiteboardStage({
               </span>
             </button>
 
+            {onToggleLandscape && (
+              <button
+                type="button"
+                data-testid="board-landscape-btn"
+                onClick={onToggleLandscape}
+                aria-pressed={landscapeMode}
+                aria-label={landscapeMode ? 'Exit landscape view' : 'Mobile landscape view'}
+                title={landscapeMode ? 'Exit landscape view' : 'Mobile landscape view'}
+                className={`lg:hidden px-2 py-1.5 sm:py-1 rounded-sm border text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap transition-colors ${
+                  landscapeMode
+                    ? 'bg-[#185abd] text-white border-[#185abd]'
+                    : 'bg-white hover:bg-[#edebe9] text-[#185abd] border-[#c8c6c4]'
+                }`}
+              >
+                <RotateCw className="w-3.5 h-3.5" aria-hidden="true" />
+                <span className="hidden sm:inline">{landscapeMode ? 'Portrait' : 'Landscape'}</span>
+              </button>
+            )}
+
             {!isFullscreen && (
               <button
                 type="button"
@@ -637,14 +685,14 @@ export function WhiteboardStage({
               <span className="hidden 2xl:inline">Clear</span>
             </button>
           </div>
-          <span className="word-ribbon-label hidden sm:block">View</span>
+          <span className="word-ribbon-label mobile-landscape-ribbon-label hidden sm:block">View</span>
         </div>
       </div>
 
       {/* Open Borderless Full-Width Board Canvas */}
       <div
         ref={boardScrollRef}
-        className={`flex-1 lg:min-h-0 overflow-y-auto p-0 ${
+        className={`mobile-landscape-min-h-0 flex-1 lg:min-h-0 overflow-y-auto p-0 ${
           theme === 'chalkboard' ? 'bg-[#1c3a2b]' : 'bg-white'
         }`}
       >
@@ -652,8 +700,8 @@ export function WhiteboardStage({
           className={
             showRightSidebar
               ? isFullscreen
-                ? 'grid grid-cols-1 lg:grid-cols-[290px_minmax(0,1fr)] items-stretch min-h-full'
-                : 'grid grid-cols-1 xl:grid-cols-[260px_minmax(0,1fr)] items-stretch min-h-full'
+                ? 'mobile-landscape-board-split grid grid-cols-1 lg:grid-cols-[290px_minmax(0,1fr)] items-stretch min-h-full'
+                : 'mobile-landscape-board-split grid grid-cols-1 xl:grid-cols-[260px_minmax(0,1fr)] items-stretch min-h-full'
               : 'min-w-0 min-h-full flex flex-col'
           }
         >
@@ -661,8 +709,8 @@ export function WhiteboardStage({
           className={
             showRightSidebar
               ? isFullscreen
-                ? 'min-w-0 order-1 lg:order-2 flex flex-col'
-                : 'min-w-0 order-1 xl:order-2 flex flex-col'
+                ? 'mobile-landscape-board-col min-w-0 order-1 lg:order-2 flex flex-col'
+                : 'mobile-landscape-board-col min-w-0 order-1 xl:order-2 flex flex-col'
               : 'min-w-0 flex-1 flex flex-col'
           }
         >
@@ -969,7 +1017,7 @@ export function WhiteboardStage({
                               {prob.questionNumber || `Q${pIdx + 1}`}
                             </span>
                             <span className="text-xs font-sans font-semibold opacity-75">
-                              {prob.topic}
+                              {resolveDisplayedTopicLabel(prob.topic, selectedClass)}
                             </span>
                             <span
                               className={`text-[11px] font-sans font-bold px-2 py-0.5 rounded border ${
@@ -1199,7 +1247,7 @@ export function WhiteboardStage({
                             </span>
                           )}
                           <div className="text-xs sm:text-sm font-sans font-semibold opacity-75">
-                            {current.topic}
+                            {resolveDisplayedTopicLabel(current.topic, selectedClass)}
                           </div>
                         </div>
                         {problems.length > 1 && (
@@ -1490,8 +1538,8 @@ export function WhiteboardStage({
           <div
             className={
               isFullscreen
-                ? 'order-2 lg:order-1 min-w-0'
-                : 'order-2 xl:order-1 min-w-0'
+                ? 'mobile-landscape-list-col order-2 lg:order-1 min-w-0'
+                : 'mobile-landscape-list-col order-2 xl:order-1 min-w-0'
             }
           >
             <BoardQuestionSidebar
@@ -1507,6 +1555,7 @@ export function WhiteboardStage({
               solvingProgress={solvingProgress}
               copiedList={copiedList}
               isFullscreen={isFullscreen}
+              selectedClass={selectedClass}
               onChangeFilter={setListFilter}
               onSelectQuestion={(idx) => focusQuestion(idx)}
               onSolveQuestion={(idx) => {
@@ -1684,7 +1733,13 @@ export function WhiteboardStage({
                     className="border border-slate-300 rounded-lg p-6 space-y-3 break-inside-avoid"
                   >
                     <div className="text-xs font-bold text-blue-700 uppercase tracking-wide">
-                      {[prob.exercise, prob.questionNumber || `Q${pIdx + 1}`, prob.topic].filter(Boolean).join(' · ')}
+                      {[
+                        prob.exercise,
+                        prob.questionNumber || `Q${pIdx + 1}`,
+                        resolveDisplayedTopicLabel(prob.topic, selectedClass),
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
                     </div>
                     {(prob.definition || prob.explanation || prob.keyFormula) && (
                       <div className="rounded-sm bg-[#f3f6fb] border border-[#c7d7ef] px-3 py-2 text-sm text-[#201f1e] space-y-1">

@@ -27,6 +27,11 @@ import { OwnerUsersModal } from './components/OwnerUsersModal';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { usePWAInstall } from './hooks/usePWAInstall';
+import {
+  isCompactLandscapeViewport,
+  releaseLandscapeOrientation,
+  requestLandscapeOrientation,
+} from './utils/mobileLandscape';
 import { testConnection } from './lib/firebase';
 import { subscribeToAuth } from './utils/googleAuth';
 import {
@@ -200,8 +205,50 @@ export default function App() {
   );
   const [boardRightListOpen, setBoardRightListOpen] = useState<boolean>(false);
   const [boardFullscreen, setBoardFullscreen] = useState<boolean>(false);
+  const [landscapeMode, setLandscapeMode] = useState<boolean>(false);
+  const [landscapeHint, setLandscapeHint] = useState<boolean>(false);
+  const landscapeEnteredFullscreenRef = useRef<boolean>(false);
   const [boardUnsolvedIndices, setBoardUnsolvedIndices] = useState<Set<number>>(new Set());
   const [panelOpen, setPanelOpen] = useState<boolean>(true);
+
+  useEffect(() => {
+    const syncOrientation = () => {
+      if (isCompactLandscapeViewport({ width: window.innerWidth, height: window.innerHeight })) {
+        setLandscapeHint(false);
+      }
+    };
+    window.addEventListener('resize', syncOrientation);
+    window.addEventListener('orientationchange', syncOrientation);
+    return () => {
+      window.removeEventListener('resize', syncOrientation);
+      window.removeEventListener('orientationchange', syncOrientation);
+    };
+  }, []);
+
+  const handleToggleLandscape = useCallback(() => {
+    if (landscapeMode) {
+      setLandscapeMode(false);
+      setLandscapeHint(false);
+      const shouldExitFs = landscapeEnteredFullscreenRef.current;
+      landscapeEnteredFullscreenRef.current = false;
+      void releaseLandscapeOrientation(shouldExitFs);
+      return;
+    }
+
+    setLandscapeMode(true);
+    void requestLandscapeOrientation().then(({ locked, enteredFullscreen }) => {
+      landscapeEnteredFullscreenRef.current = enteredFullscreen;
+      const inLandscapeNow = isCompactLandscapeViewport({
+        width: window.innerWidth,
+        height: window.innerHeight,
+      });
+      if (!locked && !inLandscapeNow) {
+        setLandscapeHint(true);
+      } else {
+        setLandscapeHint(false);
+      }
+    });
+  }, [landscapeMode]);
 
   const [prefs, setPrefs] = useState<BoardPrefs>(loadBoardPrefs);
   const [exportOpen, setExportOpen] = useState<boolean>(false);
@@ -1100,7 +1147,7 @@ export default function App() {
   }
 
   return (
-    <div id="top" className="min-h-dvh lg:h-screen lg:overflow-hidden flex flex-col bg-white text-[#201f1e]">
+    <div id="top" className="mobile-landscape-shell min-h-dvh lg:h-screen lg:overflow-hidden flex flex-col bg-white text-[#201f1e]">
       <TopBar
         activeTab={activeTab}
         onSelectTab={handleSelectWorkspaceTab}
@@ -1135,19 +1182,40 @@ export default function App() {
         onOpenOwnerUsers={() => setOwnerUsersOpen(true)}
         selectedClass={selectedClass}
         onOpenClassPicker={() => setClassPickerOpen(true)}
+        landscapeMode={landscapeMode}
+        onToggleLandscape={handleToggleLandscape}
       />
+
+      {landscapeHint && (
+        <div
+          role="status"
+          data-testid="mobile-landscape-hint"
+          className="no-print lg:hidden bg-blue-50 border-b border-blue-200 px-3 py-1.5 flex items-center justify-between gap-2 text-[11px] font-medium text-[#0f4799]"
+        >
+          <span>Rotate your phone sideways for full landscape split view.</span>
+          <button
+            type="button"
+            onClick={() => setLandscapeHint(false)}
+            className="px-2 py-0.5 rounded bg-white border border-blue-200 text-[#185abd] font-semibold shrink-0"
+          >
+            OK
+          </button>
+        </div>
+      )}
 
       <main
         className={
-          activeTab === 'home' || activeTab === 'solver'
-            ? 'w-full flex-1 lg:min-h-0 flex flex-col pb-[calc(3.75rem+env(safe-area-inset-bottom))] lg:pb-0'
-            : `w-full flex-1 lg:min-h-0 grid grid-cols-1 items-stretch pb-[calc(3.75rem+env(safe-area-inset-bottom))] lg:pb-0 ${
-                !panelOpen
-                  ? 'lg:grid-cols-1'
-                  : boardRightListOpen
-                    ? 'lg:grid-cols-[310px_1fr]'
-                    : 'lg:grid-cols-[356px_1fr]'
-              }`
+          activeTab === 'home'
+            ? 'mobile-landscape-main w-full flex-1 lg:min-h-0 flex flex-col pb-[calc(3.75rem+env(safe-area-inset-bottom))] lg:pb-0'
+            : activeTab === 'solver'
+              ? 'mobile-landscape-main mobile-landscape-main-solver w-full flex-1 lg:min-h-0 flex flex-col pb-[calc(3.75rem+env(safe-area-inset-bottom))] lg:pb-0'
+              : `mobile-landscape-main mobile-landscape-main-split w-full flex-1 lg:min-h-0 grid grid-cols-1 items-stretch pb-[calc(3.75rem+env(safe-area-inset-bottom))] lg:pb-0 ${
+                  !panelOpen
+                    ? 'lg:grid-cols-1'
+                    : boardRightListOpen
+                      ? 'lg:grid-cols-[310px_1fr]'
+                      : 'lg:grid-cols-[356px_1fr]'
+                }`
         }
       >
         <section
@@ -1155,10 +1223,10 @@ export default function App() {
             activeTab === 'home'
               ? 'hidden'
               : activeTab === 'solver'
-                ? `order-1 lg:order-2 flex-1 lg:flex-none shrink-0 border-b lg:border-b-0 lg:border-t border-[#e5e7eb] p-0 lg:max-h-[38vh] overflow-y-auto ${
+                ? `mobile-landscape-sidebar order-1 lg:order-2 flex-1 lg:flex-none shrink-0 border-b lg:border-b-0 lg:border-t border-[#e5e7eb] p-0 lg:max-h-[38vh] overflow-y-auto ${
                     !panelOpen ? 'lg:hidden' : ''
                   }`
-                : `order-1 flex-1 lg:flex-none lg:min-h-0 lg:overflow-y-auto lg:border-r border-[#d2d0ce] p-3 ${
+                : `mobile-landscape-sidebar order-1 flex-1 lg:flex-none lg:min-h-0 lg:overflow-y-auto lg:border-r border-[#d2d0ce] p-3 ${
                     !panelOpen ? 'lg:hidden' : ''
                   }`
           }`}
@@ -1189,6 +1257,7 @@ export default function App() {
                 loadSolutionsToBoard(solutions, startIndex, sourceLabel, false)
               }
               onAddCustomProblems={handleAddCustomProblems}
+              userSelectedClass={selectedClass}
             />
           )}
 
@@ -1222,6 +1291,8 @@ export default function App() {
           <div className={activeTab === 'solver' ? '' : 'hidden'}>
             <SolverPanel
               layout="bottom"
+              selectedClass={selectedClass}
+              onOpenClassPicker={() => setClassPickerOpen(true)}
               incomingFiles={incomingSolverFiles}
               onIncomingFilesConsumed={handleConsumeIncomingFiles}
               onSolved={handleSolvedWithHistory}
@@ -1281,10 +1352,10 @@ export default function App() {
             boardFullscreen
               ? 'order-1 min-w-0 relative z-50 bg-white flex flex-col'
               : activeTab === 'home'
-                ? 'order-1 flex-1 min-w-0 lg:min-h-0 lg:overflow-hidden bg-white flex flex-col'
+                ? 'mobile-landscape-board-pane order-1 flex-1 min-w-0 lg:min-h-0 lg:overflow-hidden bg-white flex flex-col'
                 : activeTab === 'solver'
-                  ? 'hidden lg:flex lg:order-1 lg:flex-1 min-w-0 lg:min-h-0 lg:overflow-hidden bg-white flex-col'
-                  : 'hidden lg:flex lg:order-2 min-w-0 lg:min-h-0 lg:overflow-hidden bg-white flex-col'
+                  ? 'mobile-landscape-board-pane hidden lg:flex lg:order-1 lg:flex-1 min-w-0 lg:min-h-0 lg:overflow-hidden bg-white flex-col'
+                  : 'mobile-landscape-board-pane hidden lg:flex lg:order-2 min-w-0 lg:min-h-0 lg:overflow-hidden bg-white flex-col'
           }
           aria-label="Classroom whiteboard"
         >
@@ -1301,6 +1372,9 @@ export default function App() {
             loadingLabel={boardLoadingLabel}
             defaultShowList={boardDefaultShowList}
             defaultStartUnsolved={boardStartUnsolved}
+            selectedClass={selectedClass}
+            landscapeMode={landscapeMode}
+            onToggleLandscape={handleToggleLandscape}
             onSelectProblemIndex={handleSelectProblemIndex}
             onPrevStep={handlePrevStep}
             onNextStep={handleNextStep}
