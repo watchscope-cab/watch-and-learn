@@ -41,10 +41,10 @@ const VALID_TABS = new Set<WorkspaceTab>([
   'home',
   'topics',
   'practice',
-  'book',
   'solver',
   'figures',
   'classroom',
+  'reader',
 ]);
 const VALID_DIFFICULTIES = new Set<DifficultyLevel>([
   'Foundation',

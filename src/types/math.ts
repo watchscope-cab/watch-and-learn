@@ -1,7 +1,7 @@
 export type BoardTheme = 'whiteboard' | 'chalkboard';
 export type BoardPattern = 'plain' | 'grid' | 'lined';
 export type BoardFontSize = 'sm' | 'md' | 'lg';
-export type WorkspaceTab = 'home' | 'topics' | 'practice' | 'book' | 'solver' | 'figures' | 'classroom';
+export type WorkspaceTab = 'home' | 'topics' | 'practice' | 'solver' | 'figures' | 'classroom' | 'reader';
 
 export type GeometryFigureCategory =
   | '2D Shapes'

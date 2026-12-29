@@ -100,3 +100,80 @@ test('solveMathLocally and mathEngine exports group multi-exercise files exercis
   assert.match(docHtml, />Exercise 1\.1</);
   assert.match(docHtml, />Exercise 1\.2</);
 });
+
+test('parseQuestionPartLabel normalizes question and sub-part labels into Q1(a) format', async () => {
+  const { parseQuestionPartLabel } = await import('./exerciseHelpers.ts');
+
+  const p1 = parseQuestionPartLabel('Q1 (a)', 0);
+  assert.equal(p1.parentLabel, 'Q1');
+  assert.equal(p1.partLabel, '(a)');
+  assert.equal(p1.displayLabel, 'Q1(a)');
+  assert.equal(p1.isPart, true);
+
+  const p2 = parseQuestionPartLabel('Question 2. (ii)', 1);
+  assert.equal(p2.parentLabel, 'Q2');
+  assert.equal(p2.partLabel, '(ii)');
+  assert.equal(p2.displayLabel, 'Q2(ii)');
+  assert.equal(p2.isPart, true);
+
+  const p3 = parseQuestionPartLabel('Q3(b)', 2);
+  assert.equal(p3.parentLabel, 'Q3');
+  assert.equal(p3.partLabel, '(b)');
+  assert.equal(p3.displayLabel, 'Q3(b)');
+  assert.equal(p3.isPart, true);
+
+  const p4 = parseQuestionPartLabel('Q4', 3);
+  assert.equal(p4.parentLabel, 'Q4');
+  assert.equal(p4.partLabel, null);
+  assert.equal(p4.displayLabel, 'Q4');
+  assert.equal(p4.isPart, false);
+
+  const p5 = parseQuestionPartLabel('1(c)', 4);
+  assert.equal(p5.parentLabel, 'Q1');
+  assert.equal(p5.partLabel, '(c)');
+  assert.equal(p5.displayLabel, 'Q1(c)');
+  assert.equal(p5.isPart, true);
+
+  const p6 = parseQuestionPartLabel('Example 2', 5);
+  assert.equal(p6.displayLabel, 'Example 2');
+  assert.equal(p6.isPart, false);
+});
+
+test('groupByQuestionParent nests consecutive parts under their parent question in order', async () => {
+  const { groupByQuestionParent } = await import('./exerciseHelpers.ts');
+
+  const items = [
+    { questionNumber: 'Q1 (a)', idx: 0 },
+    { questionNumber: 'Q1 (b)', idx: 1 },
+    { questionNumber: 'Q1 (c)', idx: 2 },
+    { questionNumber: 'Q2', idx: 3 },
+    { questionNumber: 'Q3(i)', idx: 4 },
+    { questionNumber: 'Q3(ii)', idx: 5 },
+    { questionNumber: 'Q4', idx: 6 },
+  ];
+
+  const groups = groupByQuestionParent(items, (i) => i.questionNumber, (i) => i.idx);
+  assert.equal(groups.length, 4);
+
+  assert.equal(groups[0].parentLabel, 'Q1');
+  assert.equal(groups[0].hasParts, true);
+  assert.deepEqual(
+    groups[0].entries.map((e) => e.parsed.displayLabel),
+    ['Q1(a)', 'Q1(b)', 'Q1(c)'],
+  );
+
+  assert.equal(groups[1].parentLabel, 'Q2');
+  assert.equal(groups[1].hasParts, false);
+  assert.equal(groups[1].entries.length, 1);
+
+  assert.equal(groups[2].parentLabel, 'Q3');
+  assert.equal(groups[2].hasParts, true);
+  assert.deepEqual(
+    groups[2].entries.map((e) => e.parsed.displayLabel),
+    ['Q3(i)', 'Q3(ii)'],
+  );
+
+  assert.equal(groups[3].parentLabel, 'Q4');
+  assert.equal(groups[3].hasParts, false);
+});
+

@@ -389,44 +389,6 @@ export function OwnerUsersModal({ open, onClose }: OwnerUsersModalProps) {
                       )}
                     </section>
 
-                    {/* Saved Books (Chapters, Exercises & Questions) */}
-                    <section className="rounded-sm border border-slate-200 bg-white p-3.5 space-y-2.5">
-                      <h4 className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
-                        <BookOpen className="w-3.5 h-3.5 text-[#185abd]" aria-hidden="true" />
-                        <span>Saved Books ({selectedData?.books.length ?? 0})</span>
-                      </h4>
-                      {selectedData && selectedData.books.length > 0 ? (
-                        <ul className="space-y-2">
-                          {selectedData.books.map((bk) => (
-                            <li
-                              key={bk.id}
-                              className="rounded-sm border border-slate-100 bg-[#faf9f8] p-2.5 text-xs space-y-1"
-                            >
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="font-bold text-slate-900 truncate">{bk.title}</span>
-                                <span className="text-[10px] font-semibold text-[#185abd] shrink-0">
-                                  Class {bk.classLevel}
-                                </span>
-                              </div>
-                              <p className="text-[11px] text-slate-600 tabular-nums">
-                                {bk.chapters.length} chapter{bk.chapters.length === 1 ? '' : 's'} ·{' '}
-                                {bk.exercises.length} exercise{bk.exercises.length === 1 ? '' : 's'} ·{' '}
-                                {bk.totalQuestions} question{bk.totalQuestions === 1 ? '' : 's'}
-                              </p>
-                              {bk.chapters.length > 0 && (
-                                <p className="text-[10.5px] text-slate-500 truncate">
-                                  {bk.chapters.slice(0, 4).join(' • ')}
-                                  {bk.chapters.length > 4 ? ' …' : ''}
-                                </p>
-                              )}
-                            </li>
-                          ))}
-                        </ul>
-                      ) : (
-                        <p className="text-xs text-slate-500">No books uploaded yet.</p>
-                      )}
-                    </section>
-
                     {/* Custom Practice Problems */}
                     <section className="rounded-sm border border-slate-200 bg-white p-3.5 space-y-2.5">
                       <h4 className="text-xs font-bold text-slate-900">

@@ -22,6 +22,10 @@ import {
   Minimize2,
   PanelLeft,
   RotateCw,
+  Volume2,
+  VolumeX,
+  Square,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { MathText } from './MathText';
 import { GeometryFigure } from './GeometryFigure';
@@ -34,9 +38,22 @@ import {
   filterQuestionList,
   type QuestionListFilter,
 } from '../utils/mathEngine';
-import { hasExerciseGroups } from '../utils/exerciseHelpers';
+import {
+  groupByQuestionParent,
+  hasExerciseGroups,
+  parseQuestionPartLabel,
+} from '../utils/exerciseHelpers';
 import { resolveDisplayedTopicLabel } from '../utils/curriculumFilters';
 import { remapUnsolvedIndicesAfterDelete } from '../utils/inputQuality';
+import {
+  buildNarrationSegments,
+  formatAnswerForSpeech,
+  formatExplanationForSpeech,
+  formatQuestionForSpeech,
+  formatStepForSpeech,
+  type NarrationSegment,
+} from '../utils/mathSpeech';
+import { useSpeechNarration } from '../hooks/useSpeechNarration';
 import type {
   BoardFontSize,
   BoardPattern,
@@ -72,6 +89,8 @@ interface WhiteboardStageProps {
   onChangePattern: (pattern: BoardPattern) => void;
   onChangeFontSize: (size: BoardFontSize) => void;
   onSolveSingleProblem?: (idx: number, problem: MathSolution) => Promise<boolean>;
+  isSolvingStep?: boolean;
+  exitListSignal?: number;
   onRightListOpenChange?: (open: boolean) => void;
   onFullscreenChange?: (fullscreen: boolean) => void;
   onUnsolvedIndicesChange?: (unsolved: Set<number>) => void;
@@ -105,6 +124,8 @@ export function WhiteboardStage({
   onChangePattern,
   onChangeFontSize,
   onSolveSingleProblem,
+  isSolvingStep = false,
+  exitListSignal = 0,
   onRightListOpenChange,
   onFullscreenChange,
   onUnsolvedIndicesChange,
@@ -128,6 +149,14 @@ export function WhiteboardStage({
   const boardScrollRef = useRef<HTMLDivElement>(null);
   const boardTopRef = useRef<HTMLDivElement>(null);
   const skipNextResetRef = useRef(false);
+  const voicePopoverRef = useRef<HTMLDivElement>(null);
+  const [voiceSettingsOpen, setVoiceSettingsOpen] = useState(false);
+
+  const narration = useSpeechNarration();
+  const prevNarrateRef = useRef<{ sig: string; stepCount: number }>({
+    sig: '',
+    stepCount: 0,
+  });
 
   const focusQuestion = (idx: number, options?: { revealAll?: boolean }) => {
     if (idx < 0 || idx >= problems.length) return;
@@ -183,6 +212,29 @@ export function WhiteboardStage({
     setRightListOpen(Boolean(defaultStartUnsolved && hasUnsolved));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [batchSignature]);
+
+  useEffect(() => {
+    if (exitListSignal > 0) {
+      setShowAllQuestions(false);
+    }
+  }, [exitListSignal]);
+
+  // Keep unsolvedIndices synchronized when a question is solved externally (e.g. Space / Next Step)
+  useEffect(() => {
+    setUnsolvedIndices((prev) => {
+      if (prev.size === 0) return prev;
+      let changed = false;
+      const next = new Set(prev);
+      prev.forEach((idx) => {
+        const p = problems[idx];
+        if (p && p.answer?.trim() && Array.isArray(p.steps) && p.steps.length > 0) {
+          next.delete(idx);
+          changed = true;
+        }
+      });
+      return changed ? next : prev;
+    });
+  }, [problems]);
 
   const prevBatchSigRef = useRef<string>(batchSignature);
 
@@ -276,6 +328,68 @@ export function WhiteboardStage({
       }
     } finally {
       setSolvingIdx(null);
+    }
+  };
+
+  const handleSolveGroup = async (indices: number[]) => {
+    setSolveError(null);
+    if (isAutoPlaying) onToggleAutoPlay();
+    const targetIndices = indices.filter((i) => i >= 0 && i < problems.length);
+    if (targetIndices.length === 0) return;
+
+    // Focus the first unsolved part in the group so the user watches it solve question-wise
+    const firstUnsolved =
+      targetIndices.find(
+        (i) =>
+          unsolvedIndices.has(i) ||
+          !problems[i].answer?.trim() ||
+          !Array.isArray(problems[i].steps) ||
+          problems[i].steps.length === 0,
+      ) ?? targetIndices[0];
+    focusQuestion(firstUnsolved);
+
+    const missing: number[] = [];
+    const revealable: number[] = [];
+    for (const idx of targetIndices) {
+      const p = problems[idx];
+      if (p && p.answer?.trim() && Array.isArray(p.steps) && p.steps.length > 0) {
+        revealable.push(idx);
+      } else {
+        missing.push(idx);
+      }
+    }
+    if (revealable.length > 0) {
+      setUnsolvedIndices((prev) => {
+        const next = new Set(prev);
+        revealable.forEach((i) => next.delete(i));
+        return next;
+      });
+    }
+    if (missing.length > 0 && onSolveSingleProblem) {
+      const failedLabels: string[] = [];
+      setSolvingProgress({ done: 0, total: missing.length });
+      for (let k = 0; k < missing.length; k++) {
+        const idx = missing[k];
+        setSolvingIdx(idx);
+        setSolvingProgress({ done: k + 1, total: missing.length });
+        const ok = await onSolveSingleProblem(idx, problems[idx]);
+        if (ok) {
+          setUnsolvedIndices((prev) => {
+            const next = new Set(prev);
+            next.delete(idx);
+            return next;
+          });
+        } else {
+          failedLabels.push(parseQuestionPartLabel(problems[idx]?.questionNumber, idx).displayLabel);
+        }
+      }
+      setSolvingIdx(null);
+      setSolvingProgress(null);
+      if (failedLabels.length > 0) {
+        setSolveError(
+          `Could not solve ${failedLabels.join(', ')}. Check wording or try again when online.`,
+        );
+      }
     }
   };
 
@@ -397,6 +511,81 @@ export function WhiteboardStage({
   const visibleSteps = current && currentIsSolved ? current.steps.slice(0, visibleStepCount) : [];
   const isComplete = Boolean(current && currentIsSolved && visibleStepCount >= totalSteps);
 
+  // Close voice settings popover on outside click
+  useEffect(() => {
+    if (!voiceSettingsOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (voicePopoverRef.current && !voicePopoverRef.current.contains(e.target as Node)) {
+        setVoiceSettingsOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', onPointerDown);
+    return () => window.removeEventListener('mousedown', onPointerDown);
+  }, [voiceSettingsOpen]);
+
+  // Stop speech when switching questions, clearing board, or entering All view
+  const activeNarrationSig = current
+    ? `${activeProblemIndex}::${current.questionNumber ?? ''}::${current.question}`
+    : '';
+  useEffect(() => {
+    if (showAllQuestions || !current) {
+      narration.stop();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showAllQuestions, activeNarrationSig]);
+
+  // Auto-narrate newly revealed steps (and Final Answer when complete) when Auto Voice is enabled
+  useEffect(() => {
+    const prev = prevNarrateRef.current;
+    prevNarrateRef.current = { sig: activeNarrationSig, stepCount: visibleStepCount };
+
+    if (!narration.supported || !narration.autoNarrate || showAllQuestions || !current || !currentIsSolved) {
+      return;
+    }
+    if (prev.sig !== activeNarrationSig) {
+      // Question changed while Auto Voice is on — keep quiet on step 0 unless user taps Read,
+      // or speak newly revealed step immediately if opened with steps already showing.
+      return;
+    }
+    if (visibleStepCount > prev.stepCount && visibleStepCount > 0) {
+      const stepIdx = visibleStepCount - 1;
+      const step = current.steps[stepIdx];
+      if (!step) return;
+      const segs: NarrationSegment[] = [
+        {
+          id: `step-${stepIdx}`,
+          kind: 'step',
+          stepIndex: stepIdx,
+          text: formatStepForSpeech(step, stepIdx),
+        },
+      ];
+      if (visibleStepCount >= current.steps.length && current.answer?.trim()) {
+        segs.push({
+          id: 'answer',
+          kind: 'answer',
+          text: formatAnswerForSpeech(current),
+        });
+      }
+      narration.speakSequence(segs);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeNarrationSig, visibleStepCount, narration.autoNarrate, currentIsSolved, showAllQuestions]);
+
+  const handleToggleReadBoard = () => {
+    if (!current) return;
+    if (narration.isSpeaking) {
+      narration.stop();
+      return;
+    }
+    const segs = buildNarrationSegments(current, {
+      includeQuestion: true,
+      includeExplanation: true,
+      visibleStepCount: currentIsSolved ? current.steps.length : 0,
+      includeAnswer: Boolean(currentIsSolved && current.answer?.trim()),
+    });
+    narration.speakSequence(segs);
+  };
+
   const themeClass =
     theme === 'chalkboard' ? 'board-theme-chalkboard' : 'board-theme-whiteboard';
   const patternClass =
@@ -476,12 +665,29 @@ export function WhiteboardStage({
             <button
               type="button"
               onClick={onNextStep}
-              disabled={!current || showAllQuestions || !currentIsSolved || isComplete}
-              title="Next step (Space)"
+              disabled={
+                !current ||
+                isSolvingStep ||
+                (currentIsSolved && isComplete && activeProblemIndex >= problems.length - 1)
+              }
+              title="Next step or solve next question (Space)"
               className="px-2.5 py-1.5 sm:py-1 rounded-sm bg-[#107c41] hover:bg-[#0b6a35] text-white text-xs font-semibold inline-flex items-center gap-1 disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap transition-colors"
             >
-              <span>Next Step</span>
-              <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
+              {isSolvingStep ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                  <span>Solving…</span>
+                </>
+              ) : (
+                <>
+                  <span>
+                    {currentIsSolved && isComplete && activeProblemIndex < problems.length - 1
+                      ? 'Next Q'
+                      : 'Next Step'}
+                  </span>
+                  <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
+                </>
+              )}
             </button>
 
             <button
@@ -618,6 +824,155 @@ export function WhiteboardStage({
           </div>
           <span className="word-ribbon-label hidden sm:block">Font</span>
         </div>
+
+        {/* Group 3b: Voice Narration */}
+        <div className="word-ribbon-group shrink-0 relative" ref={voicePopoverRef}>
+          <div className="flex flex-nowrap sm:flex-wrap items-center gap-1">
+            <button
+              type="button"
+              data-testid="voice-read-btn"
+              onClick={handleToggleReadBoard}
+              disabled={!current || showAllQuestions}
+              aria-label={narration.isSpeaking ? 'Stop voice' : 'Voice — speak aloud'}
+              title={narration.isSpeaking ? 'Stop voice narration' : 'Click Voice to speak aloud'}
+              className={`px-2.5 py-1.5 sm:py-1 rounded-sm border text-xs font-bold inline-flex items-center gap-1 disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap transition-colors ${
+                narration.isSpeaking
+                  ? 'bg-rose-600 hover:bg-rose-700 text-white border-rose-700'
+                  : 'bg-[#185abd] hover:bg-[#144a9e] text-white border-[#144a9e]'
+              }`}
+            >
+              {narration.isSpeaking ? (
+                <>
+                  <Square className="w-3 h-3 fill-current" aria-hidden="true" />
+                  <span>Stop</span>
+                </>
+              ) : (
+                <>
+                  <Volume2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Voice</span>
+                </>
+              )}
+            </button>
+
+              {narration.isSpeaking && (
+                <button
+                  type="button"
+                  data-testid="voice-pause-btn"
+                  onClick={narration.isPaused ? narration.resume : narration.pause}
+                  aria-label={narration.isPaused ? 'Resume narration' : 'Pause narration'}
+                  className="px-2 py-1.5 sm:py-1 rounded-sm bg-white hover:bg-[#edebe9] text-[#323130] border border-[#c8c6c4] text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap transition-colors"
+                >
+                  {narration.isPaused ? (
+                    <>
+                      <Play className="w-3 h-3" aria-hidden="true" />
+                      <span>Resume</span>
+                    </>
+                  ) : (
+                    <>
+                      <Pause className="w-3 h-3" aria-hidden="true" />
+                      <span>Pause</span>
+                    </>
+                  )}
+                </button>
+              )}
+
+              <button
+                type="button"
+                data-testid="voice-auto-btn"
+                onClick={() => narration.setAutoNarrate(!narration.autoNarrate)}
+                aria-pressed={narration.autoNarrate}
+                title="Automatically read each new step when revealed"
+                className={`px-2 py-1.5 sm:py-1 rounded-sm border text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap transition-colors ${
+                  narration.autoNarrate
+                    ? 'bg-[#c7e0f4] text-[#0f4799] border-[#185abd]/60'
+                    : 'bg-white hover:bg-[#edebe9] text-[#323130] border-[#c8c6c4]'
+                }`}
+              >
+                {narration.autoNarrate ? (
+                  <Volume2 className="w-3.5 h-3.5" aria-hidden="true" />
+                ) : (
+                  <VolumeX className="w-3.5 h-3.5 opacity-60" aria-hidden="true" />
+                )}
+                <span>Auto</span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="voice-settings-btn"
+                onClick={() => setVoiceSettingsOpen((v) => !v)}
+                aria-expanded={voiceSettingsOpen}
+                aria-label="Voice narration settings"
+                title="Narration speed & voice"
+                className={`px-1.5 py-1.5 sm:py-1 rounded-sm border text-xs font-semibold inline-flex items-center whitespace-nowrap transition-colors ${
+                  voiceSettingsOpen
+                    ? 'bg-[#c7e0f4] text-[#0f4799] border-[#185abd]/60'
+                    : 'bg-white hover:bg-[#edebe9] text-[#323130] border-[#c8c6c4]'
+                }`}
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            </div>
+            <span className="word-ribbon-label hidden sm:block">Voice</span>
+
+            {voiceSettingsOpen && (
+              <div
+                data-testid="voice-settings-popover"
+                className="fixed sm:absolute left-2 right-2 sm:left-auto sm:right-0 top-14 sm:top-full sm:mt-1.5 z-[90] sm:w-64 rounded-md border border-slate-300 bg-white shadow-xl p-3 space-y-2.5 text-xs font-sans text-slate-800"
+              >
+                <div className="flex items-center justify-between border-b border-slate-200 pb-1.5">
+                  <span className="font-bold text-slate-900">Voice Narration</span>
+                  <span className="text-[11px] font-semibold text-[#0f4799] tabular-nums">
+                    {narration.rate}×
+                  </span>
+                </div>
+
+                <div className="space-y-1">
+                  <span className="text-[11px] font-semibold text-slate-600">Speaking Speed</span>
+                  <div className="grid grid-cols-5 gap-1">
+                    {[0.75, 0.9, 1, 1.15, 1.35].map((spd) => (
+                      <button
+                        key={spd}
+                        type="button"
+                        onClick={() => narration.setRate(spd)}
+                        className={`py-1 rounded text-[11px] font-semibold border transition-colors ${
+                          Math.abs(narration.rate - spd) < 0.06
+                            ? 'bg-[#185abd] text-white border-[#185abd]'
+                            : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200'
+                        }`}
+                      >
+                        {spd}×
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {narration.voices.length > 0 && (
+                  <div className="space-y-1">
+                    <label htmlFor="board-voice-select" className="text-[11px] font-semibold text-slate-600 block">
+                      Voice
+                    </label>
+                    <select
+                      id="board-voice-select"
+                      value={narration.voiceURI || ''}
+                      onChange={(e) => narration.setVoiceURI(e.target.value || null)}
+                      className="w-full h-8 px-2 rounded border border-slate-300 bg-white text-[11px] text-slate-800 focus:outline-none focus:border-[#185abd]"
+                    >
+                      <option value="">Auto (English / Urdu)</option>
+                      {narration.voices.map((v) => (
+                        <option key={v.voiceURI} value={v.voiceURI}>
+                          {v.name} ({v.lang})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                <p className="text-[10.5px] text-slate-500 leading-snug">
+                  Turn on <strong>Auto</strong> to speak each step as you press Space or Next Step.
+                </p>
+              </div>
+            )}
+          </div>
 
         {/* Group 4: View & Document */}
         <div className="word-ribbon-group shrink-0">
@@ -769,12 +1124,12 @@ export function WhiteboardStage({
                 )}
               </div>
             ) : !current ? (
-              <div className="flex flex-col items-center justify-center text-center py-20 opacity-70">
+              <div className="flex flex-col items-center justify-center text-center py-20 opacity-75">
                 <BookOpen className="w-12 h-12 mb-3 opacity-50" aria-hidden="true" />
-                <p className="text-xl font-bold">The Whiteboard is Ready</p>
+                <p className="text-xl font-bold">Board is Empty</p>
                 <p className="text-sm font-sans mt-1 max-w-md">
-                  Upload a file or choose a topic on the left to display all questions and parts
-                  numbered cleanly on the board.
+                  Upload any PDF, MS Word file, image, photo, or camera scan — or pick a chapter,
+                  exercise, or topic to begin.
                 </p>
               </div>
             ) : (
@@ -815,11 +1170,13 @@ export function WhiteboardStage({
                       onOpenChange={setQuestionMenuOpen}
                       onSelectQuestion={(idx) => focusQuestion(idx)}
                       onSelectAll={() => setShowAllQuestions(true)}
+                      onSolveGroup={(indices) => void handleSolveGroup(indices)}
+                      onSolveAll={() => void handleSolveAll()}
                     />
                     {problems.length === 1 ? (
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="px-2.5 py-1 rounded-md bg-blue-700 text-white text-xs font-sans font-bold tracking-wide whitespace-nowrap">
-                          {current.questionNumber || 'Q1'}
+                          {parseQuestionPartLabel(current.questionNumber, 0).displayLabel}
                         </span>
                         <span
                           className={`px-2 py-0.5 rounded text-[11px] font-sans font-bold border ${
@@ -976,6 +1333,19 @@ export function WhiteboardStage({
                   )}
                 </div>
 
+                {narration.error && (
+                  <div className="no-print rounded-lg px-3 py-2 bg-amber-50 border border-amber-200 text-amber-900 text-xs font-sans font-medium flex items-center justify-between gap-2">
+                    <span>{narration.error}</span>
+                    <button
+                      type="button"
+                      onClick={narration.clearError}
+                      className="text-[11px] font-bold hover:underline shrink-0"
+                    >
+                      Dismiss
+                    </button>
+                  </div>
+                )}
+
                 {solveError && (
                   <div className="no-print rounded-lg px-3 py-2 bg-rose-50 border border-rose-200 text-rose-800 text-xs font-sans font-medium">
                     {solveError}
@@ -988,6 +1358,26 @@ export function WhiteboardStage({
                       const prevExercise = pos > 0 ? (visibleListItems[pos - 1].problem.exercise || '').trim() : '';
                       const thisExercise = (prob.exercise || '').trim();
                       const showExerciseHeader = Boolean(thisExercise && thisExercise !== prevExercise);
+                      const parsedCur = parseQuestionPartLabel(prob.questionNumber, pIdx);
+                      const prevItem = pos > 0 ? visibleListItems[pos - 1] : null;
+                      const prevParsed = prevItem
+                        ? parseQuestionPartLabel(prevItem.problem.questionNumber, prevItem.index)
+                        : null;
+                      const startsParentGroup =
+                        parsedCur.isPart &&
+                        (showExerciseHeader ||
+                          !prevParsed ||
+                          prevParsed.parentKey !== parsedCur.parentKey);
+                      const parentSiblings = startsParentGroup
+                        ? visibleListItems.filter((it) => {
+                            if ((it.problem.exercise || '').trim() !== thisExercise) return false;
+                            return (
+                              parseQuestionPartLabel(it.problem.questionNumber, it.index)
+                                .parentKey === parsedCur.parentKey
+                            );
+                          })
+                        : [];
+                      const parentSolvedCount = parentSiblings.filter((it) => it.solved).length;
                       return (
                       <div key={`all-q-wrap-${pIdx}`} className="space-y-4">
                         {showExerciseHeader && (
@@ -1003,18 +1393,66 @@ export function WhiteboardStage({
                             <span>{thisExercise}</span>
                           </div>
                         )}
+                        {startsParentGroup && parentSiblings.length > 0 && (
+                          <div
+                            data-testid={`board-parent-header-${parsedCur.parentLabel}`}
+                            className={`px-3 py-1.5 rounded-md font-sans text-xs flex flex-wrap items-center justify-between gap-2 border ${
+                              theme === 'chalkboard'
+                                ? 'bg-white/10 border-white/20 text-white'
+                                : 'bg-slate-100 border-slate-200 text-slate-900'
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const firstTarget =
+                                  parentSiblings.find((it) => !it.solved)?.index ??
+                                  parentSiblings[0].index;
+                                focusQuestion(firstTarget);
+                              }}
+                              title={`Show ${parsedCur.parentLabel} on board`}
+                              className="flex items-center gap-2 text-left hover:opacity-85 transition-opacity"
+                            >
+                              <span className="px-2 py-0.5 rounded bg-slate-800 text-white font-bold">
+                                {parsedCur.parentLabel}
+                              </span>
+                              <span className="font-semibold opacity-80 tabular-nums">
+                                {parentSiblings.length} {parentSiblings.length === 1 ? 'part' : 'parts'} · {parentSolvedCount}/{parentSiblings.length} solved
+                              </span>
+                            </button>
+                            {parentSolvedCount < parentSiblings.length && (
+                              <button
+                                type="button"
+                                disabled={solvingIdx !== null || solvingProgress !== null}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  void handleSolveGroup(parentSiblings.map((it) => it.index));
+                                }}
+                                className="no-print px-2.5 py-1 rounded bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold inline-flex items-center gap-1 disabled:opacity-45 whitespace-nowrap"
+                              >
+                                <Zap className="w-3 h-3" aria-hidden="true" />
+                                <span>Solve {parsedCur.parentLabel}</span>
+                              </button>
+                            )}
+                          </div>
+                        )}
                       <div
                         id={`list-q-${pIdx}`}
-                        className={`scroll-mt-24 pb-6 border-b border-dashed border-current/25 last:border-b-0 last:pb-0 space-y-3 ${solved ? '' : 'print:hidden'}`}
+                        className={`scroll-mt-24 pb-6 border-b border-dashed border-current/25 last:border-b-0 last:pb-0 space-y-3 ${solved ? '' : 'print:hidden'} ${parsedCur.isPart ? 'pl-3 sm:pl-5 border-l-2 border-l-blue-200/80' : ''}`}
                       >
                         <div className="flex flex-wrap items-center justify-start gap-2">
-                          <div className="flex flex-wrap items-baseline gap-2">
+                          <button
+                            type="button"
+                            onClick={() => focusQuestion(pIdx)}
+                            title={`Show ${parsedCur.displayLabel} on board`}
+                            className="flex flex-wrap items-baseline gap-2 text-left hover:opacity-85 transition-opacity cursor-pointer"
+                          >
                             <span
                               className={`px-2.5 py-0.5 rounded-md text-white text-xs font-sans font-bold whitespace-nowrap ${
                                 solved ? 'bg-blue-700' : 'bg-amber-600'
                               }`}
                             >
-                              {prob.questionNumber || `Q${pIdx + 1}`}
+                              {parsedCur.displayLabel}
                             </span>
                             <span className="text-xs font-sans font-semibold opacity-75">
                               {resolveDisplayedTopicLabel(prob.topic, selectedClass)}
@@ -1028,7 +1466,7 @@ export function WhiteboardStage({
                             >
                               {solved ? 'Solved' : 'Unsolved'}
                             </span>
-                          </div>
+                          </button>
                           {solved ? (
                             <button
                               type="button"
@@ -1075,6 +1513,34 @@ export function WhiteboardStage({
                                 : 'bg-[#f3f6fb] border-[#c7d7ef] text-[#201f1e]'
                             }`}
                           >
+                            {narration.supported && (
+                              <div className="no-print flex justify-end">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const key = `all-exp-${pIdx}`;
+                                    if (narration.activeTargetKey === key && narration.isSpeaking) {
+                                      narration.stop();
+                                    } else {
+                                      narration.speakText(formatExplanationForSpeech(prob), key);
+                                    }
+                                  }}
+                                  className="px-2 py-0.5 rounded border border-blue-200 bg-white/90 hover:bg-blue-50 text-[#0f4799] text-[11px] font-semibold inline-flex items-center gap-1"
+                                >
+                                  {narration.activeTargetKey === `all-exp-${pIdx}` && narration.isSpeaking ? (
+                                    <>
+                                      <Square className="w-2.5 h-2.5 fill-current" aria-hidden="true" />
+                                      <span>Stop</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Volume2 className="w-3 h-3" aria-hidden="true" />
+                                      <span>Listen</span>
+                                    </>
+                                  )}
+                                </button>
+                              </div>
+                            )}
                             {prob.definition && (
                               <div className="leading-relaxed">
                                 <span className="font-bold">Definition: </span>
@@ -1095,7 +1561,12 @@ export function WhiteboardStage({
                             )}
                           </div>
                         )}
-                        <div className="flex flex-wrap items-baseline gap-2 leading-loose">
+                        <button
+                          type="button"
+                          onClick={() => focusQuestion(pIdx)}
+                          title={`Open ${parsedCur.displayLabel} on board`}
+                          className="w-full text-left flex flex-wrap items-baseline gap-2 leading-loose rounded px-1 -mx-1 hover:bg-blue-500/5 transition-colors cursor-pointer"
+                        >
                           <span className="font-bold opacity-85">
                             {prob.kind === 'topic' ? 'Easy Example:' : 'Question:'}
                           </span>
@@ -1108,7 +1579,7 @@ export function WhiteboardStage({
                               }
                             />
                           </span>
-                        </div>
+                        </button>
                         {(() => {
                           const fig = inferGeometryDiagram(prob);
                           return fig ? (
@@ -1243,7 +1714,7 @@ export function WhiteboardStage({
                               data-testid="active-question-badge"
                               className="px-2 py-0.5 rounded bg-[#185abd] text-white text-xs font-sans font-bold tracking-wide whitespace-nowrap"
                             >
-                              {current.questionNumber || `Q${activeProblemIndex + 1}`}
+                              {parseQuestionPartLabel(current.questionNumber, activeProblemIndex).displayLabel}
                             </span>
                           )}
                           <div className="text-xs sm:text-sm font-sans font-semibold opacity-75">
@@ -1277,6 +1748,83 @@ export function WhiteboardStage({
                           )
                         )}
                       </div>
+                      {(() => {
+                        const thisExercise = (current.exercise || '').trim();
+                        const indexedSameEx = problems
+                          .map((prob, idx) => ({ prob, idx }))
+                          .filter((e) => (e.prob.exercise || '').trim() === thisExercise);
+                        const activeGroups = groupByQuestionParent(
+                          indexedSameEx,
+                          (e) => e.prob.questionNumber,
+                          (e) => e.idx,
+                        );
+                        const myGroup = activeGroups.find(
+                          (g) =>
+                            g.hasParts &&
+                            g.entries.length > 1 &&
+                            g.entries.some((e) => e.item.idx === activeProblemIndex),
+                        );
+                        if (!myGroup) return null;
+                        const groupIndices = myGroup.entries.map((e) => e.item.idx);
+                        const groupSolved = myGroup.entries.filter(
+                          (e) =>
+                            !unsolvedIndices.has(e.item.idx) &&
+                            Boolean(
+                              e.item.prob.answer?.trim() &&
+                                Array.isArray(e.item.prob.steps) &&
+                                e.item.prob.steps.length > 0,
+                            ),
+                        ).length;
+                        return (
+                          <div
+                            data-testid="active-question-parts-bar"
+                            className={`no-print my-2 px-3 py-1.5 rounded-md border flex flex-wrap items-center gap-1.5 font-sans text-xs ${
+                              theme === 'chalkboard'
+                                ? 'bg-white/10 border-white/20 text-white'
+                                : 'bg-slate-50 border-slate-200 text-slate-800'
+                            }`}
+                          >
+                            <span className="font-bold mr-1">Parts of {myGroup.parentLabel}:</span>
+                            {myGroup.entries.map((entry) => {
+                              const isHere = entry.item.idx === activeProblemIndex;
+                              const pSolved =
+                                !unsolvedIndices.has(entry.item.idx) &&
+                                Boolean(
+                                  entry.item.prob.answer?.trim() &&
+                                    Array.isArray(entry.item.prob.steps) &&
+                                    entry.item.prob.steps.length > 0,
+                                );
+                              return (
+                                <button
+                                  key={`part-sw-${entry.item.idx}`}
+                                  type="button"
+                                  onClick={() => focusQuestion(entry.item.idx)}
+                                  className={`px-2 py-0.5 rounded border text-[11px] font-bold transition-colors whitespace-nowrap ${
+                                    isHere
+                                      ? 'bg-[#185abd] text-white border-[#185abd]'
+                                      : pSolved
+                                        ? 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100'
+                                        : 'bg-white text-slate-800 border-slate-300 hover:bg-blue-50 hover:border-[#185abd]'
+                                  }`}
+                                >
+                                  {entry.parsed.displayLabel}
+                                </button>
+                              );
+                            })}
+                            {groupSolved < myGroup.entries.length && (
+                              <button
+                                type="button"
+                                disabled={solvingIdx !== null || solvingProgress !== null}
+                                onClick={() => void handleSolveGroup(groupIndices)}
+                                className="ml-auto px-2.5 py-0.5 rounded bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold inline-flex items-center gap-1 disabled:opacity-45 whitespace-nowrap"
+                              >
+                                <Zap className="w-3 h-3" aria-hidden="true" />
+                                <span>Solve {myGroup.parentLabel}</span>
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })()}
                       {(current.definition || current.explanation || current.keyFormula) && (
                         <div
                           data-testid="topic-guide-card"
@@ -1284,8 +1832,46 @@ export function WhiteboardStage({
                             theme === 'chalkboard'
                               ? 'bg-white/10 text-slate-100'
                               : 'bg-[#f4f7fc] text-[#201f1e]'
+                          } ${
+                            narration.activeTargetKey === 'explanation' && narration.isSpeaking
+                              ? 'ring-2 ring-[#185abd]/60'
+                              : ''
                           }`}
                         >
+                          {narration.supported && (
+                            <div className="no-print flex justify-end -mt-0.5 -mb-1">
+                              <button
+                                type="button"
+                                data-testid="listen-explanation-btn"
+                                onClick={() => {
+                                  if (narration.activeTargetKey === 'explanation' && narration.isSpeaking) {
+                                    narration.stop();
+                                  } else {
+                                    narration.speakText(formatExplanationForSpeech(current), 'explanation');
+                                  }
+                                }}
+                                className={`px-2 py-0.5 rounded border text-[11px] font-semibold inline-flex items-center gap-1 transition-colors ${
+                                  narration.activeTargetKey === 'explanation' && narration.isSpeaking
+                                    ? 'bg-rose-600 text-white border-rose-700'
+                                    : theme === 'chalkboard'
+                                      ? 'bg-white/15 hover:bg-white/25 text-amber-100 border-white/25'
+                                      : 'bg-white hover:bg-blue-50 text-[#0f4799] border-blue-200'
+                                }`}
+                              >
+                                {narration.activeTargetKey === 'explanation' && narration.isSpeaking ? (
+                                  <>
+                                    <Square className="w-2.5 h-2.5 fill-current" aria-hidden="true" />
+                                    <span>Stop</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Volume2 className="w-3 h-3" aria-hidden="true" />
+                                    <span>Listen</span>
+                                  </>
+                                )}
+                              </button>
+                            </div>
+                          )}
                           {current.definition && (
                             <div className="leading-relaxed">
                               <span
@@ -1328,11 +1914,17 @@ export function WhiteboardStage({
                           )}
                         </div>
                       )}
-                      <div className="flex flex-wrap items-baseline gap-2 leading-loose">
+                      <div
+                        className={`flex flex-wrap items-baseline gap-2 leading-loose rounded px-1 -mx-1 transition-colors ${
+                          narration.activeTargetKey === 'question' && narration.isSpeaking
+                            ? 'ring-2 ring-[#185abd]/50 bg-blue-500/5'
+                            : ''
+                        }`}
+                      >
                         <span className="font-bold opacity-85">
                           {current.kind === 'topic' ? 'Easy Example:' : 'Question:'}
                         </span>
-                        <span className="marker-underline font-math-book font-semibold">
+                        <span className="marker-underline font-math-book font-semibold flex-1 min-w-[200px]">
                           <MathText
                             text={
                               current.kind === 'topic'
@@ -1341,6 +1933,34 @@ export function WhiteboardStage({
                             }
                           />
                         </span>
+                        {narration.supported && (
+                          <button
+                            type="button"
+                            data-testid="listen-question-btn"
+                            onClick={() => {
+                              if (narration.activeTargetKey === 'question' && narration.isSpeaking) {
+                                narration.stop();
+                              } else {
+                                narration.speakText(formatQuestionForSpeech(current), 'question');
+                              }
+                            }}
+                            aria-label="Listen to question"
+                            title="Listen to question"
+                            className={`no-print p-1 rounded border inline-flex items-center justify-center self-center transition-colors shrink-0 ${
+                              narration.activeTargetKey === 'question' && narration.isSpeaking
+                                ? 'bg-rose-600 text-white border-rose-700'
+                                : theme === 'chalkboard'
+                                  ? 'bg-white/10 hover:bg-white/20 text-white border-white/25'
+                                  : 'bg-white/90 hover:bg-blue-50 text-[#0f4799] border-slate-300'
+                            }`}
+                          >
+                            {narration.activeTargetKey === 'question' && narration.isSpeaking ? (
+                              <Square className="w-3 h-3 fill-current" aria-hidden="true" />
+                            ) : (
+                              <Volume2 className="w-3.5 h-3.5" aria-hidden="true" />
+                            )}
+                          </button>
+                        )}
                       </div>
                       {(() => {
                         const fig = inferGeometryDiagram(current);
@@ -1451,12 +2071,15 @@ export function WhiteboardStage({
                           )}
                           {visibleSteps.map((step, idx) => {
                             const isLatest = idx === visibleSteps.length - 1;
+                            const stepKey = `step-${idx}`;
+                            const isStepSpeaking =
+                              narration.activeTargetKey === stepKey && narration.isSpeaking;
                             return (
                               <div
-                                key={`step-${idx}`}
-                                className={`step-row grid grid-cols-1 md:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] gap-2 md:gap-6 items-center py-2 px-2.5 ${
+                                key={stepKey}
+                                className={`step-row grid grid-cols-1 md:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] gap-2 md:gap-6 items-center py-2 px-2.5 transition-shadow ${
                                   isLatest ? 'active-step-highlight' : ''
-                                }`}
+                                } ${isStepSpeaking ? 'ring-2 ring-[#185abd]/65 rounded-md' : ''}`}
                               >
                                 <div className="font-math-book flex items-center gap-2 sm:gap-3 font-semibold break-words leading-loose">
                                   {step.lhs ? (
@@ -1493,11 +2116,41 @@ export function WhiteboardStage({
                                   )}
                                 </div>
 
-                                <div
-                                  className="font-sans text-xs sm:text-sm py-0.5 leading-relaxed opacity-90"
-                                  style={{ color: 'var(--board-note)' }}
-                                >
-                                  <MathText text={step.note} />
+                                <div className="flex items-center justify-between gap-2">
+                                  <div
+                                    className="font-sans text-xs sm:text-sm py-0.5 leading-relaxed opacity-90 flex-1 min-w-0"
+                                    style={{ color: 'var(--board-note)' }}
+                                  >
+                                    <MathText text={step.note} />
+                                  </div>
+                                  {narration.supported && (
+                                    <button
+                                      type="button"
+                                      data-testid={`listen-step-${idx}-btn`}
+                                      onClick={() => {
+                                        if (isStepSpeaking) {
+                                          narration.stop();
+                                        } else {
+                                          narration.speakText(formatStepForSpeech(step, idx), stepKey);
+                                        }
+                                      }}
+                                      aria-label={`Listen to step ${idx + 1}`}
+                                      title={`Listen to step ${idx + 1}`}
+                                      className={`no-print p-1 rounded border inline-flex items-center justify-center shrink-0 transition-colors ${
+                                        isStepSpeaking
+                                          ? 'bg-rose-600 text-white border-rose-700'
+                                          : theme === 'chalkboard'
+                                            ? 'bg-white/10 hover:bg-white/20 text-white border-white/25'
+                                            : 'bg-white/90 hover:bg-blue-50 text-[#0f4799] border-slate-300'
+                                      }`}
+                                    >
+                                      {isStepSpeaking ? (
+                                        <Square className="w-3 h-3 fill-current" aria-hidden="true" />
+                                      ) : (
+                                        <Volume2 className="w-3.5 h-3.5" aria-hidden="true" />
+                                      )}
+                                    </button>
+                                  )}
                                 </div>
                               </div>
                             );
@@ -1505,8 +2158,14 @@ export function WhiteboardStage({
                         </div>
 
                         {isComplete && (
-                          <div className="pt-4" data-testid="final-answer">
-                            <div className="answer-box inline-block px-5 py-3 max-w-full leading-loose">
+                          <div className="pt-4 flex flex-wrap items-center gap-2" data-testid="final-answer">
+                            <div
+                              className={`answer-box inline-block px-5 py-3 max-w-full leading-loose ${
+                                narration.activeTargetKey === 'answer' && narration.isSpeaking
+                                  ? 'ring-2 ring-[#185abd]/65'
+                                  : ''
+                              }`}
+                            >
                               <div className="text-xs font-sans font-semibold opacity-80 mb-0.5">
                                 Final Answer
                               </div>
@@ -1514,6 +2173,40 @@ export function WhiteboardStage({
                                 <MathText text={current.answer} />
                               </div>
                             </div>
+                            {narration.supported && (
+                              <button
+                                type="button"
+                                data-testid="listen-answer-btn"
+                                onClick={() => {
+                                  if (narration.activeTargetKey === 'answer' && narration.isSpeaking) {
+                                    narration.stop();
+                                  } else {
+                                    narration.speakText(formatAnswerForSpeech(current), 'answer');
+                                  }
+                                }}
+                                aria-label="Listen to final answer"
+                                title="Listen to final answer"
+                                className={`no-print px-2.5 py-1.5 rounded border text-xs font-sans font-semibold inline-flex items-center gap-1 transition-colors ${
+                                  narration.activeTargetKey === 'answer' && narration.isSpeaking
+                                    ? 'bg-rose-600 text-white border-rose-700'
+                                    : theme === 'chalkboard'
+                                      ? 'bg-white/10 hover:bg-white/20 text-white border-white/25'
+                                      : 'bg-white hover:bg-blue-50 text-[#0f4799] border-slate-300'
+                                }`}
+                              >
+                                {narration.activeTargetKey === 'answer' && narration.isSpeaking ? (
+                                  <>
+                                    <Square className="w-3 h-3 fill-current" aria-hidden="true" />
+                                    <span>Stop</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Volume2 className="w-3.5 h-3.5" aria-hidden="true" />
+                                    <span>Listen</span>
+                                  </>
+                                )}
+                              </button>
+                            )}
                           </div>
                         )}
                       </>
@@ -1562,6 +2255,7 @@ export function WhiteboardStage({
                 focusQuestion(idx);
                 void handleSolveQuestion(idx);
               }}
+              onSolveGroup={(indices) => void handleSolveGroup(indices)}
               onUnsolveQuestion={(idx) => handleUnsolveQuestion(idx)}
               onDeleteQuestion={onDeleteProblem ? (idx) => handleDeleteQuestion(idx) : undefined}
               onSolveAll={() => void handleSolveAll()}
@@ -1587,7 +2281,7 @@ export function WhiteboardStage({
                 ? 'Ready'
                 : showAllQuestions
                 ? `All ${problems.length} Q`
-                : `Q ${activeProblemIndex + 1}/${problems.length}`}
+                : `${parseQuestionPartLabel(current?.questionNumber, activeProblemIndex).displayLabel} (${activeProblemIndex + 1}/${problems.length})`}
             </span>
             {!isLoading && current && !showAllQuestions && currentIsSolved && totalSteps > 0 && (
               <>
@@ -1608,12 +2302,12 @@ export function WhiteboardStage({
           </div>
 
           <div className="hidden sm:flex flex-wrap items-center gap-1.5">
-            {!isLoading && current && !showAllQuestions && currentIsSolved && totalSteps > 0 && (
+            {!isLoading && current && (
               <>
                 <button
                   type="button"
                   onClick={onPrevStep}
-                  disabled={visibleStepCount <= 0}
+                  disabled={!currentIsSolved || visibleStepCount <= 0 || showAllQuestions}
                   className="px-2 py-0.5 rounded-sm bg-white hover:bg-[#edebe9] text-[#323130] border border-[#c8c6c4] text-[11px] font-semibold inline-flex items-center gap-0.5 disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap transition-colors"
                 >
                   <ChevronUp className="w-3 h-3" aria-hidden="true" />
@@ -1623,12 +2317,54 @@ export function WhiteboardStage({
                 <button
                   type="button"
                   onClick={onNextStep}
-                  disabled={isComplete}
-                  title="Next step (Space)"
+                  disabled={
+                    isSolvingStep ||
+                    (currentIsSolved && isComplete && activeProblemIndex >= problems.length - 1)
+                  }
+                  title="Next step or solve next question (Space)"
                   className="px-2 py-0.5 rounded-sm bg-[#107c41] hover:bg-[#0b6a35] text-white text-[11px] font-semibold inline-flex items-center gap-0.5 disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap transition-colors"
                 >
-                  <span>Next Step</span>
-                  <ChevronDown className="w-3 h-3" aria-hidden="true" />
+                  {isSolvingStep ? (
+                    <>
+                      <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
+                      <span>Solving…</span>
+                    </>
+                  ) : (
+                    <>
+                      <span>
+                        {currentIsSolved && isComplete && activeProblemIndex < problems.length - 1
+                          ? 'Next Q'
+                          : 'Next Step'}
+                      </span>
+                      <ChevronDown className="w-3 h-3" aria-hidden="true" />
+                    </>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  data-testid="bottom-voice-btn"
+                  onClick={handleToggleReadBoard}
+                  disabled={showAllQuestions}
+                  aria-label={narration.isSpeaking ? 'Stop voice' : 'Voice — speak aloud'}
+                  title={narration.isSpeaking ? 'Stop voice' : 'Click Voice to speak aloud'}
+                  className={`px-2 py-0.5 rounded-sm border text-[11px] font-bold inline-flex items-center gap-1 disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap transition-colors ${
+                    narration.isSpeaking
+                      ? 'bg-rose-600 hover:bg-rose-700 text-white border-rose-700'
+                      : 'bg-[#185abd] hover:bg-[#144a9e] text-white border-[#144a9e]'
+                  }`}
+                >
+                  {narration.isSpeaking ? (
+                    <>
+                      <Square className="w-2.5 h-2.5 fill-current" aria-hidden="true" />
+                      <span>Stop</span>
+                    </>
+                  ) : (
+                    <>
+                      <Volume2 className="w-3 h-3" aria-hidden="true" />
+                      <span>Voice</span>
+                    </>
+                  )}
                 </button>
 
                 {problems.length > 1 && activeProblemIndex < problems.length - 1 && (
@@ -1648,6 +2384,31 @@ export function WhiteboardStage({
         </div>
 
         <div className="flex items-center justify-end gap-2 shrink-0">
+          {!isLoading && current && !showAllQuestions && (
+            <button
+              type="button"
+              data-testid="mobile-voice-btn"
+              onClick={handleToggleReadBoard}
+              aria-label={narration.isSpeaking ? 'Stop voice' : 'Voice — speak aloud'}
+              className={`sm:hidden px-2 py-1 rounded-sm border text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap transition-colors ${
+                narration.isSpeaking
+                  ? 'bg-rose-600 hover:bg-rose-700 text-white border-rose-700'
+                  : 'bg-[#185abd] hover:bg-[#144a9e] text-white border-[#144a9e]'
+              }`}
+            >
+              {narration.isSpeaking ? (
+                <>
+                  <Square className="w-2.5 h-2.5 fill-current" aria-hidden="true" />
+                  <span>Stop</span>
+                </>
+              ) : (
+                <>
+                  <Volume2 className="w-3 h-3" aria-hidden="true" />
+                  <span>Voice</span>
+                </>
+              )}
+            </button>
+          )}
           {!isLoading && current && !showAllQuestions && problems.length > 1 && activeProblemIndex < problems.length - 1 && (
             <button
               type="button"

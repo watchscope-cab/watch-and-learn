@@ -139,7 +139,7 @@ service cloud.firestore {
         && data.fontSize is string
         && data.fontSize in ['sm', 'md', 'lg']
         && data.activeTab is string
-        && data.activeTab in ['home', 'topics', 'practice', 'book', 'solver', 'figures', 'classroom']
+        && data.activeTab in ['home', 'topics', 'practice', 'book', 'solver', 'figures', 'classroom', 'reader']
         && data.selectedClass is int
         && data.selectedClass >= 0
         && data.selectedClass <= 12

@@ -521,7 +521,7 @@ export function SolverPanel({
 
       onStartUpload(uploadLabel);
 
-      // Instant 0ms offline solve when all uploaded clean text/DOCX/PDF questions are locally solvable
+      // Instant 0ms offline solve + batched hybrid solve for multi-question text/DOCX/PDF uploads
       if (mergedText && newMediaItems.length === 0) {
         const solvedGroups: Array<{ fileName: string; problems: MathSolution[] }> = [];
         let allLocallySolved = true;
@@ -543,6 +543,16 @@ export function SolverPanel({
             type: 'success',
             text: `Showing ${uploadLabel}: solved all ${mergedSolved.length} ${mergedSolved.length === 1 ? 'question' : 'questions & parts'} ${timing}!${warnings.length ? ` (${warnings[0]})` : ''}`,
           });
+          return;
+        }
+        // If there are multiple questions in clean text/DOCX/PDF, solve locally + batch unresolved in chunks of 6
+        const strippedUpload = mergedText.replace(/^---\s+.+?\s+---\s*$/gm, '').trim();
+        const parsedUpload = partitionLocalSolveList(strippedUpload || mergedText, selectedClassLabel);
+        if (
+          parsedUpload.items.length >= 2 &&
+          (typeof navigator === 'undefined' || navigator.onLine !== false)
+        ) {
+          await handleSolveGivenList(strippedUpload || mergedText, uploadLabel, true);
           return;
         }
       }
@@ -1464,8 +1474,12 @@ export function SolverPanel({
     });
   };
 
-  const handleSolveGivenList = async () => {
-    const clean = query.replace(/^---\s+.+?\s+---\s*$/gm, '').trim();
+  const handleSolveGivenList = async (
+    overrideText?: string,
+    overrideLabel?: string,
+    overrideReplaceHistory?: boolean,
+  ) => {
+    const clean = (overrideText ?? query).replace(/^---\s+.+?\s+---\s*$/gm, '').trim();
     if (!clean) {
       setBanner({
         type: 'error',
@@ -1501,20 +1515,22 @@ export function SolverPanel({
       }
     }
 
-    const outputLabel = extractedFromFile
-      ? `Extracted Questions (${items.length})`
-      : `Solved Output (${items.length})`;
-    const shouldReplaceHistory = extractedFromFile;
+    const outputLabel =
+      overrideLabel ||
+      (extractedFromFile
+        ? `Extracted Questions (${items.length})`
+        : `Solved Output (${items.length})`);
+    const shouldReplaceHistory = overrideReplaceHistory ?? extractedFromFile;
 
     if (unresolvedIndices.length === 0) {
       onSolved(items, outputLabel, {
         replaceHistory: shouldReplaceHistory,
         sourceLabel: outputLabel,
-        showAllOnBoard: true,
+        showAllOnBoard: false,
       });
       setBanner({
         type: 'success',
-        text: `Solved all ${solvedCount} of ${items.length} ${items.length === 1 ? 'question' : 'questions'} — view steps on the whiteboard and list on the left.`,
+        text: `Solved all ${solvedCount} of ${items.length} ${items.length === 1 ? 'question' : 'questions'} — press Space or Next Step to walk through each step!`,
       });
       return;
     }
@@ -1537,86 +1553,105 @@ export function SolverPanel({
 
     activeAbortRef.current?.abort();
     const runId = ++activeRunIdRef.current;
-    const controller = new AbortController();
-    activeAbortRef.current = controller;
-    const timeoutId = window.setTimeout(() => controller.abort(), 30000);
+    const BATCH_SIZE = 6;
+    const batches: number[][] = [];
+    for (let i = 0; i < unresolvedIndices.length; i += BATCH_SIZE) {
+      batches.push(unresolvedIndices.slice(i, i + BATCH_SIZE));
+    }
 
     setLoading(true);
-    setBanner({
-      type: 'info',
-      text:
-        solvedCount > 0
-          ? `Solved ${solvedCount} offline; solving remaining ${unresolvedIndices.length}...`
-          : `Solving all ${items.length} questions...`,
-    });
+    let workingItems = items;
+    let lastErrorMsg: string | null = null;
+    let anyApiSuccess = false;
 
     try {
-      const promptLines = unresolvedIndices
-        .map((idx, pos) => `${pos + 1}. ${items[idx].question}`)
-        .join('\n');
-      const res = await fetch('/api/solve', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: controller.signal,
-        body: JSON.stringify({ query: promptLines, attachments: [] }),
-      });
-      const data = (await res.json()) as {
-        problems?: MathSolution[];
-        error?: string;
-      };
-      if (runId !== activeRunIdRef.current) return;
-      if (!res.ok || !Array.isArray(data.problems) || data.problems.length === 0) {
-        throw new Error(data.error || 'Could not solve remaining questions.');
+      for (let bIdx = 0; bIdx < batches.length; bIdx++) {
+        if (runId !== activeRunIdRef.current) return;
+        const batchIndices = batches[bIdx];
+        const doneSoFar = bIdx * BATCH_SIZE;
+        setBanner({
+          type: 'info',
+          text:
+            batches.length > 1
+              ? `Solving questions ${doneSoFar + 1}–${doneSoFar + batchIndices.length} of ${unresolvedIndices.length} (batch ${bIdx + 1}/${batches.length})…`
+              : solvedCount > 0
+                ? `Solved ${solvedCount} offline; solving remaining ${unresolvedIndices.length}…`
+                : `Solving all ${items.length} questions step by step…`,
+        });
+
+        const controller = new AbortController();
+        activeAbortRef.current = controller;
+        const timeoutId = window.setTimeout(() => controller.abort(), 50000);
+        try {
+          const promptLines = batchIndices
+            .map((idx, pos) => `${pos + 1}. ${workingItems[idx].question}`)
+            .join('\n');
+          const res = await fetch('/api/solve', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal: controller.signal,
+            body: JSON.stringify({ query: promptLines, attachments: [] }),
+          });
+          const data = (await res.json()) as {
+            problems?: MathSolution[];
+            error?: string;
+          };
+          if (runId !== activeRunIdRef.current) return;
+          if (!res.ok || !Array.isArray(data.problems) || data.problems.length === 0) {
+            throw new Error(data.error || 'Could not solve this batch of questions.');
+          }
+
+          const { merged } = mergeSolvedOverrides(
+            workingItems,
+            batchIndices,
+            data.problems,
+          );
+          batchIndices.forEach((targetIdx, pos) => {
+            const solvedItem = data.problems?.[pos];
+            if (solvedItem && solvedItem.answer?.trim() && solvedItem.steps?.length > 0) {
+              saveCachedSolution(workingItems[targetIdx].question, [solvedItem]);
+            }
+          });
+          workingItems = merged;
+          anyApiSuccess = true;
+        } catch (batchErr) {
+          if (runId !== activeRunIdRef.current) return;
+          lastErrorMsg = isNetworkOfflineError(batchErr)
+            ? 'No internet connection. Connect to internet for multi-step word problems.'
+            : batchErr instanceof Error
+              ? batchErr.message
+              : 'Some questions could not be solved right now.';
+        } finally {
+          window.clearTimeout(timeoutId);
+        }
       }
 
-      const { merged, stillUnsolvedCount } = mergeSolvedOverrides(
-        items,
-        unresolvedIndices,
-        data.problems,
-      );
-      unresolvedIndices.forEach((targetIdx, pos) => {
-        const solvedItem = data.problems?.[pos];
-        if (solvedItem && solvedItem.answer?.trim() && solvedItem.steps?.length > 0) {
-          saveCachedSolution(items[targetIdx].question, [solvedItem]);
-        }
-      });
-      const totalSolved = merged.length - stillUnsolvedCount;
-      onSolved(merged, outputLabel, {
-        replaceHistory: shouldReplaceHistory,
-        sourceLabel: outputLabel,
-        showAllOnBoard: true,
-      });
-      setBanner({
-        type: totalSolved > 0 ? 'success' : 'error',
-        text:
-          stillUnsolvedCount === 0
-            ? `Solved all ${totalSolved} of ${merged.length} questions — view steps on the whiteboard and list on the left.`
-            : `Solved ${totalSolved} of ${merged.length} questions. ${stillUnsolvedCount} kept as Unsolved on the left list.`,
-      });
-    } catch (err) {
-      if (runId !== activeRunIdRef.current) return;
-      // Preserve every question that DID solve offline instead of losing the whole list
-      if (solvedCount > 0) {
-        onSolved(items, outputLabel, {
+      const stillUnsolvedCount = workingItems.filter(
+        (p) => !p.answer?.trim() || !Array.isArray(p.steps) || p.steps.length === 0,
+      ).length;
+      const totalSolved = workingItems.length - stillUnsolvedCount;
+
+      if (totalSolved > 0 || anyApiSuccess) {
+        onSolved(workingItems, outputLabel, {
           replaceHistory: shouldReplaceHistory,
           sourceLabel: outputLabel,
+          showAllOnBoard: false,
         });
         setBanner({
           type: 'success',
-          text: `Solved ${solvedCount} of ${items.length} questions offline. ${unresolvedIndices.length} kept as Unsolved on the left list.`,
+          text:
+            stillUnsolvedCount === 0
+              ? `Read & solved all ${totalSolved} of ${workingItems.length} questions — press Space or Next Step for step-by-step solving!`
+              : `Solved ${totalSolved} of ${workingItems.length} questions. ${stillUnsolvedCount} kept as Unsolved on the Question List.${lastErrorMsg ? ` (${lastErrorMsg})` : ''}`,
         });
       } else {
+        onUploadFailed();
         setBanner({
           type: 'error',
-          text: isNetworkOfflineError(err)
-            ? 'No internet connection. Connect to internet for multi-step word problems, or enter equations/fractions/BODMAS/geometry to solve offline.'
-            : err instanceof Error
-              ? err.message
-              : 'Could not solve the given questions right now.',
+          text: lastErrorMsg || 'Could not solve the given questions right now.',
         });
       }
     } finally {
-      window.clearTimeout(timeoutId);
       if (runId === activeRunIdRef.current) {
         activeAbortRef.current = null;
         setLoading(false);

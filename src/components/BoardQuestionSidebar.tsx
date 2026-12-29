@@ -11,7 +11,11 @@ import {
   Zap,
 } from 'lucide-react';
 import { MathText } from './MathText';
-import { groupByExercise, hasExerciseGroups } from '../utils/exerciseHelpers';
+import {
+  groupByExercise,
+  groupByQuestionParent,
+  hasExerciseGroups,
+} from '../utils/exerciseHelpers';
 import { resolveDisplayedTopicLabel } from '../utils/curriculumFilters';
 import type { QuestionListFilter, QuestionListItem } from '../utils/mathEngine';
 
@@ -32,6 +36,7 @@ interface BoardQuestionSidebarProps {
   onChangeFilter: (filter: QuestionListFilter) => void;
   onSelectQuestion: (idx: number) => void;
   onSolveQuestion: (idx: number) => void;
+  onSolveGroup?: (indices: number[]) => void;
   onUnsolveQuestion: (idx: number) => void;
   onDeleteQuestion?: (idx: number) => void;
   onSolveAll: () => void;
@@ -58,6 +63,7 @@ export function BoardQuestionSidebar({
   onChangeFilter,
   onSelectQuestion,
   onSolveQuestion,
+  onSolveGroup,
   onUnsolveQuestion,
   onDeleteQuestion,
   onSolveAll,
@@ -150,14 +156,18 @@ export function BoardQuestionSidebar({
         ) : (
           (() => {
             const groupedMode = hasExerciseGroups(items.map((it) => it.problem));
-            const renderRow = ({ index, problem: prob, solved }: QuestionListItem) => {
+            const renderRow = (
+              { index, problem: prob, solved }: QuestionListItem,
+              displayLabel: string,
+              isNestedPart = false,
+            ) => {
               const isActive = !showAllQuestions && index === activeProblemIndex;
-              const label = prob.questionNumber || `Q${index + 1}`;
+              const label = displayLabel;
               return (
                 <div
                   key={`side-q-${index}`}
                   data-testid={`sidebar-q-${index}`}
-                  className={`p-2.5 transition-colors space-y-1.5 ${
+                  className={`${isNestedPart ? 'p-2 pl-2.5' : 'p-2.5'} transition-colors space-y-1.5 ${
                     isActive
                       ? 'bg-blue-50/80 border-l-4 border-l-blue-700'
                       : 'hover:bg-slate-50 border-l-4 border-l-transparent'
@@ -258,8 +268,72 @@ export function BoardQuestionSidebar({
               );
             };
 
+            const renderParentGroups = (entries: QuestionListItem[], scopeKey: string) => {
+              const pGroups = groupByQuestionParent(
+                entries,
+                (entry) => entry.problem.questionNumber,
+                (entry) => entry.index,
+              );
+              return pGroups.map((pg) => {
+                if (!pg.hasParts) {
+                  const only = pg.entries[0];
+                  return renderRow(only.item, only.parsed.displayLabel, false);
+                }
+                const groupIndices = pg.entries.map((e) => e.item.index);
+                const groupSolved = pg.entries.filter((e) => e.item.solved).length;
+                const allGroupSolved = groupSolved === pg.entries.length;
+                return (
+                  <div
+                    key={`${scopeKey}-${pg.key}`}
+                    data-testid={`sidebar-parent-group-${pg.parentLabel}`}
+                    className="bg-slate-50/40"
+                  >
+                    <div className="px-2.5 py-1.5 bg-slate-100/90 border-y border-slate-200/80 flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const jumpIdx =
+                            pg.entries.find((e) => !e.item.solved)?.item.index ??
+                            groupIndices[0];
+                          onSelectQuestion(jumpIdx);
+                        }}
+                        title={`Show ${pg.parentLabel} on board`}
+                        className="flex items-center gap-1.5 min-w-0 flex-1 text-left hover:opacity-85 transition-opacity"
+                      >
+                        <span className="px-1.5 py-0.5 rounded bg-slate-800 text-white text-[10px] font-bold shrink-0">
+                          {pg.parentLabel}
+                        </span>
+                        <span className="text-[10px] font-semibold text-slate-600 tabular-nums truncate">
+                          {pg.entries.length} parts · {groupSolved}/{pg.entries.length} solved
+                        </span>
+                      </button>
+                      {onSolveGroup && !allGroupSolved && (
+                        <button
+                          type="button"
+                          disabled={solvingIdx !== null || solvingProgress !== null}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onSolveGroup(groupIndices);
+                          }}
+                          className="px-2 py-0.5 rounded bg-emerald-700 hover:bg-emerald-800 text-white text-[10px] font-bold inline-flex items-center gap-1 disabled:opacity-45 whitespace-nowrap shrink-0"
+                        >
+                          <Zap className="w-2.5 h-2.5" aria-hidden="true" />
+                          <span>Solve {pg.parentLabel}</span>
+                        </button>
+                      )}
+                    </div>
+                    <div className="ml-2.5 border-l-2 border-blue-200 divide-y divide-slate-100 bg-white">
+                      {pg.entries.map((e) =>
+                        renderRow(e.item, e.parsed.displayLabel, true),
+                      )}
+                    </div>
+                  </div>
+                );
+              });
+            };
+
             if (!groupedMode) {
-              return items.map((entry) => renderRow(entry));
+              return renderParentGroups(items, 'all');
             }
             const groups = groupByExercise(items, (entry) => entry.problem.exercise);
             return groups.map((group) => (
@@ -274,11 +348,16 @@ export function BoardQuestionSidebar({
                       <span className="truncate">{group.exercise}</span>
                     </span>
                     <span className="text-[10px] font-semibold text-blue-700/80 tabular-nums shrink-0">
-                      {group.entries.length} Q
+                      {groupByQuestionParent(
+                        group.entries,
+                        (e) => e.problem.questionNumber,
+                        (e) => e.index,
+                      ).length}{' '}
+                      Q
                     </span>
                   </div>
                 )}
-                {group.entries.map((entry) => renderRow(entry))}
+                {renderParentGroups(group.entries, group.key)}
               </div>
             ));
           })()

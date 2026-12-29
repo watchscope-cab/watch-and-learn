@@ -265,7 +265,7 @@ async function callWithFastFallback<T>(
 ): Promise<T> {
   const liteThinking: 'minimal' | 'low' = preferLowThinkingForLite ? 'low' : 'minimal';
   const liteOpts: InteractionRequestOptions = {
-    timeout: preferLowThinkingForLite ? 20000 : 15000,
+    timeout: preferLowThinkingForLite ? 40000 : 20000,
     maxRetries: 0,
   };
 
@@ -305,7 +305,7 @@ async function callWithFastFallback<T>(
   // Secondary fallback: gemini-4-hydrogen with strict timeout & cooldown circuit breaker on 429
   try {
     return await run('gemini-4-hydrogen', 'low', {
-      timeout: preferLowThinkingForLite ? 24000 : 18000,
+      timeout: preferLowThinkingForLite ? 50000 : 25000,
       maxRetries: 0,
     });
   } catch (hydroErr) {
@@ -728,7 +728,19 @@ RULES:
           throw new Error('The solver returned an empty response.');
         }
 
-        const parsed = JSON.parse(raw) as { problems?: unknown[] };
+        const stripped = raw
+          .replace(/^```(?:json)?\s*/i, '')
+          .replace(/\s*```$/i, '')
+          .trim();
+        let jsonText = stripped;
+        if (!jsonText.startsWith('{')) {
+          const firstBrace = jsonText.indexOf('{');
+          const lastBrace = jsonText.lastIndexOf('}');
+          if (firstBrace >= 0 && lastBrace > firstBrace) {
+            jsonText = jsonText.slice(firstBrace, lastBrace + 1);
+          }
+        }
+        const parsed = JSON.parse(jsonText) as { problems?: unknown[] };
         if (!Array.isArray(parsed.problems) || parsed.problems.length === 0) {
           throw new Error('No solution steps were generated.');
         }
@@ -898,6 +910,335 @@ Each problem must have:
       res.json({ problems: parsed.problems });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Unable to generate practice set.';
+      res.status(502).json({ error: message });
+    }
+  });
+
+  // Server-side MS Word (.docx / legacy .doc) extraction fallback
+  app.post('/api/book-reader/parse-doc', async (req, res) => {
+    try {
+      const { base64, fileName } = req.body as { base64?: string; fileName?: string };
+      if (!base64 || typeof base64 !== 'string') {
+        res.status(400).json({ error: 'Word document data is required.' });
+        return;
+      }
+      const buffer = Buffer.from(base64, 'base64');
+      let text = '';
+      try {
+        const result = await mammoth.extractRawText({ buffer });
+        text = (result.value || '').trim();
+      } catch {
+        // Legacy binary .doc fallback: extract readable ASCII/Latin-1 AND UTF-16LE runs (supports Urdu/Unicode)
+        const latin = buffer.toString('latin1');
+        const asciiRuns = latin.match(/[A-Za-z0-9][A-Za-z0-9 \t.,:;?!()[\]{}+\-*/=^_'"%<>]{5,}/g) || [];
+        const filteredAscii = asciiRuns
+          .map((s) => s.replace(/[ \t]{2,}/g, ' ').trim())
+          .filter((s) => /[A-Za-z]{2,}/.test(s) && !/^WordDocument|Microsoft|Normal\.dotm|Root Entry|SummaryInformation/i.test(s));
+
+        const utf16 = buffer.toString('utf16le');
+        const unicodeRuns =
+          utf16.match(/[\u0600-\u06FF\u0750-\u077F][\u0600-\u06FF\u0750-\u077F0-9 \t.,:;?!()+\-*/=]{4,}/g) || [];
+        const filteredUnicode = unicodeRuns.map((s) => s.replace(/[ \t]{2,}/g, ' ').trim()).filter(Boolean);
+
+        text = [...filteredAscii, ...filteredUnicode].join('\n').trim();
+      }
+      if (!text) {
+        res.status(422).json({ error: `No readable text found in ${fileName || 'this Word document'}.` });
+        return;
+      }
+      res.json({ text });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Could not read Word document.';
+      res.status(500).json({ error: message });
+    }
+  });
+
+  const BOOK_READER_SCHEMA = {
+    type: 'object',
+    properties: {
+      bookName: { type: 'string' },
+      subject: { type: 'string' },
+      classLevel: { type: 'integer' },
+      warnings: {
+        type: 'array',
+        items: { type: 'string' },
+      },
+      chapters: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            chapterNumber: { type: 'string' },
+            title: { type: 'string' },
+            pageRange: { type: 'string' },
+            examples: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  label: { type: 'string' },
+                  statement: { type: 'string' },
+                  solution: { type: 'string' },
+                  answer: { type: 'string' },
+                  pageRef: { type: 'integer' },
+                  diagramNote: { type: 'string' },
+                  unclear: { type: 'boolean' },
+                },
+                required: ['label', 'statement'],
+              },
+            },
+            exercises: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  title: { type: 'string' },
+                  number: { type: 'string' },
+                  pageRef: { type: 'integer' },
+                  questions: {
+                    type: 'array',
+                    items: {
+                      type: 'object',
+                      properties: {
+                        number: { type: 'string' },
+                        type: {
+                          type: 'string',
+                          enum: [
+                            'exercise',
+                            'mcq',
+                            'fill_blank',
+                            'true_false',
+                            'short',
+                            'long',
+                            'word_problem',
+                            'numerical',
+                            'practical',
+                          ],
+                        },
+                        statement: { type: 'string' },
+                        parts: {
+                          type: 'array',
+                          items: {
+                            type: 'object',
+                            properties: {
+                              label: { type: 'string' },
+                              text: { type: 'string' },
+                              unclear: { type: 'boolean' },
+                            },
+                            required: ['label', 'text'],
+                          },
+                        },
+                        options: {
+                          type: 'array',
+                          items: { type: 'string' },
+                        },
+                        answer: { type: 'string' },
+                        pageRef: { type: 'integer' },
+                        diagramNote: { type: 'string' },
+                        unclear: { type: 'boolean' },
+                      },
+                      required: ['number', 'type', 'statement', 'parts'],
+                    },
+                  },
+                },
+                required: ['title', 'number', 'questions'],
+              },
+            },
+          },
+          required: ['chapterNumber', 'title', 'examples', 'exercises'],
+        },
+      },
+    },
+    required: ['bookName', 'subject', 'classLevel', 'chapters'],
+  };
+
+  const BOOK_READER_SYSTEM_INSTRUCTION = `You are an expert AI Educational Book Reader & Exercise Extractor specialized in Pakistan curriculum textbooks (Class 1 to Class 12) in both English and Urdu.
+
+TASK: Read the provided textbook text or scanned/photographed page images and extract ONLY:
+1. Solved Examples, Worked Examples, and Practice Examples (into chapters[].examples)
+2. Exercises & ALL Exercise Questions (into chapters[].exercises) including:
+   - Sub-questions / parts (a), (b), (c), (d), (i), (ii), etc. KEPT TOGETHER inside their parent question's "parts" array
+   - Multiple-choice questions (MCQs) with type "mcq" and choices inside "options"
+   - Fill in the blanks with type "fill_blank"
+   - True/False questions with type "true_false"
+   - Short questions with type "short"
+   - Long / detailed questions with type "long"
+   - Word problems with type "word_problem"
+   - Numerical problems with type "numerical"
+   - Practical exercises with type "practical"
+
+STRICT ACCURACY RULES:
+- Do NOT include general textbook prose, chapter introductions, summaries, objectives, notes, or activities unless they are a solved example or an exercise question.
+- Preserve exact question numbering (e.g. "Question 1", "Question 2"), sub-part labels ("(a)", "(b)", "(i)"), equations, scientific notation, mathematical symbols (use clean Unicode like ×, ÷, ±, ≤, ≥, ≠, √, ², ³, π, θ rather than raw LaTeX), and original wording.
+- Keep all parts of a question together under its parent question. Do NOT merge separate questions. Do NOT invent imaginary questions.
+- Support both English and Urdu text faithfully without translating Urdu into English or vice versa.
+- If a question has a diagram, figure, graph, or table, describe it briefly in "diagramNote".
+- Keep accurate "pageRef" integers using [[PAGE:N]] markers or visible page numbers.
+- NEVER silently omit unreadable or blurry content: mark it with unclear: true and write "[Text unclear – check original page]" in its text.
+- Detect accurate bookName, subject (e.g. Mathematics, Physics, Chemistry, Biology, General Science, Computer Science, English, Urdu, Islamiat, Pakistan Studies), and classLevel (1–12).`;
+
+  // AI Educational Book Reader & Exercise Extractor (supports text chunks AND multimodal page images/scanned PDFs)
+  app.post('/api/book-reader/extract', async (req, res) => {
+    try {
+      const {
+        textChunk,
+        files,
+        fileName,
+        classHint,
+        subjectHint,
+      } = req.body as {
+        textChunk?: string;
+        files?: Array<{ base64?: string; mimeType?: string; fileName?: string; pageNumber?: number }>;
+        fileName?: string;
+        classHint?: number;
+        subjectHint?: string;
+      };
+
+      const validFiles = Array.isArray(files)
+        ? files.filter(
+            (f): f is { base64: string; mimeType: string; fileName?: string; pageNumber?: number } =>
+              Boolean(f && typeof f.base64 === 'string' && f.base64.length > 0 && typeof f.mimeType === 'string'),
+          )
+        : [];
+      const cleanText = typeof textChunk === 'string' ? textChunk.trim() : '';
+
+      if (!cleanText && validFiles.length === 0) {
+        res.status(400).json({ error: 'Please provide textbook text or page images to extract.' });
+        return;
+      }
+
+      const ai = getGeminiClient();
+      const inputBlocks: Array<Record<string, unknown>> = [];
+
+      const hintLines = [
+        fileName ? `Source file: ${fileName}` : '',
+        classHint && classHint >= 1 && classHint <= 12 ? `Selected class hint: Class ${classHint}` : '',
+        subjectHint ? `Subject hint: ${subjectHint}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      for (const f of validFiles.slice(0, 8)) {
+        const mime = f.mimeType.startsWith('image/') || f.mimeType === 'application/pdf'
+          ? f.mimeType
+          : 'image/jpeg';
+        inputBlocks.push({
+          type: mime === 'application/pdf' ? 'document' : 'image',
+          mime_type: mime,
+          data: f.base64,
+        });
+        if (f.pageNumber) {
+          inputBlocks.push({
+            type: 'text',
+            text: `The file/image above corresponds to page ${f.pageNumber} (${f.fileName || fileName || 'uploaded page'}).`,
+          });
+        }
+      }
+
+      inputBlocks.push({
+        type: 'text',
+        text: [
+          hintLines,
+          'Extract ALL chapters, solved/worked/practice examples, exercises, questions, sub-parts, MCQs, fill in the blanks, true/false, short/long/word/numerical/practical questions in original order with page references.',
+          cleanText ? `\nTEXTBOOK CONTENT:\n${cleanText}` : '',
+        ]
+          .filter(Boolean)
+          .join('\n'),
+      });
+
+      const runExtract = async (
+        model: SupportedModel,
+        thinkingLevel: 'minimal' | 'low',
+        timeout: number,
+      ) => {
+        const interaction = await ai.interactions.create(
+          {
+            model,
+            system_instruction: BOOK_READER_SYSTEM_INSTRUCTION,
+            input: inputBlocks as never,
+            generation_config: { thinking_level: thinkingLevel },
+            store: false,
+            response_format: {
+              type: 'text',
+              mime_type: 'application/json',
+              schema: BOOK_READER_SCHEMA,
+            },
+          },
+          { timeout, maxRetries: 1 },
+        );
+        const raw = interaction.output_text?.trim();
+        if (!raw) {
+          throw new Error('The AI extractor returned an empty response.');
+        }
+        const stripped = raw
+          .replace(/^```(?:json)?\s*/i, '')
+          .replace(/\s*```$/i, '')
+          .trim();
+        let jsonText = stripped;
+        if (!jsonText.startsWith('{')) {
+          const firstBrace = jsonText.indexOf('{');
+          const lastBrace = jsonText.lastIndexOf('}');
+          if (firstBrace >= 0 && lastBrace > firstBrace) {
+            jsonText = jsonText.slice(firstBrace, lastBrace + 1);
+          }
+        }
+        return JSON.parse(jsonText) as {
+          bookName?: string;
+          subject?: string;
+          classLevel?: number;
+          warnings?: string[];
+          chapters?: unknown[];
+        };
+      };
+
+      let parsed: {
+        bookName?: string;
+        subject?: string;
+        classLevel?: number;
+        warnings?: string[];
+        chapters?: unknown[];
+      };
+
+      try {
+        parsed = await runExtract('gemini-3.5-flash-lite', 'low', 45000);
+      } catch (liteErr) {
+        const msg = liteErr instanceof Error ? liteErr.message : String(liteErr);
+        if (Date.now() < hydrogenCooldownUntil) {
+          throw liteErr;
+        }
+        try {
+          parsed = await runExtract('gemini-4-hydrogen', 'low', 55000);
+        } catch (hydroErr) {
+          const hydroMsg = hydroErr instanceof Error ? hydroErr.message : String(hydroErr);
+          if (isQuotaError(hydroMsg)) {
+            hydrogenCooldownUntil = Date.now() + 15 * 60 * 1000;
+          }
+          throw new Error(
+            isQuotaError(msg) || isQuotaError(hydroMsg)
+              ? 'API quota reached right now. Please try again shortly.'
+              : isHighDemandError(msg) || isHighDemandError(hydroMsg)
+                ? 'The AI book extractor is briefly busy. Please try again in a moment.'
+                : hydroMsg || msg,
+          );
+        }
+      }
+
+      res.json({
+        bookName: typeof parsed.bookName === 'string' ? parsed.bookName.trim() : fileName || 'Textbook',
+        subject: typeof parsed.subject === 'string' ? parsed.subject.trim() : subjectHint || 'Mathematics',
+        classLevel:
+          typeof parsed.classLevel === 'number' && parsed.classLevel >= 1 && parsed.classLevel <= 12
+            ? Math.floor(parsed.classLevel)
+            : classHint && classHint >= 1 && classHint <= 12
+              ? classHint
+              : 9,
+        warnings: Array.isArray(parsed.warnings)
+          ? parsed.warnings.filter((w): w is string => typeof w === 'string' && w.trim().length > 0)
+          : [],
+        chapters: Array.isArray(parsed.chapters) ? parsed.chapters : [],
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Failed to extract educational book content.';
       res.status(502).json({ error: message });
     }
   });

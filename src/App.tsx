@@ -5,7 +5,6 @@ import type {
   BoardFontSize,
   BoardPattern,
   BoardTheme,
-  ExtractedBookRecord,
   MathSolution,
   PracticeProblem,
   SolverHistoryEntry,
@@ -14,11 +13,13 @@ import type {
 import { TopBar } from './components/TopBar';
 import { TopicExplorerPanel } from './components/TopicExplorerPanel';
 import { PracticePanel } from './components/PracticePanel';
-import { BookLibraryPanel } from './components/BookLibraryPanel';
 import { SolverPanel } from './components/SolverPanel';
 import { GeometryFiguresPanel } from './components/GeometryFiguresPanel';
 import { ClassroomPanel } from './components/ClassroomPanel';
+import { BookReaderPanel } from './components/BookReaderPanel';
 import { WhiteboardStage } from './components/WhiteboardStage';
+import type { ExtractedReaderBook } from './types/bookReader';
+import { normalizeReaderChapters } from './utils/bookReaderHelpers';
 import { ExportModal } from './components/ExportModal';
 import { InstallAppModal } from './components/InstallAppModal';
 import { AuthModal, type AuthModalMode } from './components/AuthModal';
@@ -49,15 +50,11 @@ import {
 import {
   clearAllSolverHistoryCloud,
   deleteSolverHistoryItemCloud,
-  deleteUserBookCloud,
-  loadUserBooksCloud,
   loadUserCloudData,
   saveCustomProblemsCloud,
   saveSolverHistoryItem,
-  saveUserBookCloud,
   saveUserWorkspaceState,
 } from './utils/userDataService';
-import { normalizeBookHierarchy } from './utils/bookExtractor';
 import { ensureQuestionNumbers } from './utils/mathEngine';
 import { solveSingleMathLocally } from './utils/localMathSolver';
 import { prewarmOfflineOcrAssets } from './utils/offlineOcr';
@@ -74,7 +71,25 @@ const STORAGE_PREFS_KEY = 'mathboard_board_prefs_v1';
 const STORAGE_CUSTOM_PROBLEMS_KEY = 'mathboard_custom_problems_v1';
 const STORAGE_HISTORY_KEY = 'mathboard_solver_history_v1';
 const STORAGE_CLASS_KEY = 'mathboard_selected_class_v1';
-const STORAGE_BOOKS_KEY = 'mathboard_books_v1';
+const STORAGE_READER_BOOKS_KEY = 'digimbs_book_reader_v1';
+
+function loadSavedReaderBooks(): ExtractedReaderBook[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_READER_BOOKS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return (parsed as ExtractedReaderBook[])
+      .filter((b) => b && typeof b === 'object')
+      .map((b, idx) => ({
+        ...b,
+        id: typeof b.id === 'string' && b.id.trim() ? b.id : `reader_saved_${idx + 1}`,
+        chapters: normalizeReaderChapters(Array.isArray(b.chapters) ? b.chapters : []),
+      }));
+  } catch {
+    return [];
+  }
+}
 
 function loadSelectedClass(): number {
   try {
@@ -82,17 +97,6 @@ function loadSelectedClass(): number {
     return Number.isFinite(raw) && raw >= 1 && raw <= 12 ? Math.floor(raw) : 0;
   } catch {
     return 0;
-  }
-}
-
-function loadSavedBooks(): ExtractedBookRecord[] {
-  try {
-    const raw = localStorage.getItem(STORAGE_BOOKS_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as ExtractedBookRecord[]) : [];
-  } catch {
-    return [];
   }
 }
 
@@ -164,17 +168,8 @@ export default function App() {
   const initialTopic =
     (initialSession && MATH_TOPICS.find((t) => t.id === initialSession.selectedTopicId)) ||
     defaultTopic;
-  const initialProblems =
-    initialSession && initialSession.boardProblems.length > 0
-      ? initialSession.boardProblems
-      : initialTopic.workedExamples.map((ex, i) => ({
-          ...ex,
-          questionNumber: ex.questionNumber || `Example ${i + 1}`,
-        }));
-  const initialIdx =
-    initialSession && initialSession.boardProblems.length > 0
-      ? Math.min(initialSession.activeProblemIndex, initialProblems.length - 1)
-      : 0;
+  const initialProblems: MathSolution[] = [];
+  const initialIdx = 0;
   const initialStepCount = 0;
 
   const [activeTab, setActiveTab] = useState<WorkspaceTab>(
@@ -182,21 +177,19 @@ export default function App() {
   );
   const [selectedClass, setSelectedClass] = useState<number>(loadSelectedClass);
   const [classPickerOpen, setClassPickerOpen] = useState<boolean>(false);
-  const [books, setBooks] = useState<ExtractedBookRecord[]>(loadSavedBooks);
   const [selectedTopicId, setSelectedTopicId] = useState<string>(initialTopic.id);
   const [completedProblemIds, setCompletedProblemIds] = useState<string[]>(loadCompletedIds);
   const [customProblemsByTopic, setCustomProblemsByTopic] = useState<
     Record<string, PracticeProblem[]>
   >(loadCustomProblems);
   const [solverHistory, setSolverHistory] = useState<SolverHistoryEntry[]>(loadSolverHistory);
+  const [readerBooks, setReaderBooks] = useState<ExtractedReaderBook[]>(loadSavedReaderBooks);
 
   const [boardProblems, setBoardProblems] = useState<MathSolution[]>(initialProblems);
   const [activeProblemIndex, setActiveProblemIndex] = useState<number>(initialIdx);
   const [visibleStepCount, setVisibleStepCount] = useState<number>(initialStepCount);
   const [isAutoPlaying, setIsAutoPlaying] = useState<boolean>(false);
-  const [boardSourceLabel, setBoardSourceLabel] = useState<string | null>(
-    initialSession?.boardSourceLabel ?? null,
-  );
+  const [boardSourceLabel, setBoardSourceLabel] = useState<string | null>(null);
   const [isBoardLoading, setIsBoardLoading] = useState<boolean>(false);
   const [boardLoadingLabel, setBoardLoadingLabel] = useState<string | null>(null);
   const [boardDefaultShowList, setBoardDefaultShowList] = useState<boolean>(false);
@@ -210,6 +203,9 @@ export default function App() {
   const landscapeEnteredFullscreenRef = useRef<boolean>(false);
   const [boardUnsolvedIndices, setBoardUnsolvedIndices] = useState<Set<number>>(new Set());
   const [panelOpen, setPanelOpen] = useState<boolean>(true);
+  const [isSolvingStep, setIsSolvingStep] = useState<boolean>(false);
+  const [exitListSignal, setExitListSignal] = useState<number>(0);
+  const solvingStepRef = useRef<boolean>(false);
 
   useEffect(() => {
     const syncOrientation = () => {
@@ -287,7 +283,6 @@ export default function App() {
     boardStartUnsolved,
     solverHistory,
     customProblemsByTopic,
-    books,
   });
 
   localSnapshotRef.current = {
@@ -304,14 +299,9 @@ export default function App() {
     boardStartUnsolved,
     solverHistory,
     customProblemsByTopic,
-    books,
   };
 
   const resetUserWorkspaceLocal = useCallback(() => {
-    const starterExamples = defaultTopic.workedExamples.map((ex, i) => ({
-      ...ex,
-      questionNumber: ex.questionNumber || `Example ${i + 1}`,
-    }));
     if (autoSaveTimerRef.current !== null) {
       window.clearTimeout(autoSaveTimerRef.current);
       autoSaveTimerRef.current = null;
@@ -322,10 +312,10 @@ export default function App() {
     setUserProfile(null);
     setSelectedClass(0);
     setClassPickerOpen(false);
-    setBooks([]);
     setCompletedProblemIds([]);
     setCustomProblemsByTopic({});
     setSolverHistory([]);
+    setReaderBooks([]);
     setPrefs({ theme: 'whiteboard', pattern: 'lined', fontSize: 'md' });
     setActiveTab('home');
     setSelectedTopicId(defaultTopic.id);
@@ -337,16 +327,16 @@ export default function App() {
     setIsAutoPlaying(false);
     setIsBoardLoading(false);
     setBoardLoadingLabel(null);
-    setBoardProblems(starterExamples);
+    setBoardProblems([]);
     setActiveProblemIndex(0);
     setVisibleStepCount(0);
     try {
       localStorage.removeItem(STORAGE_PROGRESS_KEY);
       localStorage.removeItem(STORAGE_CUSTOM_PROBLEMS_KEY);
       localStorage.removeItem(STORAGE_HISTORY_KEY);
+      localStorage.removeItem(STORAGE_READER_BOOKS_KEY);
       localStorage.removeItem(STORAGE_PREFS_KEY);
       localStorage.removeItem(STORAGE_CLASS_KEY);
-      localStorage.removeItem(STORAGE_BOOKS_KEY);
       localStorage.removeItem(STORAGE_BOARD_SESSION_KEY);
     } catch {
       // Ignore storage access errors
@@ -402,13 +392,6 @@ export default function App() {
           const ws = cloud.workspace;
           const restoredTopic =
             MATH_TOPICS.find((t) => t.id === ws.selectedTopicId) || defaultTopic;
-          const restoredProblems = ws.boardProblems;
-          const restoredIdx =
-            restoredProblems.length > 0
-              ? Math.min(Math.max(0, ws.activeProblemIndex), restoredProblems.length - 1)
-              : 0;
-          const maxSteps = restoredProblems[restoredIdx]?.steps.length ?? 0;
-          const restoredStepCount = Math.min(Math.max(0, ws.visibleStepCount), maxSteps);
 
           setPrefs({
             theme: ws.theme,
@@ -419,12 +402,13 @@ export default function App() {
           setSelectedClass(ws.selectedClass || 0);
           setSelectedTopicId(restoredTopic.id);
           setCompletedProblemIds(ws.completedProblemIds);
-          setBoardProblems(restoredProblems);
-          setActiveProblemIndex(restoredIdx);
-          setVisibleStepCount(restoredStepCount);
-          setBoardSourceLabel(ws.boardSourceLabel || null);
-          setBoardDefaultShowList(ws.boardDefaultShowList);
-          setBoardStartUnsolved(ws.boardStartUnsolved);
+          // Keep the board blank when opening the app fresh
+          setBoardProblems([]);
+          setActiveProblemIndex(0);
+          setVisibleStepCount(0);
+          setBoardSourceLabel(null);
+          setBoardDefaultShowList(false);
+          setBoardStartUnsolved(false);
           setBoardUnsolvedIndices(new Set());
           setIsAutoPlaying(false);
           setSolverHistory(cloud.solverHistory);
@@ -475,28 +459,6 @@ export default function App() {
                 await saveCustomProblemsCloud(uid, topicId, probs);
                 if (cancelled) return;
               }
-            }
-          }
-        }
-
-        // Load saved extracted PDF books for this user and auto-upgrade legacy books to Chapters -> Exercises -> Parts
-        const cloudBooks = await loadUserBooksCloud(uid);
-        if (!cancelled && cloudBooks !== null) {
-          if (cloudBooks.length > 0) {
-            const upgradedResults = cloudBooks.map((b) => normalizeBookHierarchy(b));
-            setBooks(upgradedResults.map((r) => r.book));
-            for (const res of upgradedResults) {
-              if (res.upgraded) {
-                await saveUserBookCloud(uid, res.book);
-                if (cancelled) return;
-              }
-            }
-          } else if (localSnapshotRef.current.books.length > 0) {
-            const upgradedLocal = localSnapshotRef.current.books.map((b) => normalizeBookHierarchy(b).book);
-            setBooks(upgradedLocal);
-            for (const localBook of upgradedLocal) {
-              await saveUserBookCloud(uid, localBook);
-              if (cancelled) return;
             }
           }
         }
@@ -597,14 +559,6 @@ export default function App() {
 
   useEffect(() => {
     try {
-      localStorage.setItem(STORAGE_BOOKS_KEY, JSON.stringify(books));
-    } catch {
-      // Ignore storage quota errors
-    }
-  }, [books]);
-
-  useEffect(() => {
-    try {
       localStorage.setItem(
         STORAGE_PROGRESS_KEY,
         JSON.stringify(completedProblemIds),
@@ -632,6 +586,14 @@ export default function App() {
       // Ignore storage quota issues
     }
   }, [solverHistory]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_READER_BOOKS_KEY, JSON.stringify(readerBooks));
+    } catch {
+      // Ignore storage quota issues
+    }
+  }, [readerBooks]);
 
   useEffect(() => {
     try {
@@ -809,6 +771,8 @@ export default function App() {
       if (local) {
         const merged: MathSolution = {
           ...local,
+          exercise: problem.exercise || local.exercise,
+          topic: problem.topic || local.topic,
           questionNumber: problem.questionNumber || local.questionNumber || `Q${idx + 1}`,
         };
         setBoardProblems((prev) => prev.map((item, i) => (i === idx ? merged : item)));
@@ -819,6 +783,8 @@ export default function App() {
       if (cachedSolved && cachedSolved.answer?.trim() && cachedSolved.steps.length > 0) {
         const merged: MathSolution = {
           ...cachedSolved,
+          exercise: problem.exercise || cachedSolved.exercise,
+          topic: problem.topic || cachedSolved.topic,
           questionNumber: problem.questionNumber || cachedSolved.questionNumber || `Q${idx + 1}`,
         };
         setBoardProblems((prev) => prev.map((item, i) => (i === idx ? merged : item)));
@@ -839,6 +805,8 @@ export default function App() {
         saveCachedSolution(qText, [solved]);
         const merged: MathSolution = {
           ...solved,
+          exercise: problem.exercise || solved.exercise,
+          topic: problem.topic || solved.topic,
           questionNumber: problem.questionNumber || solved.questionNumber || `Q${idx + 1}`,
         };
         setBoardProblems((prev) => prev.map((item, i) => (i === idx ? merged : item)));
@@ -925,15 +893,50 @@ export default function App() {
   };
 
   const handleNextStep = useCallback(() => {
-    if (!activeBoardSolution) return;
-    setVisibleStepCount((prev) => {
-      const next = Math.min(prev + 1, activeBoardSolution.steps.length);
+    if (!activeBoardSolution || solvingStepRef.current) return;
+    setExitListSignal((n) => n + 1);
+
+    // If the active question (or part) is unsolved, solve it first and reveal Step 1
+    if (activeBoardSolution.steps.length === 0) {
+      solvingStepRef.current = true;
+      setIsSolvingStep(true);
+      setIsAutoPlaying(false);
+      void handleSolveSingleProblem(activeProblemIndex, activeBoardSolution)
+        .then((ok) => {
+          if (ok) {
+            setVisibleStepCount(1);
+          }
+        })
+        .finally(() => {
+          solvingStepRef.current = false;
+          setIsSolvingStep(false);
+        });
+      return;
+    }
+
+    // If more steps remain in the active question, reveal the next step
+    if (visibleStepCount < activeBoardSolution.steps.length) {
+      const next = Math.min(visibleStepCount + 1, activeBoardSolution.steps.length);
       if (next >= activeBoardSolution.steps.length) {
         setIsAutoPlaying(false);
       }
-      return next;
-    });
-  }, [activeBoardSolution]);
+      setVisibleStepCount(next);
+      return;
+    }
+
+    // All steps of the current question/part are revealed — advance to the next question/part
+    if (activeProblemIndex < boardProblems.length - 1) {
+      setIsAutoPlaying(false);
+      setActiveProblemIndex((prev) => Math.min(prev + 1, boardProblems.length - 1));
+      setVisibleStepCount(0);
+    }
+  }, [
+    activeBoardSolution,
+    activeProblemIndex,
+    boardProblems.length,
+    visibleStepCount,
+    handleSolveSingleProblem,
+  ]);
 
   const handlePrevStep = useCallback(() => {
     setIsAutoPlaying(false);
@@ -1069,7 +1072,19 @@ export default function App() {
       ) {
         return;
       }
-      if (!authReady || !currentUser || exportOpen || installOpen || authModalOpen || classroomModalOpen) return;
+      if (
+        !authReady ||
+        !currentUser ||
+        activeTab === 'reader' ||
+        exportOpen ||
+        installOpen ||
+        authModalOpen ||
+        classroomModalOpen ||
+        ownerUsersOpen ||
+        classPickerOpen
+      ) {
+        return;
+      }
 
       if (isSpace) {
         e.preventDefault();
@@ -1084,7 +1099,20 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [authReady, currentUser, exportOpen, installOpen, authModalOpen, classroomModalOpen, handleNextStep, handleNextQuestion, handlePrevQuestion]);
+  }, [
+    authReady,
+    currentUser,
+    activeTab,
+    exportOpen,
+    installOpen,
+    authModalOpen,
+    classroomModalOpen,
+    ownerUsersOpen,
+    classPickerOpen,
+    handleNextStep,
+    handleNextQuestion,
+    handlePrevQuestion,
+  ]);
 
   const handleSelectWorkspaceTab = useCallback((tab: WorkspaceTab) => {
     setActiveTab(tab);
@@ -1184,6 +1212,11 @@ export default function App() {
         onOpenClassPicker={() => setClassPickerOpen(true)}
         landscapeMode={landscapeMode}
         onToggleLandscape={handleToggleLandscape}
+        readerBooks={readerBooks}
+        onOpenReaderExerciseOnBoard={(solutions, sourceLabel, showList, initialIndex) => {
+          setActiveTab('home');
+          loadSolutionsToBoard(solutions, initialIndex ?? 0, sourceLabel, Boolean(showList));
+        }}
       />
 
       {landscapeHint && (
@@ -1205,19 +1238,42 @@ export default function App() {
 
       <main
         className={
-          activeTab === 'home'
-            ? 'mobile-landscape-main w-full flex-1 lg:min-h-0 flex flex-col pb-[calc(3.75rem+env(safe-area-inset-bottom))] lg:pb-0'
-            : activeTab === 'solver'
-              ? 'mobile-landscape-main mobile-landscape-main-solver w-full flex-1 lg:min-h-0 flex flex-col pb-[calc(3.75rem+env(safe-area-inset-bottom))] lg:pb-0'
-              : `mobile-landscape-main mobile-landscape-main-split w-full flex-1 lg:min-h-0 grid grid-cols-1 items-stretch pb-[calc(3.75rem+env(safe-area-inset-bottom))] lg:pb-0 ${
-                  !panelOpen
-                    ? 'lg:grid-cols-1'
-                    : boardRightListOpen
-                      ? 'lg:grid-cols-[310px_1fr]'
-                      : 'lg:grid-cols-[356px_1fr]'
-                }`
+          activeTab === 'reader'
+            ? 'mobile-landscape-main w-full flex-1 lg:min-h-0 flex flex-col lg:overflow-hidden pb-[calc(3.75rem+env(safe-area-inset-bottom))] lg:pb-0'
+            : activeTab === 'home'
+              ? 'mobile-landscape-main w-full flex-1 lg:min-h-0 flex flex-col pb-[calc(3.75rem+env(safe-area-inset-bottom))] lg:pb-0'
+              : activeTab === 'solver'
+                ? 'mobile-landscape-main mobile-landscape-main-solver w-full flex-1 lg:min-h-0 flex flex-col pb-[calc(3.75rem+env(safe-area-inset-bottom))] lg:pb-0'
+                : `mobile-landscape-main mobile-landscape-main-split w-full flex-1 lg:min-h-0 grid grid-cols-1 items-stretch pb-[calc(3.75rem+env(safe-area-inset-bottom))] lg:pb-0 ${
+                    !panelOpen
+                      ? 'lg:grid-cols-1'
+                      : boardRightListOpen
+                        ? 'lg:grid-cols-[310px_1fr]'
+                        : 'lg:grid-cols-[356px_1fr]'
+                  }`
         }
       >
+        {activeTab === 'reader' ? (
+          <div className="flex-1 min-h-0 flex flex-col">
+            <BookReaderPanel
+              selectedClass={selectedClass}
+              books={readerBooks}
+              onSaveBook={(book) => {
+                setReaderBooks((prev) =>
+                  [book, ...prev.filter((b) => b.id !== book.id)].slice(0, 15),
+                );
+              }}
+              onDeleteBook={(bookId) => {
+                setReaderBooks((prev) => prev.filter((b) => b.id !== bookId));
+              }}
+              onOpenOnBoard={(solutions, sourceLabel, showList, initialIndex) => {
+                setActiveTab('home');
+                loadSolutionsToBoard(solutions, initialIndex ?? 0, sourceLabel, Boolean(showList));
+              }}
+            />
+          </div>
+        ) : (
+        <>
         <section
           className={`no-print min-w-0 bg-[#faf9f8] ${
             activeTab === 'home'
@@ -1258,33 +1314,6 @@ export default function App() {
               }
               onAddCustomProblems={handleAddCustomProblems}
               userSelectedClass={selectedClass}
-            />
-          )}
-
-          {activeTab === 'book' && (
-            <BookLibraryPanel
-              selectedClass={selectedClass}
-              books={books}
-              onOpenClassPicker={() => setClassPickerOpen(true)}
-              onAddBook={(book) => {
-                setBooks((prev) => [book, ...prev.filter((b) => b.id !== book.id)].slice(0, 20));
-                if (currentUser) {
-                  void saveUserBookCloud(currentUser.uid, book).catch(() => {
-                    // Structured error already logged by handleFirestoreError
-                  });
-                }
-              }}
-              onDeleteBook={(bookId) => {
-                setBooks((prev) => prev.filter((b) => b.id !== bookId));
-                if (currentUser) {
-                  void deleteUserBookCloud(currentUser.uid, bookId).catch(() => {
-                    // Structured error already logged by handleFirestoreError
-                  });
-                }
-              }}
-              onLoadSolutions={(solutions, startIndex = 0, sourceLabel, showList = false) =>
-                loadSolutionsToBoard(solutions, startIndex, sourceLabel, showList)
-              }
             />
           )}
 
@@ -1387,11 +1416,15 @@ export default function App() {
             onChangePattern={(pattern) => setPrefs((p) => ({ ...p, pattern }))}
             onChangeFontSize={(fontSize) => setPrefs((p) => ({ ...p, fontSize }))}
             onSolveSingleProblem={handleSolveSingleProblem}
+            isSolvingStep={isSolvingStep}
+            exitListSignal={exitListSignal}
             onRightListOpenChange={setBoardRightListOpen}
             onFullscreenChange={setBoardFullscreen}
             onUnsolvedIndicesChange={setBoardUnsolvedIndices}
           />
         </section>
+        </>
+        )}
       </main>
 
       <ExportModal
@@ -1440,7 +1473,13 @@ export default function App() {
 
       <MobileBottomNav
         activeTab={activeTab}
-        canNextStep={totalSteps > 0 && visibleStepCount < totalSteps}
+        canNextStep={Boolean(
+          activeBoardSolution &&
+            !isSolvingStep &&
+            (totalSteps === 0 ||
+              visibleStepCount < totalSteps ||
+              activeProblemIndex < boardProblems.length - 1),
+        )}
         onSelectTab={setActiveTab}
         onNextStep={handleNextStep}
       />

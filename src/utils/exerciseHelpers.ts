@@ -129,3 +129,150 @@ export function groupByExercise<T>(
   }
   return groups;
 }
+
+export interface ParsedQuestionLabel {
+  parentKey: string;
+  parentLabel: string;
+  partLabel: string | null;
+  displayLabel: string;
+  isPart: boolean;
+}
+
+export interface QuestionParentGroup<T> {
+  key: string;
+  parentKey: string;
+  parentLabel: string;
+  hasParts: boolean;
+  entries: Array<{ item: T; parsed: ParsedQuestionLabel }>;
+}
+
+/**
+ * Normalizes textbook question and sub-part labels into a compact, consistent form:
+ * - "Q1 (a)", "Q1(a)", "Question 1 (a)", "Q1. (a)", "1(a)" -> parentLabel: "Q1", partLabel: "(a)", displayLabel: "Q1(a)"
+ * - "Q2 (ii)", "Q2(ii)" -> parentLabel: "Q2", partLabel: "(ii)", displayLabel: "Q2(ii)"
+ * - "Q3", "Question 3", "3" -> parentLabel: "Q3", partLabel: null, displayLabel: "Q3"
+ * - "Example 1", "Def 1", "MCQ 1" -> kept cleanly as standalone labels
+ */
+export function parseQuestionPartLabel(
+  rawLabel: string | undefined | null,
+  fallbackIndex = 0,
+): ParsedQuestionLabel {
+  const clean = String(rawLabel ?? '')
+    .trim()
+    .replace(/\s+/g, ' ');
+
+  if (!clean) {
+    const label = `Q${fallbackIndex + 1}`;
+    return {
+      parentKey: label,
+      parentLabel: label,
+      partLabel: null,
+      displayLabel: label,
+      isPart: false,
+    };
+  }
+
+  // Match "Q1 (a)", "Q1(a)", "Question 1.(b)", "Q2 (ii)", "1(a)", "Q1a"
+  const qPartMatch = clean.match(
+    /^(?:Q(?:uestion)?\.?\s*)?(\d+)[.:]?\s*(?:\(\s*([a-z]|[ivx]{1,5}|\d+)\s*\)|([a-h])\s*$)/i,
+  );
+  if (qPartMatch) {
+    const num = qPartMatch[1];
+    const partToken = (qPartMatch[2] || qPartMatch[3] || '').toLowerCase();
+    const parentLabel = `Q${num}`;
+    const partLabel = `(${partToken})`;
+    return {
+      parentKey: parentLabel,
+      parentLabel,
+      partLabel,
+      displayLabel: `${parentLabel}${partLabel}`,
+      isPart: true,
+    };
+  }
+
+  // Match plain "Q1", "Question 1", "Q1."
+  const qOnlyMatch = clean.match(/^(?:Q(?:uestion)?\.?\s*)(\d+)[.:]?$/i);
+  if (qOnlyMatch) {
+    const parentLabel = `Q${qOnlyMatch[1]}`;
+    return {
+      parentKey: parentLabel,
+      parentLabel,
+      partLabel: null,
+      displayLabel: parentLabel,
+      isPart: false,
+    };
+  }
+
+  // Match standalone part like "(a)" or "(ii)"
+  const partOnlyMatch = clean.match(/^\(\s*([a-z]|[ivx]{1,5})\s*\)$/i);
+  if (partOnlyMatch) {
+    const partLabel = `(${partOnlyMatch[1].toLowerCase()})`;
+    const parentLabel = `Q${fallbackIndex + 1}`;
+    return {
+      parentKey: partLabel,
+      parentLabel: partLabel,
+      partLabel,
+      displayLabel: partLabel,
+      isPart: true,
+    };
+  }
+
+  // Match "Example 1 (a)" or "MCQ 1 (b)"
+  const namedPartMatch = clean.match(
+    /^([A-Za-z][A-Za-z\s]*?\s*\d+)[.:]?\s*\(\s*([a-z]|[ivx]{1,5}|\d+)\s*\)$/i,
+  );
+  if (namedPartMatch) {
+    const parentLabel = namedPartMatch[1].trim().replace(/\s+/g, ' ');
+    const partLabel = `(${namedPartMatch[2].toLowerCase()})`;
+    return {
+      parentKey: parentLabel.toLowerCase(),
+      parentLabel,
+      partLabel,
+      displayLabel: `${parentLabel}${partLabel}`,
+      isPart: true,
+    };
+  }
+
+  return {
+    parentKey: clean.toLowerCase(),
+    parentLabel: clean,
+    partLabel: null,
+    displayLabel: clean,
+    isPart: false,
+  };
+}
+
+/**
+ * Groups consecutive items belonging to the same parent question (e.g., Q1(a), Q1(b), Q1(c))
+ * while preserving exact original order. Standalone questions remain single-entry groups.
+ */
+export function groupByQuestionParent<T>(
+  items: ReadonlyArray<T>,
+  getLabel: (item: T) => string | undefined | null,
+  getFallbackIndex: (item: T, pos: number) => number = (_, pos) => pos,
+): QuestionParentGroup<T>[] {
+  const groups: QuestionParentGroup<T>[] = [];
+  for (let pos = 0; pos < items.length; pos++) {
+    const item = items[pos];
+    const parsed = parseQuestionPartLabel(getLabel(item), getFallbackIndex(item, pos));
+    const prev = groups[groups.length - 1];
+    if (
+      prev &&
+      prev.parentKey === parsed.parentKey &&
+      (parsed.isPart || prev.entries.some((e) => e.parsed.isPart))
+    ) {
+      prev.entries.push({ item, parsed });
+      prev.hasParts = true;
+    } else {
+      groups.push({
+        key: `${groups.length}-${parsed.parentKey}`,
+        parentKey: parsed.parentKey,
+        parentLabel: parsed.parentLabel,
+        hasParts: parsed.isPart,
+        entries: [{ item, parsed }],
+      });
+    }
+  }
+  return groups;
+}
+

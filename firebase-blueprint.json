@@ -74,7 +74,7 @@
         "activeTab": {
           "type": "string",
           "description": "Last active workspace tab.",
-          "enum": ["home", "topics", "practice", "book", "solver", "figures", "classroom"]
+          "enum": ["home", "topics", "practice", "book", "solver", "figures", "classroom", "reader"]
         },
         "selectedClass": {
           "type": "integer",

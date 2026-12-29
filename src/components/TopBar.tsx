@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import type { WorkspaceTab } from '../types/math';
+import type { MathSolution, WorkspaceTab } from '../types/math';
+import type { ExtractedReaderBook } from '../types/bookReader';
+import { ChapterExerciseDropdown } from './ChapterExerciseDropdown';
 import {
-  BookOpen,
   Calculator,
   Camera,
   Check,
@@ -57,6 +58,13 @@ interface TopBarProps {
   onOpenClassPicker?: () => void;
   landscapeMode?: boolean;
   onToggleLandscape?: () => void;
+  readerBooks?: ExtractedReaderBook[];
+  onOpenReaderExerciseOnBoard?: (
+    solutions: MathSolution[],
+    sourceLabel: string,
+    showList?: boolean,
+    initialIndex?: number,
+  ) => void;
 }
 
 export function TopBar({
@@ -85,12 +93,14 @@ export function TopBar({
   onOpenClassPicker,
   landscapeMode = false,
   onToggleLandscape,
+  readerBooks = [],
+  onOpenReaderExerciseOnBoard,
 }: TopBarProps) {
   const navItems: { id: WorkspaceTab; label: string }[] = [
     { id: 'home', label: 'Home' },
+    { id: 'reader', label: 'Book Reader' },
     { id: 'topics', label: 'Topics' },
     { id: 'practice', label: 'Practice' },
-    { id: 'book', label: 'My Book' },
     { id: 'figures', label: 'Figures' },
     { id: 'classroom', label: 'Classroom' },
   ];
@@ -286,7 +296,7 @@ export function TopBar({
       {/* Row 1: Classic MS Word Blue Title Bar with Quick Access + Document Title */}
       <div className="mobile-landscape-header-row w-full px-2 h-10 sm:h-9 flex items-center justify-between gap-2 border-b border-white/10">
         <div className="flex items-center gap-1.5 min-w-0">
-          {onTogglePanel && activeTab !== 'home' && (
+          {onTogglePanel && activeTab !== 'home' && activeTab !== 'reader' && (
             <button
               type="button"
               onClick={onTogglePanel}
@@ -489,6 +499,18 @@ export function TopBar({
             </button>
           );
         })}
+
+        {readerBooks.length > 0 && onOpenReaderExerciseOnBoard && (
+          <div className="shrink-0 pl-1">
+            <ChapterExerciseDropdown
+              books={readerBooks}
+              onOpenOnBoard={onOpenReaderExerciseOnBoard}
+              variant="topbar"
+              label="Chapters"
+              testId="topbar-chapter-exercise-dropdown-btn"
+            />
+          </div>
+        )}
       </nav>
 
       {/* Portal-rendered File Dropdown Menu (never clipped on desktop or mobile) */}
@@ -544,22 +566,29 @@ export function TopBar({
             <button
               type="button"
               role="menuitem"
-              data-testid="file-menu-book-btn"
+              data-testid="file-menu-reader-btn"
               onClick={() => {
                 setFileMenuOpen(false);
-                onSelectTab('book');
+                onSelectTab('reader');
               }}
-              className={`w-full px-3 py-2.5 text-left flex items-center gap-3 transition-colors focus-visible:outline-none focus-visible:bg-[#eff6ff] ${
-                activeTab === 'book' ? 'bg-[#eff6ff] hover:bg-[#dbeafe]' : 'hover:bg-[#f3f2f1]'
+              className={`w-full px-3 py-2.5 min-h-[44px] text-left flex items-center gap-3 transition-colors focus-visible:outline-none focus-visible:bg-[#eff6ff] ${
+                activeTab === 'reader'
+                  ? 'bg-[#eff6ff] hover:bg-[#dbeafe]'
+                  : 'hover:bg-[#f3f2f1]'
               }`}
             >
-              <span className="w-8 h-8 rounded-sm bg-amber-50 text-amber-700 inline-flex items-center justify-center shrink-0">
-                <BookOpen className="w-4 h-4" aria-hidden="true" />
+              <span className="w-8 h-8 rounded-sm bg-indigo-50 text-indigo-700 inline-flex items-center justify-center shrink-0">
+                <FileText className="w-4 h-4" aria-hidden="true" />
               </span>
               <span className="min-w-0">
-                <span className="block text-xs font-semibold text-slate-900">My Book (PDF)</span>
+                <span className="flex items-center gap-1.5 text-xs font-semibold text-slate-900">
+                  <span>Book Reader</span>
+                  {activeTab === 'reader' && (
+                    <span className="text-[10px] font-semibold text-[#185abd]">Active</span>
+                  )}
+                </span>
                 <span className="block text-[11px] text-slate-500">
-                  Full book exercises &amp; examples
+                  Extract chapters, examples & exercises
                 </span>
               </span>
             </button>

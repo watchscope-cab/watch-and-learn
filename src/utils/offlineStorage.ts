@@ -78,6 +78,7 @@ const VALID_TABS = new Set<WorkspaceTab>([
   'solver',
   'figures',
   'classroom',
+  'reader',
 ]);
 
 export function normalizeOfflineCacheKey(query: string): string {

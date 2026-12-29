@@ -55,10 +55,10 @@ const VALID_TABS = new Set<WorkspaceTab>([
   'home',
   'topics',
   'practice',
-  'book',
   'solver',
   'figures',
   'classroom',
+  'reader',
 ]);
 
 function readTimestampMs(value: unknown): number {

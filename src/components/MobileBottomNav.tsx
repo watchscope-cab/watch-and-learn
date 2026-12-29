@@ -1,4 +1,4 @@
-import { BookOpen, CheckSquare, GraduationCap, Home, StepForward } from 'lucide-react';
+import { BookOpen, CheckSquare, FileText, Home, StepForward } from 'lucide-react';
 import type { WorkspaceTab } from '../types/math';
 
 interface MobileBottomNavProps {
@@ -16,8 +16,8 @@ export function MobileBottomNav({
 }: MobileBottomNavProps) {
   const tabs: { id: WorkspaceTab; label: string; icon: typeof BookOpen }[] = [
     { id: 'home', label: 'Home', icon: Home },
+    { id: 'reader', label: 'Reader', icon: FileText },
     { id: 'topics', label: 'Topics', icon: BookOpen },
-    { id: 'book', label: 'My Book', icon: GraduationCap },
     { id: 'practice', label: 'Practice', icon: CheckSquare },
   ];
 

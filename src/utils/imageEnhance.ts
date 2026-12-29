@@ -1,217 +1,178 @@
-export interface EnhancedDimensions {
-  width: number;
-  height: number;
-  wasUpscaled: boolean;
-  wasDownscaled: boolean;
-}
+/**
+ * Pure image & text quality utilities for improving low-resolution, dim, blurry,
+ * shadowy, or garbled PDFs, camera scans, photos, and legacy documents before OCR / AI reading.
+ */
 
-export interface EnhancedImageResult {
-  base64: string;
-  mimeType: string;
-  previewUrl: string;
-  width: number;
-  height: number;
-  enhanced: boolean;
-  wasUpscaled: boolean;
-  summaryNote: string;
+/**
+ * Detects whether a PDF page text layer looks garbled/broken (e.g., bad font encoding,
+ * replacement characters, or mostly control/private-use glyphs) so we fall back to visual OCR.
+ */
+export function isGarbledPdfText(text: string): boolean {
+  const clean = (text || '').trim();
+  if (clean.length < 25) return true;
+  let bad = 0;
+  for (let i = 0; i < clean.length; i++) {
+    const code = clean.charCodeAt(i);
+    if (code === 0xfffd || (code >= 0xe000 && code <= 0xf8ff) || (code < 32 && code !== 10 && code !== 13 && code !== 9)) {
+      bad++;
+    }
+  }
+  return bad / clean.length > 0.08;
 }
 
 /**
- * Computes optimal canvas target dimensions for reading low-quality or oversized math photos.
- * - Upscales small/pixelated screenshots (< 1400px longest side) up to 2.5x (capped at 1800px)
- *   so tiny fractions, negative signs, and exponents become easier to distinguish.
- * - Caps giant camera photos (> 2200px longest side) so JSON payloads remain fast and reliable.
+ * Strips basic RTF control words so .rtf Word documents can be read cleanly.
  */
-export function computeEnhancedDimensions(
-  width: number,
-  height: number,
-): EnhancedDimensions {
-  const safeW = Math.max(1, Math.round(width));
-  const safeH = Math.max(1, Math.round(height));
-  const longest = Math.max(safeW, safeH);
-
-  if (longest < 1000) {
-    const scale = Math.min(2, 1280 / longest);
-    return {
-      width: Math.max(1, Math.round(safeW * scale)),
-      height: Math.max(1, Math.round(safeH * scale)),
-      wasUpscaled: scale > 1.05,
-      wasDownscaled: false,
-    };
-  }
-
-  if (longest > 1600) {
-    const scale = 1600 / longest;
-    return {
-      width: Math.max(1, Math.round(safeW * scale)),
-      height: Math.max(1, Math.round(safeH * scale)),
-      wasUpscaled: false,
-      wasDownscaled: true,
-    };
-  }
-
-  return {
-    width: safeW,
-    height: safeH,
-    wasUpscaled: false,
-    wasDownscaled: false,
-  };
-}
-
-function percentileFromHistogram(hist: Uint32Array, total: number, pct: number): number {
-  const target = Math.max(1, Math.min(total, Math.ceil(total * pct)));
-  let acc = 0;
-  for (let i = 0; i < 256; i++) {
-    acc += hist[i];
-    if (acc >= target) return i;
-  }
-  return 255;
+export function stripRtfFormatting(rtf: string): string {
+  if (!rtf || typeof rtf !== 'string') return '';
+  if (!rtf.trimStart().startsWith('{\\rtf')) return rtf;
+  return rtf
+    .replace(/\\par[d]?\b/g, '\n')
+    .replace(/\\line\b/g, '\n')
+    .replace(/\\tab\b/g, '\t')
+    .replace(/\\'([0-9a-fA-F]{2})/g, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)))
+    .replace(/\\u(-?\d+)\??/g, (_, num: string) => {
+      const code = Number(num);
+      return Number.isFinite(code) ? String.fromCharCode(code < 0 ? code + 65536 : code) : '';
+    })
+    .replace(/\\[a-zA-Z]+-?\d* ?/g, '')
+    .replace(/[{}]/g, '')
+    .replace(/\r\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
 }
 
 /**
- * Pure pixel-level enhancement for blurry, dim, shadowed, or low-contrast math photos.
- * 1. Normalizes uneven lighting / shadows on paper via an O(N) 2D integral image.
- * 2. Stretches global black-to-white contrast using 2nd/96th luminance percentiles.
- * 3. Applies a 3x3 unsharp mask to crisp up blurry numbers, fractions, and operators.
+ * Applies percentile-based contrast auto-leveling directly to RGBA pixel data
+ * so dim, low-contrast, yellowed, or shadowy textbook photos become crisp and readable.
+ * Returns true if the image had low contrast and was enhanced.
  */
-export function enhanceLowQualityPixels(
-  rgba: Uint8ClampedArray,
-  width: number,
-  height: number,
-): Uint8ClampedArray {
-  const n = width * height;
-  if (width < 3 || height < 3 || rgba.length < n * 4) {
-    return rgba;
-  }
+export function stretchImageContrastRgba(
+  data: Uint8ClampedArray,
+  lowPercentile = 0.02,
+  highPercentile = 0.98,
+): boolean {
+  const pixelCount = Math.floor(data.length / 4);
+  if (pixelCount < 16) return false;
 
-  const lum = new Float32Array(n);
   const hist = new Uint32Array(256);
+  // Sample up to ~200k pixels evenly for fast mobile execution
+  const step = Math.max(1, Math.floor(pixelCount / 200000));
+  let sampled = 0;
 
-  for (let i = 0; i < n; i++) {
-    const idx = i * 4;
-    const l = 0.299 * rgba[idx] + 0.587 * rgba[idx + 1] + 0.114 * rgba[idx + 2];
-    lum[i] = l;
-    const bin = Math.max(0, Math.min(255, Math.round(l)));
-    hist[bin]++;
+  for (let p = 0; p < pixelCount; p += step) {
+    const i = p * 4;
+    const lum = Math.round(0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]);
+    hist[lum]++;
+    sampled++;
   }
 
-  const p2 = percentileFromHistogram(hist, n, 0.02);
-  const p50 = percentileFromHistogram(hist, n, 0.5);
-  const p96 = percentileFromHistogram(hist, n, 0.96);
-  const dynamicRange = p96 - p2;
+  const lowTarget = Math.max(1, Math.floor(sampled * lowPercentile));
+  const highTarget = Math.max(lowTarget + 1, Math.floor(sampled * highPercentile));
 
-  // Flat uniform frames do not benefit from contrast stretching
-  if (dynamicRange < 8) {
-    return rgba;
-  }
-
-  const isLightPaper = p50 >= 95;
-  const stride = width + 1;
-  const integral = new Float64Array((width + 1) * (height + 1));
-
-  if (isLightPaper) {
-    for (let y = 0; y < height; y++) {
-      let rowSum = 0;
-      const rowOffset = y * width;
-      const intRow = (y + 1) * stride;
-      const prevRow = y * stride;
-      for (let x = 0; x < width; x++) {
-        rowSum += lum[rowOffset + x];
-        integral[intRow + x + 1] = integral[prevRow + x + 1] + rowSum;
-      }
+  let acc = 0;
+  let low = 0;
+  for (let v = 0; v < 256; v++) {
+    acc += hist[v];
+    if (acc >= lowTarget) {
+      low = v;
+      break;
     }
   }
 
-  const radius = Math.max(6, Math.min(48, Math.round(Math.min(width, height) / 14)));
-  const invRange = 255 / Math.max(12, dynamicRange);
-  const contrasted = new Uint8ClampedArray(n * 4);
-
-  for (let y = 0; y < height; y++) {
-    const y0 = Math.max(0, y - radius);
-    const y1 = Math.min(height - 1, y + radius);
-    const rowTop = y0 * stride;
-    const rowBottom = (y1 + 1) * stride;
-
-    for (let x = 0; x < width; x++) {
-      const i = y * width + x;
-      const idx = i * 4;
-      const origL = lum[i];
-
-      let globalL = (origL - p2) * invRange;
-      if (globalL < 0) globalL = 0;
-      if (globalL > 255) globalL = 255;
-
-      let targetL = globalL;
-      if (isLightPaper) {
-        const x0 = Math.max(0, x - radius);
-        const x1 = Math.min(width - 1, x + radius);
-        const area = (x1 - x0 + 1) * (y1 - y0 + 1);
-        const sum =
-          integral[rowBottom + x1 + 1] -
-          integral[rowTop + x1 + 1] -
-          integral[rowBottom + x0] +
-          integral[rowTop + x0];
-        const localMean = Math.max(24, sum / area);
-        const localRatioL = Math.min(255, (origL / localMean) * 224);
-        targetL = 0.52 * localRatioL + 0.48 * globalL;
-      }
-
-      // Gentle S-curve push on dark ink vs light paper
-      const norm = targetL / 255;
-      const boosted =
-        norm < 0.45
-          ? norm * 0.85
-          : norm > 0.72
-            ? Math.min(1, norm * 1.07)
-            : norm;
-      const finalL = Math.max(0, Math.min(255, boosted * 255));
-
-      if (origL < 8) {
-        const delta = finalL - origL;
-        contrasted[idx] = Math.max(0, Math.min(255, rgba[idx] + delta));
-        contrasted[idx + 1] = Math.max(0, Math.min(255, rgba[idx + 1] + delta));
-        contrasted[idx + 2] = Math.max(0, Math.min(255, rgba[idx + 2] + delta));
-      } else {
-        const ratio = finalL / origL;
-        // Blend luminance shift cleanly so pen color hints stay readable
-        contrasted[idx] = Math.max(0, Math.min(255, Math.round(rgba[idx] * ratio)));
-        contrasted[idx + 1] = Math.max(0, Math.min(255, Math.round(rgba[idx + 1] * ratio)));
-        contrasted[idx + 2] = Math.max(0, Math.min(255, Math.round(rgba[idx + 2] * ratio)));
-      }
-      contrasted[idx + 3] = rgba[idx + 3];
+  acc = 0;
+  let high = 255;
+  for (let v = 0; v < 256; v++) {
+    acc += hist[v];
+    if (acc >= highTarget) {
+      high = v;
+      break;
     }
   }
 
-  // 3x3 unsharp mask to sharpen soft focus / JPEG-blurred text edges
-  const sharpened = new Uint8ClampedArray(contrasted);
-  const amount = 0.45;
+  const span = high - low;
+  // Already full-contrast crisp black-on-white image
+  if (span >= 225 && low <= 15 && high >= 240) return false;
+  if (span < 12) return false;
+
+  const scale = 255 / span;
+  for (let i = 0; i < data.length; i += 4) {
+    // Gently push slightly grey backgrounds toward clean white while preserving faint ink
+    const r = (data[i] - low) * scale;
+    const g = (data[i + 1] - low) * scale;
+    const b = (data[i + 2] - low) * scale;
+    data[i] = r < 0 ? 0 : r > 255 ? 255 : Math.round(r);
+    data[i + 1] = g < 0 ? 0 : g > 255 ? 255 : Math.round(g);
+    data[i + 2] = b < 0 ? 0 : b > 255 ? 255 : Math.round(b);
+  }
+  return true;
+}
+
+/**
+ * Applies a gentle 3x3 sharpening pass over RGBA pixels to crispen blurry edges
+ * on low-resolution camera scans and photos without creating heavy noise.
+ */
+export function sharpenImageRgba(
+  data: Uint8ClampedArray,
+  width: number,
+  height: number,
+  amount = 0.45,
+): void {
+  if (width < 3 || height < 3 || amount <= 0) return;
+  const copy = new Uint8ClampedArray(data);
+  const stride = width * 4;
   const centerWeight = 1 + 4 * amount;
 
   for (let y = 1; y < height - 1; y++) {
+    const row = y * stride;
     for (let x = 1; x < width - 1; x++) {
-      const idx = (y * width + x) * 4;
-      const up = ((y - 1) * width + x) * 4;
-      const down = ((y + 1) * width + x) * 4;
-      const left = (y * width + (x - 1)) * 4;
-      const right = (y * width + (x + 1)) * 4;
-
+      const i = row + x * 4;
       for (let c = 0; c < 3; c++) {
         const val =
-          contrasted[idx + c] * centerWeight -
-          (contrasted[up + c] +
-            contrasted[down + c] +
-            contrasted[left + c] +
-            contrasted[right + c]) *
-            amount;
-        sharpened[idx + c] = val < 0 ? 0 : val > 255 ? 255 : Math.round(val);
+          copy[i + c] * centerWeight -
+          amount *
+            (copy[i - 4 + c] + copy[i + 4 + c] + copy[i - stride + c] + copy[i + stride + c]);
+        data[i + c] = val < 0 ? 0 : val > 255 ? 255 : Math.round(val);
       }
     }
   }
-
-  return sharpened;
 }
 
-function loadFileAsImage(file: File): Promise<HTMLImageElement> {
+/**
+ * Enhances a canvas in-place for high-accuracy OCR / multimodal reading of low-quality
+ * PDFs, blurry photos, and shadowy camera scans.
+ */
+export function enhanceCanvasForOcr(canvas: HTMLCanvasElement, aggressive = false): void {
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx || canvas.width < 4 || canvas.height < 4) return;
+  const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  const stretched = stretchImageContrastRgba(imageData.data);
+  if (aggressive || stretched) {
+    sharpenImageRgba(imageData.data, canvas.width, canvas.height, aggressive ? 0.6 : 0.4);
+  }
+  ctx.putImageData(imageData, 0, 0);
+}
+
+export interface PreparedImageAttachment {
+  base64: string;
+  mimeType: string;
+  previewUrl: string | null;
+  summaryNote: string;
+  wasUpscaled: boolean;
+  width: number;
+  height: number;
+}
+
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+    reader.onerror = () => reject(reader.error || new Error('Failed to read image file.'));
+    reader.readAsDataURL(file);
+  });
+}
+
+function loadImageFromFile(file: File): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(file);
     const img = new Image();
@@ -221,77 +182,111 @@ function loadFileAsImage(file: File): Promise<HTMLImageElement> {
     };
     img.onerror = () => {
       URL.revokeObjectURL(url);
-      reject(new Error('Could not decode this image file.'));
+      reject(new Error('Image could not be decoded in browser.'));
     };
     img.src = url;
   });
 }
 
+function guessImageMime(file: File): string {
+  if (file.type && file.type.startsWith('image/')) return file.type;
+  const name = (file.name || '').toLowerCase();
+  if (name.endsWith('.png')) return 'image/png';
+  if (name.endsWith('.webp')) return 'image/webp';
+  if (name.endsWith('.gif')) return 'image/gif';
+  if (name.endsWith('.bmp')) return 'image/bmp';
+  if (name.endsWith('.heic')) return 'image/heic';
+  if (name.endsWith('.heif')) return 'image/heif';
+  if (name.endsWith('.tif') || name.endsWith('.tiff')) return 'image/tiff';
+  if (name.endsWith('.avif')) return 'image/avif';
+  return 'image/jpeg';
+}
+
 /**
- * Browser-side enhancement pipeline for uploaded / photographed / pasted math images.
+ * Prepares any uploaded image, photo, or camera scan for OCR/AI reading.
+ * Upscales low-resolution shots, applies auto-contrast + sharpening when enabled,
+ * and falls back to raw bytes for formats browsers cannot decode directly (e.g., HEIC/TIFF).
  */
 export async function prepareImageAttachment(
   file: File,
   autoEnhance = true,
-): Promise<EnhancedImageResult> {
-  const img = await loadFileAsImage(file);
-  const origW = img.naturalWidth || img.width || 1;
-  const origH = img.naturalHeight || img.height || 1;
+): Promise<PreparedImageAttachment> {
+  try {
+    const img = await loadImageFromFile(file);
+    const srcW = Math.max(1, img.naturalWidth || img.width || 1);
+    const srcH = Math.max(1, img.naturalHeight || img.height || 1);
+    const maxDim = Math.max(srcW, srcH);
 
-  const dims = autoEnhance
-    ? computeEnhancedDimensions(origW, origH)
-    : {
-        width: Math.min(origW, 2400),
-        height: Math.min(origH, Math.round((origH * Math.min(origW, 2400)) / origW)),
-        wasUpscaled: false,
-        wasDownscaled: origW > 2400,
-      };
+    let scale = 1;
+    let wasUpscaled = false;
+    if (maxDim < 1400) {
+      scale = Math.min(2.2, 1600 / maxDim);
+      wasUpscaled = scale > 1.05;
+    } else if (maxDim > 2200) {
+      scale = 2200 / maxDim;
+    }
 
-  const canvas = document.createElement('canvas');
-  canvas.width = dims.width;
-  canvas.height = dims.height;
-  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    const targetW = Math.max(1, Math.round(srcW * scale));
+    const targetH = Math.max(1, Math.round(srcH * scale));
 
-  if (!ctx) {
-    throw new Error('Canvas image processing is unavailable in this browser.');
+    const canvas = document.createElement('canvas');
+    canvas.width = targetW;
+    canvas.height = targetH;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) {
+      throw new Error('Canvas 2D context unavailable.');
+    }
+
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, targetW, targetH);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, 0, 0, targetW, targetH);
+
+    let enhanced = false;
+    if (autoEnhance) {
+      const imageData = ctx.getImageData(0, 0, targetW, targetH);
+      const stretched = stretchImageContrastRgba(imageData.data);
+      if (stretched || wasUpscaled) {
+        sharpenImageRgba(imageData.data, targetW, targetH, wasUpscaled ? 0.55 : 0.4);
+        ctx.putImageData(imageData, 0, 0);
+        enhanced = true;
+      }
+    }
+
+    const mimeType = 'image/jpeg';
+    const dataUrl = canvas.toDataURL(mimeType, 0.92);
+    const base64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
+
+    const tags: string[] = [];
+    if (wasUpscaled) tags.push('upscaled');
+    if (enhanced) tags.push('enhanced');
+    else if (!autoEnhance) tags.push('original');
+    else tags.push('clear');
+    const summaryNote = `${tags.join(' · ')} · ${targetW}×${targetH}`;
+
+    return {
+      base64,
+      mimeType,
+      previewUrl: dataUrl,
+      summaryNote,
+      wasUpscaled,
+      width: targetW,
+      height: targetH,
+    };
+  } catch {
+    const dataUrl = await readFileAsDataUrl(file);
+    const base64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
+    const mimeType = guessImageMime(file);
+    return {
+      base64,
+      mimeType,
+      previewUrl: null,
+      summaryNote: 'raw file · OCR ready',
+      wasUpscaled: false,
+      width: 0,
+      height: 0,
+    };
   }
-
-  // Paint white backing first so transparent PNGs remain clearly readable
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, dims.width, dims.height);
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(img, 0, 0, dims.width, dims.height);
-
-  if (autoEnhance) {
-    const imgData = ctx.getImageData(0, 0, dims.width, dims.height);
-    const cleaned = enhanceLowQualityPixels(imgData.data, dims.width, dims.height);
-    imgData.data.set(cleaned);
-    ctx.putImageData(imgData, 0, 0);
-  }
-
-  // Use crisp PNG only for compact screenshots, fast high-quality JPEG for larger scans/photos
-  const pixelCount = dims.width * dims.height;
-  const outputMime = pixelCount <= 600_000 ? 'image/png' : 'image/jpeg';
-  const dataUrl =
-    outputMime === 'image/png'
-      ? canvas.toDataURL('image/png')
-      : canvas.toDataURL('image/jpeg', 0.86);
-
-  const base64 = dataUrl.slice(dataUrl.indexOf(',') + 1);
-  const notes: string[] = [];
-  if (autoEnhance) notes.push('contrast & sharpness boosted');
-  if (dims.wasUpscaled) notes.push('upscaled for tiny symbols');
-  if (dims.wasDownscaled) notes.push('resized for fast upload');
-
-  return {
-    base64,
-    mimeType: outputMime,
-    previewUrl: dataUrl,
-    width: dims.width,
-    height: dims.height,
-    enhanced: autoEnhance,
-    wasUpscaled: dims.wasUpscaled,
-    summaryNote: notes.length > 0 ? notes.join(', ') : 'original quality preserved',
-  };
 }
+
