@@ -602,6 +602,58 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "OwnerWhatsAppSettings": {
+      "title": "OwnerWhatsAppSettings",
+      "description": "Strictly owner-only WhatsApp share configuration (saved WhatsApp number, share message, and app URL).",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "description": "Verified owner Firebase Auth UID (must match request.auth.uid).",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "whatsappNumber": {
+          "type": "string",
+          "description": "Saved WhatsApp number with country code (optional; empty opens WhatsApp contact picker).",
+          "minLength": 0,
+          "maxLength": 24,
+          "pattern": "^(\\+?[0-9][0-9\\s\\-()]{5,22})?$"
+        },
+        "shareMessage": {
+          "type": "string",
+          "description": "Pre-filled WhatsApp invitation message for sharing the app.",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "shareUrl": {
+          "type": "string",
+          "description": "App share link included in the WhatsApp message.",
+          "minLength": 8,
+          "maxLength": 500,
+          "pattern": "^https?://.+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Firestore server timestamp recorded when created (immutable)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Firestore server timestamp recorded when last updated."
+        }
+      },
+      "required": [
+        "ownerUid",
+        "whatsappNumber",
+        "shareMessage",
+        "shareUrl",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -652,6 +704,12 @@
         "$ref": "#/entities/UserMyDocumentChapter"
       },
       "description": "Strictly owner-only My Documents chapter records saved in bookish style. No other user can read or write."
+    },
+    "/ownerSettings/{settingId}": {
+      "schema": {
+        "$ref": "#/entities/OwnerWhatsAppSettings"
+      },
+      "description": "Strictly owner-only app settings (settingId = 'whatsapp'). Only the verified app owner (uae00751@gmail.com) may read or write."
     }
   }
 }

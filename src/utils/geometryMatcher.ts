@@ -167,10 +167,10 @@ export function inferGeometryDiagram(solution: {
   const combined = `${solution.topic || ''} ${solution.question || ''}`.toLowerCase();
   if (!combined.trim()) return null;
 
-  // Exclude unrelated arithmetic/commercial topics
+  // Exclude unrelated arithmetic, algebra, and commercial topics
   if (
-    /\b(?:age word|simple interest|compound interest|profit|loss|discount|work & time|pipes|cisterns|bodmas|quadratic|fraction|percentage|probability)\b/i.test(
-      solution.topic || '',
+    /\b(?:age word|simple interest|compound interest|profit|loss|discount|work & time|pipes|cisterns|bodmas|quadratic|fraction|percentage|probability|time,\s*clock,\s*calendar|calendar\s*&\s*money|leap year|squares,\s*cubes\s*&\s*roots|square root|cube root|perfect square|perfect cube|square matrix|matrices|determinants|arithmetic\s*&\s*geometric\s*progressions|logarithm|polynomial|factoring|linear equation|inequalit|complex number|permutation|combination|binomial|calculus|derivative|integral|differential equation|data handling|bar graph|pie chart)\b/i.test(
+      `${solution.topic || ''} ${solution.question || ''}`,
     )
   ) {
     return null;
@@ -184,7 +184,7 @@ export function inferGeometryDiagram(solution: {
     { type: 'cylinder', pattern: /\bcylinder\b/i, caption: 'Cylinder' },
     { type: 'cone', pattern: /\bcone\b/i, caption: 'Right circular cone' },
     { type: 'cuboid', pattern: /\b(?:cuboid|rectangular prism|rectangular box|\bbox\b)\b/i, caption: 'Cuboid (rectangular prism)' },
-    { type: 'cube', pattern: /\bcube\b/i, caption: 'Cube' },
+    { type: 'cube', pattern: /\bcube\b(?!\s*(?:root|number|of))/i, caption: 'Cube' },
     { type: 'semicircle', pattern: /\b(?:semicircle|semi-circle|semi circle)\b/i, caption: 'Semicircle' },
     { type: 'sector', pattern: /\b(?:sector|arc length)\b/i, caption: 'Circle sector & arc' },
     { type: 'parallel-transversal', pattern: /\b(?:transversal|parallel lines)\b/i, caption: 'Parallel lines & transversal' },
@@ -206,8 +206,8 @@ export function inferGeometryDiagram(solution: {
     { type: 'hexagon', pattern: /\bhexagon\b/i, caption: 'Regular hexagon' },
     { type: 'circle', pattern: /\b(?:circle|circumference)\b/i, caption: 'Circle' },
     { type: 'rectangle', pattern: /\brectangle\b/i, caption: 'Rectangle' },
-    { type: 'square', pattern: /\bsquare\b(?!\s*root|\s*pyramid)/i, caption: 'Square' },
-    { type: 'clock-angle', pattern: /\b(?:clock|o['’]?clock|minute hand|hour hand)\b/i, caption: 'Clock hands & angle' },
+    { type: 'square', pattern: /\bsquare\b(?!\s*(?:root|pyramid|number|matrix|of|units?))/i, caption: 'Square' },
+    { type: 'clock-angle', pattern: /\b(?:angle.*clock|clock.*angle|o['’]?clock|minute hand|hour hand)\b/i, caption: 'Clock hands & angle' },
     { type: 'compass-rose', pattern: /\b(?:compass|north[- ]?east|north[- ]?west|south[- ]?east|south[- ]?west|clockwise|anticlockwise)\b/i, caption: '8-direction compass turn' },
     { type: 'spoked-wheel', pattern: /\b(?:spokes?|bicycle wheel)\b/i, caption: 'Wheel spokes & equal sectors' },
     { type: 'ruler-segment', pattern: /\b(?:ruler|midpoint|cut off|equal parts.*segment|construct.*line segment|draw.*line segment)\b/i, caption: 'Line segment on ruler scale' },

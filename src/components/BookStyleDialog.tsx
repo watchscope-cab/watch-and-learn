@@ -113,7 +113,7 @@ function StepByStepBox({
       data-testid={testIdPrefix ? `${testIdPrefix}-steps-box` : undefined}
     >
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e3dccd] pb-1.5">
-        <span className="font-sans text-[10px] font-bold uppercase tracking-[0.14em] text-[#0f4799]">
+        <span className="font-sans text-[10px] font-bold uppercase tracking-[0.14em] text-[#0b3a82]">
           Step-by-Step Solution ({clamped}/{total})
         </span>
         <div className="flex items-center gap-1 font-sans">
@@ -189,19 +189,19 @@ function StepByStepBox({
             return (
               <li
                 key={idx}
-                className="flex items-start gap-2 text-[13px] sm:text-[13.5px] leading-[1.6] text-[#1f1c18]"
+                className="flex items-start gap-2 text-[13px] sm:text-[13.5px] leading-[1.6] text-[#0b3a82]"
               >
-                <span className="font-sans text-[10px] font-bold text-[#0f4799] bg-blue-50 border border-blue-200 rounded px-1.5 py-0.5 mt-0.5 shrink-0">
+                <span className="font-sans text-[10px] font-bold text-[#0b3a82] bg-blue-50 border border-blue-200 rounded px-1.5 py-0.5 mt-0.5 shrink-0">
                   {idx + 1}
                 </span>
                 <div className="min-w-0 flex-1 space-y-0.5">
                   {expr && (
-                    <div className="font-medium break-words">
+                    <div className="font-semibold break-words text-[#0b3a82]">
                       <MathText text={formatBookStyleWriting(expr)} />
                     </div>
                   )}
                   {st.note && (
-                    <div className="font-sans text-[11px] text-[#5c5346] italic leading-snug">
+                    <div className="font-sans text-[11px] text-[#1e3a8a] italic leading-snug">
                       {st.note}
                     </div>
                   )}
@@ -213,7 +213,7 @@ function StepByStepBox({
       )}
 
       {allShown && answer && (
-        <div className="pt-1.5 mt-1 border-t border-emerald-200 text-[13px] sm:text-[13.5px] font-semibold text-[#14532d]">
+        <div className="pt-1.5 mt-1 border-t border-blue-200 text-[13px] sm:text-[13.5px] font-bold text-[#0b3a82]">
           Answer: <MathText text={formatBookStyleWriting(answer)} />
         </div>
       )}
@@ -996,11 +996,11 @@ export function BookStyleDialog({
                                       disabled={!onOpenOnBoard}
                                       onClick={() => openQuestionOnBoard(0)}
                                       title={onOpenOnBoard ? `Show ${numLabel} on board` : undefined}
-                                      className={`flex-1 text-left rounded px-1.5 py-1 -mx-1.5 transition-colors text-[13.5px] sm:text-[14.5px] leading-[1.72] text-[#1f1c18] whitespace-pre-line ${
-                                        onOpenOnBoard ? 'hover:bg-blue-50/90 cursor-pointer' : 'cursor-default'
+                                      className={`flex-1 text-left rounded px-1.5 py-1 -mx-1.5 transition-colors text-[13.5px] sm:text-[14.5px] leading-[1.72] text-[#c81e1e] font-semibold whitespace-pre-line ${
+                                        onOpenOnBoard ? 'hover:bg-rose-50/90 cursor-pointer' : 'cursor-default'
                                       }`}
                                     >
-                                      <strong className="font-bold text-[#0f4799] mr-1.5">
+                                      <strong className="font-bold text-[#c81e1e] mr-1.5">
                                         {numLabel}.
                                       </strong>
                                       <MathText text={formatBookStyleWriting(q.statement)} />
@@ -1135,13 +1135,13 @@ export function BookStyleDialog({
                                                     ? `Show ${q.number} ${part.label} on board`
                                                     : undefined
                                                 }
-                                                className={`flex-1 text-left flex items-baseline gap-2 rounded px-1.5 py-0.5 -mx-1.5 transition-colors ${
+                                                className={`flex-1 text-left flex items-baseline gap-2 rounded px-1.5 py-0.5 -mx-1.5 transition-colors text-[#c81e1e] font-semibold ${
                                                   onOpenOnBoard
-                                                    ? 'hover:bg-blue-50/90 cursor-pointer'
+                                                    ? 'hover:bg-rose-50/90 cursor-pointer'
                                                     : 'cursor-default'
                                                 }`}
                                               >
-                                                <strong className="font-bold text-[#1f1c18] shrink-0 min-w-[1.6rem]">
+                                                <strong className="font-bold text-[#c81e1e] shrink-0 min-w-[1.6rem]">
                                                   {part.label}
                                                 </strong>
                                                 <span className="flex-1 whitespace-pre-line">
@@ -1233,7 +1233,7 @@ export function BookStyleDialog({
                                             )}
 
                                             {!pHasSteps && part.answer && (
-                                              <p className="pl-6 text-[12.5px] font-semibold text-[#14532d]">
+                                              <p className="pl-6 text-[12.5px] font-bold text-[#0b3a82]">
                                                 Answer: <MathText text={formatBookStyleWriting(part.answer)} />
                                               </p>
                                             )}
@@ -1250,7 +1250,7 @@ export function BookStyleDialog({
                                   )}
 
                                   {!qHasSteps && q.answer && (
-                                    <p className="pl-6 text-[13px] font-semibold text-[#14532d]">
+                                    <p className="pl-6 text-[13px] font-bold text-[#0b3a82]">
                                       Answer: <MathText text={formatBookStyleWriting(q.answer)} />
                                     </p>
                                   )}

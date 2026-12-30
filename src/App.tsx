@@ -25,7 +25,9 @@ import { InstallAppModal } from './components/InstallAppModal';
 import { AuthModal, type AuthModalMode } from './components/AuthModal';
 import { ClassSelectorModal } from './components/ClassSelectorModal';
 import { OwnerUsersModal } from './components/OwnerUsersModal';
+import { WhatsAppShareModal } from './components/WhatsAppShareModal';
 import { MyDocumentsModal } from './components/MyDocumentsModal';
+import { QuickGuideModal } from './components/QuickGuideModal';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { usePWAInstall } from './hooks/usePWAInstall';
@@ -57,6 +59,7 @@ import {
   saveUserWorkspaceState,
 } from './utils/userDataService';
 import { ensureQuestionNumbers } from './utils/mathEngine';
+import { isValidSelectedClass } from './utils/classSolveGuide';
 import { solveSingleMathLocally } from './utils/localMathSolver';
 import { prewarmOfflineOcrAssets } from './utils/offlineOcr';
 import {
@@ -215,7 +218,20 @@ export default function App() {
   const initialIdx = 0;
   const initialStepCount = 0;
 
-  const [activeTab, setActiveTab] = useState<WorkspaceTab>('home');
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>(() => {
+    if (typeof window === 'undefined') return 'home';
+    const raw = new URLSearchParams(window.location.search).get('tab')?.toLowerCase();
+    const valid: WorkspaceTab[] = [
+      'home',
+      'reader',
+      'topics',
+      'practice',
+      'figures',
+      'classroom',
+      'solver',
+    ];
+    return raw && valid.includes(raw as WorkspaceTab) ? (raw as WorkspaceTab) : 'home';
+  });
   const [selectedClass, setSelectedClass] = useState<number>(0);
   const [classPickerOpen, setClassPickerOpen] = useState<boolean>(false);
   const [selectedTopicId, setSelectedTopicId] = useState<string>(initialTopic.id);
@@ -291,7 +307,11 @@ export default function App() {
   const [authModalOpen, setAuthModalOpen] = useState<boolean>(false);
   const [authModalMode, setAuthModalMode] = useState<AuthModalMode>('signup');
   const [ownerUsersOpen, setOwnerUsersOpen] = useState<boolean>(false);
+  const [ownerWhatsAppOpen, setOwnerWhatsAppOpen] = useState<boolean>(false);
   const [myDocumentsOpen, setMyDocumentsOpen] = useState<boolean>(false);
+  const [quickGuideOpen, setQuickGuideOpen] = useState<boolean>(false);
+  const [isFileDragging, setIsFileDragging] = useState<boolean>(false);
+  const fileDragDepthRef = useRef<number>(0);
   const [myDocumentsSyncing, setMyDocumentsSyncing] = useState<boolean>(false);
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [userProfile, setUserProfile] = useState<UserProfileDoc | null>(null);
@@ -310,6 +330,7 @@ export default function App() {
   const lastSavedWorkspaceFpRef = useRef<string>('');
   const autoSaveTimerRef = useRef<number | null>(null);
   const historySyncChainRef = useRef<Promise<void>>(Promise.resolve());
+  const boardGenerationRef = useRef<number>(0);
   const myDocIdsInCloudRef = useRef<Set<string>>(new Set());
   const lastActiveUidRef = useRef<string | null>(null);
   const localSnapshotRef = useRef({
@@ -693,6 +714,7 @@ export default function App() {
       showList = false,
       startUnsolved = false,
     ) => {
+      boardGenerationRef.current += 1;
       const normalized = ensureQuestionNumbers(problems);
       setIsAutoPlaying(false);
       setIsBoardLoading(false);
@@ -700,6 +722,7 @@ export default function App() {
       setBoardSourceLabel(sourceLabel ?? null);
       setBoardDefaultShowList(Boolean(showList && normalized.length > 1));
       setBoardStartUnsolved(startUnsolved);
+      setBoardUnsolvedIndices(new Set());
       setBoardProblems(normalized);
       setActiveProblemIndex(index);
       setVisibleStepCount(0);
@@ -738,12 +761,14 @@ export default function App() {
           questionNumber: ex.questionNumber || `Example ${i + 1}`,
         })),
       );
+      boardGenerationRef.current += 1;
       setIsAutoPlaying(false);
       setIsBoardLoading(false);
       setBoardLoadingLabel(null);
-      setBoardSourceLabel(null);
+      setBoardSourceLabel(found.title);
       setBoardDefaultShowList(false);
       setBoardStartUnsolved(false);
+      setBoardUnsolvedIndices(new Set());
       setBoardProblems(normalized);
       setActiveProblemIndex(0);
       setVisibleStepCount(0);
@@ -762,16 +787,29 @@ export default function App() {
   };
 
   const handleStartNewUpload = useCallback((fileLabel: string) => {
+    boardGenerationRef.current += 1;
     setIsAutoPlaying(false);
     setBoardProblems([]);
     setActiveProblemIndex(0);
     setVisibleStepCount(0);
+    setBoardDefaultShowList(false);
+    setBoardStartUnsolved(false);
+    setBoardRightListOpen(false);
+    setBoardUnsolvedIndices(new Set());
     setBoardSourceLabel(fileLabel);
     setIsBoardLoading(true);
     setBoardLoadingLabel('Reading & solving all questions and parts...');
     setSolverHistory([]);
+    if (currentUser?.uid) {
+      const uid = currentUser.uid;
+      historySyncChainRef.current = historySyncChainRef.current
+        .then(() => clearAllSolverHistoryCloud(uid))
+        .catch(() => {
+          // Structured error already logged by handleFirestoreError
+        });
+    }
     setActiveTab('home');
-  }, []);
+  }, [currentUser?.uid]);
 
   const handleUploadFailed = useCallback(() => {
     setIsBoardLoading(false);
@@ -823,6 +861,10 @@ export default function App() {
 
   const handleSolveSingleProblem = useCallback(
     async (idx: number, problem: MathSolution): Promise<boolean> => {
+      if (!isValidSelectedClass(selectedClass)) {
+        setClassPickerOpen(true);
+        return false;
+      }
       const qText = (problem.question || '').trim();
       if (!qText) return false;
       const local = solveSingleMathLocally(qText);
@@ -836,7 +878,7 @@ export default function App() {
         setBoardProblems((prev) => prev.map((item, i) => (i === idx ? merged : item)));
         return true;
       }
-      const cached = lookupCachedSolution(qText);
+      const cached = lookupCachedSolution(qText, undefined, undefined, selectedClass);
       const cachedSolved = cached?.[0];
       if (cachedSolved && cachedSolved.answer?.trim() && cachedSolved.steps.length > 0) {
         const merged: MathSolution = {
@@ -851,16 +893,18 @@ export default function App() {
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
         return false;
       }
+      const gen = boardGenerationRef.current;
       try {
         const res = await fetch('/api/solve', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ query: qText }),
+          body: JSON.stringify({ query: qText, selectedClass }),
         });
         const data = (await res.json()) as { problems?: MathSolution[] };
+        if (gen !== boardGenerationRef.current) return false;
         const solved = data.problems?.[0];
         if (!res.ok || !solved || !solved.answer?.trim()) return false;
-        saveCachedSolution(qText, [solved]);
+        saveCachedSolution(qText, [solved], undefined, undefined, selectedClass);
         const merged: MathSolution = {
           ...solved,
           exercise: problem.exercise || solved.exercise,
@@ -873,11 +917,15 @@ export default function App() {
         return false;
       }
     },
-    [],
+    [selectedClass],
   );
 
   const handleSendClassroomTextToBoard = useCallback(
     async (query: string, sourceLabel: string) => {
+      if (!isValidSelectedClass(selectedClass)) {
+        setClassPickerOpen(true);
+        return;
+      }
       const clean = query.trim();
       if (!clean) return;
       const local = solveSingleMathLocally(clean);
@@ -886,13 +934,14 @@ export default function App() {
         return;
       }
 
-      const cached = lookupCachedSolution(clean);
+      const cached = lookupCachedSolution(clean, undefined, undefined, selectedClass);
       if (cached && cached.length > 0) {
         loadSolutionsToBoard(cached, 0, sourceLabel, false);
         return;
       }
 
       if (typeof navigator === 'undefined' || navigator.onLine) {
+        const gen = ++boardGenerationRef.current;
         setIsAutoPlaying(false);
         setIsBoardLoading(true);
         setBoardLoadingLabel(`Solving "${sourceLabel}"...`);
@@ -901,15 +950,17 @@ export default function App() {
           const res = await fetch('/api/solve', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ query: clean }),
+            body: JSON.stringify({ query: clean, selectedClass }),
           });
           const data = (await res.json()) as { problems?: MathSolution[] };
+          if (gen !== boardGenerationRef.current) return;
           if (res.ok && data.problems && data.problems.length > 0) {
-            saveCachedSolution(clean, data.problems);
+            saveCachedSolution(clean, data.problems, undefined, undefined, selectedClass);
             loadSolutionsToBoard(data.problems, 0, sourceLabel, false);
             return;
           }
         } catch {
+          if (gen !== boardGenerationRef.current) return;
           // Fallback to showing the raw assignment text on the whiteboard
         }
       }
@@ -935,7 +986,7 @@ export default function App() {
         false,
       );
     },
-    [loadSolutionsToBoard],
+    [loadSolutionsToBoard, selectedClass],
   );
 
   const handleAddCustomProblems = (topicId: string, newProblems: PracticeProblem[]) => {
@@ -1014,6 +1065,7 @@ export default function App() {
   }, [activeBoardSolution]);
 
   const handleClear = useCallback(() => {
+    boardGenerationRef.current += 1;
     setIsAutoPlaying(false);
     setIsBoardLoading(false);
     setBoardLoadingLabel(null);
@@ -1108,20 +1160,75 @@ export default function App() {
     });
   }, [boardProblems.length]);
 
-  // Keyboard shortcuts for classroom navigation
+  // Keyboard shortcuts for Windows/Desktop classroom navigation
   useEffect(() => {
+    const tabByDigit: Record<string, WorkspaceTab> = {
+      '1': 'home',
+      '2': 'reader',
+      '3': 'topics',
+      '4': 'practice',
+      '5': 'figures',
+      '6': 'classroom',
+      '7': 'solver',
+    };
+
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.isComposing || e.repeat) return;
+      if (!authReady || !currentUser) return;
+
       const activeEl = document.activeElement as HTMLElement | null;
       const tag = activeEl?.tagName;
-      if (
+      const inEditable =
         tag === 'INPUT' ||
         tag === 'TEXTAREA' ||
         tag === 'SELECT' ||
-        activeEl?.isContentEditable
-      ) {
+        Boolean(activeEl?.isContentEditable);
+
+      const modalOpen =
+        exportOpen ||
+        installOpen ||
+        authModalOpen ||
+        classroomModalOpen ||
+        ownerUsersOpen ||
+        myDocumentsOpen ||
+        classPickerOpen ||
+        quickGuideOpen ||
+        ownerWhatsAppOpen;
+
+      // Global shortcut help (Windows F1 or ?)
+      if ((e.key === 'F1' || (e.key === '?' && !e.ctrlKey && !e.metaKey && !e.altKey)) && !inEditable) {
+        if (!modalOpen || quickGuideOpen) {
+          e.preventDefault();
+          setQuickGuideOpen((v) => !v);
+        }
         return;
       }
+
+      // Global Ctrl/Cmd shortcuts
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !modalOpen) {
+        if (e.key.toLowerCase() === 'e' && !e.shiftKey) {
+          e.preventDefault();
+          setExportOpen(true);
+          return;
+        }
+        if (e.key.toLowerCase() === 'd' && e.shiftKey) {
+          e.preventDefault();
+          setMyDocumentsOpen(true);
+          return;
+        }
+      }
+
+      // Alt+1..7 to switch workspace tabs from anywhere
+      if (e.altKey && !e.ctrlKey && !e.metaKey && !modalOpen && tabByDigit[e.key]) {
+        e.preventDefault();
+        setActiveTab(tabByDigit[e.key]);
+        return;
+      }
+
+      if (inEditable || modalOpen || activeTab === 'reader') {
+        return;
+      }
+
       const isSpace = e.key === ' ' || e.code === 'Space';
       if (isSpace && tag === 'A') return;
       if (
@@ -1130,30 +1237,26 @@ export default function App() {
       ) {
         return;
       }
-      if (
-        !authReady ||
-        !currentUser ||
-        activeTab === 'reader' ||
-        exportOpen ||
-        installOpen ||
-        authModalOpen ||
-        classroomModalOpen ||
-        ownerUsersOpen ||
-        myDocumentsOpen ||
-        classPickerOpen
-      ) {
-        return;
-      }
 
       if (isSpace) {
         e.preventDefault();
-        handleNextStep();
-      } else if (e.key === 'ArrowRight') {
+        if (e.shiftKey) {
+          handlePrevStep();
+        } else {
+          handleNextStep();
+        }
+      } else if (e.key === 'ArrowRight' && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
         handleNextQuestion();
-      } else if (e.key === 'ArrowLeft') {
+      } else if (e.key === 'ArrowLeft' && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
         handlePrevQuestion();
+      } else if (e.key.toLowerCase() === 'a' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        handleShowAll();
+      } else if (e.key.toLowerCase() === 'r' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        handleReplay();
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -1169,9 +1272,14 @@ export default function App() {
     ownerUsersOpen,
     myDocumentsOpen,
     classPickerOpen,
+    quickGuideOpen,
+    ownerWhatsAppOpen,
+    handlePrevStep,
     handleNextStep,
     handleNextQuestion,
     handlePrevQuestion,
+    handleShowAll,
+    handleReplay,
   ]);
 
   const handleSaveReaderBook = useCallback(
@@ -1220,11 +1328,18 @@ export default function App() {
     setPanelOpen(true);
   }, []);
 
-  const handlePickFilesFromMenu = useCallback((files: File[]) => {
-    if (!files.length) return;
-    setActiveTab('home');
-    setIncomingSolverFiles({ id: Date.now(), files });
-  }, []);
+  const handlePickFilesFromMenu = useCallback(
+    (files: File[]) => {
+      if (!files.length) return;
+      if (!isValidSelectedClass(selectedClass)) {
+        setClassPickerOpen(true);
+        return;
+      }
+      setActiveTab('home');
+      setIncomingSolverFiles({ id: Date.now(), files });
+    },
+    [selectedClass],
+  );
 
   const handleConsumeIncomingFiles = useCallback(() => {
     setIncomingSolverFiles(null);
@@ -1276,7 +1391,56 @@ export default function App() {
   }
 
   return (
-    <div id="top" className="mobile-landscape-shell min-h-dvh lg:h-screen lg:overflow-hidden flex flex-col bg-white text-[#201f1e]">
+    <div
+      id="top"
+      className="mobile-landscape-shell min-h-dvh lg:h-screen lg:overflow-hidden flex flex-col bg-white text-[#201f1e]"
+      onDragEnter={(e) => {
+        if (activeTab === 'reader') return;
+        if (e.dataTransfer?.types?.includes('Files')) {
+          e.preventDefault();
+          fileDragDepthRef.current += 1;
+          setIsFileDragging(true);
+        }
+      }}
+      onDragOver={(e) => {
+        if (activeTab === 'reader') return;
+        if (e.dataTransfer?.types?.includes('Files')) {
+          e.preventDefault();
+        }
+      }}
+      onDragLeave={(e) => {
+        if (activeTab === 'reader') return;
+        if (e.dataTransfer?.types?.includes('Files')) {
+          fileDragDepthRef.current = Math.max(0, fileDragDepthRef.current - 1);
+          if (fileDragDepthRef.current === 0) setIsFileDragging(false);
+        }
+      }}
+      onDrop={(e) => {
+        if (activeTab === 'reader') return;
+        fileDragDepthRef.current = 0;
+        setIsFileDragging(false);
+        const dropped = Array.from(e.dataTransfer?.files || []);
+        if (dropped.length > 0) {
+          e.preventDefault();
+          handlePickFilesFromMenu(dropped);
+        }
+      }}
+    >
+      {isFileDragging && (
+        <div
+          data-testid="global-file-drop-overlay"
+          className="no-print pointer-events-none fixed inset-0 z-[160] bg-[#185abd]/20 backdrop-blur-[2px] flex items-center justify-center p-6"
+        >
+          <div className="rounded-2xl border-2 border-dashed border-[#185abd] bg-white/95 shadow-2xl px-8 py-6 text-center max-w-sm">
+            <p className="font-display text-lg font-bold text-[#185abd]">
+              Drop file to read &amp; solve
+            </p>
+            <p className="text-xs text-slate-600 mt-1">
+              Supports PDF, MS Word (.docx/.doc), text, and images/photos
+            </p>
+          </div>
+        </div>
+      )}
       <TopBar
         activeTab={activeTab}
         onSelectTab={handleSelectWorkspaceTab}
@@ -1305,6 +1469,7 @@ export default function App() {
         onSignOut={async () => {
           const signingOutUid = currentUser?.uid ?? null;
           setOwnerUsersOpen(false);
+          setOwnerWhatsAppOpen(false);
           setMyDocumentsOpen(false);
           await signOutAccount();
           setActiveStorageUserScope(null);
@@ -1312,6 +1477,7 @@ export default function App() {
         }}
         showOwnerUsersButton={canManageUsers}
         onOpenOwnerUsers={() => setOwnerUsersOpen(true)}
+        onOpenOwnerWhatsApp={() => setOwnerWhatsAppOpen(true)}
         selectedClass={selectedClass}
         onOpenClassPicker={() => setClassPickerOpen(true)}
         landscapeMode={landscapeMode}
@@ -1322,6 +1488,7 @@ export default function App() {
           setActiveTab('home');
           loadSolutionsToBoard(solutions, initialIndex ?? 0, sourceLabel, Boolean(showList));
         }}
+        onOpenQuickGuide={() => setQuickGuideOpen(true)}
       />
 
       {landscapeHint && (
@@ -1365,6 +1532,8 @@ export default function App() {
               books={readerBooks}
               onSaveBook={handleSaveReaderBook}
               onDeleteBook={handleDeleteReaderBook}
+              onChangeClass={(lvl) => setSelectedClass(lvl)}
+              onOpenClassPicker={() => setClassPickerOpen(true)}
               onOpenOnBoard={(solutions, sourceLabel, showList, initialIndex) => {
                 setActiveTab('home');
                 loadSolutionsToBoard(solutions, initialIndex ?? 0, sourceLabel, Boolean(showList));
@@ -1407,7 +1576,7 @@ export default function App() {
               onSelectTopic={handleSelectTopic}
               onMarkProblemCompleted={handleMarkCompleted}
               onResetTopicProgress={handleResetTopicProgress}
-              onLoadSolution={(sol) => loadSolutionsToBoard([sol], 0)}
+              onLoadSolution={(sol) => loadSolutionsToBoard([sol], 0, sol.topic || null)}
               onLoadSolutions={(solutions, startIndex = 0, sourceLabel) =>
                 loadSolutionsToBoard(solutions, startIndex, sourceLabel, false)
               }
@@ -1520,6 +1689,26 @@ export default function App() {
             onRightListOpenChange={setBoardRightListOpen}
             onFullscreenChange={setBoardFullscreen}
             onUnsolvedIndicesChange={setBoardUnsolvedIndices}
+            myDocsCount={readerBooks.length}
+            onQuickAction={(action) => {
+              if (action === 'upload') {
+                (document.querySelector('[data-testid="file-menu-upload-input"]') as HTMLInputElement | null)?.click();
+              } else if (action === 'camera') {
+                (document.querySelector('[data-testid="file-menu-camera-input"]') as HTMLInputElement | null)?.click();
+              } else if (action === 'solver') {
+                setActiveTab('solver');
+              } else if (action === 'reader') {
+                setActiveTab('reader');
+              } else if (action === 'topics') {
+                setActiveTab('topics');
+              } else if (action === 'practice') {
+                setActiveTab('practice');
+              } else if (action === 'docs') {
+                setMyDocumentsOpen(true);
+              } else if (action === 'guide') {
+                setQuickGuideOpen(true);
+              }
+            }}
           />
         </section>
         </>
@@ -1559,6 +1748,15 @@ export default function App() {
         />
       )}
 
+      {canManageUsers && currentUser && (
+        <WhatsAppShareModal
+          open={ownerWhatsAppOpen}
+          ownerUid={currentUser.uid}
+          ownerEmail={currentUser.email}
+          onClose={() => setOwnerWhatsAppOpen(false)}
+        />
+      )}
+
       <MyDocumentsModal
         open={myDocumentsOpen}
         books={readerBooks}
@@ -1577,12 +1775,18 @@ export default function App() {
       <ClassSelectorModal
         open={classPickerOpen || (Boolean(currentUser) && cloudHydratedUid === currentUser?.uid && selectedClass === 0)}
         selectedClass={selectedClass}
-        required={Boolean(currentUser) && selectedClass === 0}
+        required={selectedClass === 0}
         onSelectClass={(lvl) => {
           setSelectedClass(lvl);
           setClassPickerOpen(false);
         }}
         onClose={() => setClassPickerOpen(false)}
+      />
+
+      <QuickGuideModal
+        open={quickGuideOpen}
+        onClose={() => setQuickGuideOpen(false)}
+        onOpenInstall={!isInstalled ? () => setInstallOpen(true) : undefined}
       />
 
       <MobileBottomNav
@@ -1596,6 +1800,15 @@ export default function App() {
         )}
         onSelectTab={setActiveTab}
         onNextStep={handleNextStep}
+        myDocsCount={readerBooks.length}
+        isSignedIn={Boolean(currentUser)}
+        showInstallButton={!isInstalled}
+        landscapeMode={landscapeMode}
+        onOpenMyDocuments={() => setMyDocumentsOpen(true)}
+        onOpenExport={() => setExportOpen(true)}
+        onToggleLandscape={handleToggleLandscape}
+        onOpenInstall={() => setInstallOpen(true)}
+        onOpenQuickGuide={() => setQuickGuideOpen(true)}
       />
 
       <OfflineIndicator />

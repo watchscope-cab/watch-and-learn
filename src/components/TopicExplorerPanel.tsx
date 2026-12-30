@@ -15,7 +15,7 @@ interface TopicExplorerPanelProps {
   selectedTopicId: string;
   completedProblemIds: string[];
   onSelectTopic: (topicId: string) => void;
-  onLoadSolutions: (solutions: MathSolution[], startIndex?: number) => void;
+  onLoadSolutions: (solutions: MathSolution[], startIndex?: number, sourceLabel?: string | null) => void;
   onGoToPractice: () => void;
 }
 
@@ -116,15 +116,27 @@ export function TopicExplorerPanel({
   const showTopicList =
     showAllTopics || searchQuery.trim().length > 0 || selectedCategory !== 'All';
 
+  const groupedFilteredTopics = useMemo(() => {
+    const order = CATEGORIES.filter((cat): cat is TopicCategory => cat !== 'All');
+    return order
+      .map((cat) => ({
+        category: cat,
+        items: filteredTopics.filter((t) => t.category === cat),
+      }))
+      .filter((group) => group.items.length > 0);
+  }, [filteredTopics]);
+
   const activeTopic =
-    topics.find((t) => t.id === selectedTopicId) || filteredTopics[0] || topics[0];
+    filteredTopics.find((t) => t.id === selectedTopicId) || filteredTopics[0] || null;
 
-  const activeTheory = useMemo(() => getTopicTheory(activeTopic), [activeTopic]);
-
-  const activeProgress = computeTopicProgress(
-    activeTopic.practiceProblems,
-    completedProblemIds,
+  const activeTheory = useMemo(
+    () => (activeTopic ? getTopicTheory(activeTopic) : null),
+    [activeTopic],
   );
+
+  const activeProgress = activeTopic
+    ? computeTopicProgress(activeTopic.practiceProblems, completedProblemIds)
+    : { completed: 0, total: 0, percent: 0 };
 
   const overallProgress = computeTopicProgress(
     topics.flatMap((t) => t.practiceProblems),
@@ -196,7 +208,19 @@ export function TopicExplorerPanel({
                 key={cat}
                 type="button"
                 aria-pressed={active}
-                onClick={() => setSelectedCategory(active ? 'All' : cat)}
+                onClick={() => {
+                  const nextCat = active ? 'All' : cat;
+                  setSelectedCategory(nextCat);
+                  if (nextCat !== 'All') {
+                    const firstInCat = sortTopics(
+                      topics.filter((t) => t.category === nextCat),
+                      'class',
+                    )[0];
+                    if (firstInCat && !topics.some((t) => t.id === selectedTopicId && t.category === nextCat)) {
+                      onSelectTopic(firstInCat.id);
+                    }
+                  }
+                }}
                 className={`px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
                   active
                     ? 'bg-slate-900 text-white'
@@ -209,58 +233,85 @@ export function TopicExplorerPanel({
           })}
         </div>
 
-        {/* Topic List */}
+        {/* Topic List — strictly separated by math branch so topics never mix */}
         {showTopicList && (
           <div
             data-testid="topic-list"
-            className="max-h-72 overflow-y-auto divide-y divide-slate-100 border-t border-slate-100 pt-2 space-y-0.5"
+            className="max-h-72 overflow-y-auto border-t border-slate-100 pt-2 space-y-3"
           >
-            {filteredTopics.length === 0 ? (
+            {groupedFilteredTopics.length === 0 ? (
               <p className="py-6 text-center text-sm text-slate-500">
                 No matching topics found. Try clearing your search.
               </p>
             ) : (
-              filteredTopics.map((topic) => {
-                const isSelected = topic.id === activeTopic.id;
-                const prog = computeTopicProgress(topic.practiceProblems, completedProblemIds);
-                const theory = getTopicTheory(topic);
-                return (
-                  <button
-                    key={topic.id}
-                    type="button"
-                    onClick={() => onSelectTopic(topic.id)}
-                    className={`w-full text-left px-3 py-2.5 rounded-lg transition-colors flex items-center justify-between gap-3 ${
-                      isSelected
-                        ? 'bg-blue-50 text-blue-950 ring-1 ring-blue-200'
-                        : 'hover:bg-slate-50 text-slate-800'
-                    }`}
-                  >
-                    <div className="min-w-0">
-                      <div className="text-sm font-semibold truncate">{topic.title}</div>
-                      <div className="text-[11px] text-slate-500 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-                        <span>{topic.gradeBand}</span>
-                        <span aria-hidden="true">·</span>
-                        <span>{theory.formulas.length} formulas</span>
-                        <span aria-hidden="true">·</span>
-                        <span>{theory.questions.length} theory Q&amp;A</span>
-                      </div>
-                    </div>
-                    <div className="text-xs font-medium text-slate-600 tabular-nums shrink-0">
-                      {prog.completed}/{prog.total}
-                    </div>
-                  </button>
-                );
-              })
+              groupedFilteredTopics.map((group) => (
+                <div
+                  key={group.category}
+                  data-testid={`topic-group-${group.category.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`}
+                  className="space-y-1"
+                >
+                  <div className="sticky top-0 z-10 bg-slate-100/95 backdrop-blur px-2.5 py-1 rounded-md text-[10.5px] font-bold uppercase tracking-wider text-slate-600 flex items-center justify-between">
+                    <span>{group.category}</span>
+                    <span className="tabular-nums">{group.items.length}</span>
+                  </div>
+                  <div className="divide-y divide-slate-100 space-y-0.5">
+                    {group.items.map((topic) => {
+                      const isSelected = activeTopic?.id === topic.id;
+                      const prog = computeTopicProgress(topic.practiceProblems, completedProblemIds);
+                      const theory = getTopicTheory(topic);
+                      return (
+                        <button
+                          key={topic.id}
+                          type="button"
+                          onClick={() => onSelectTopic(topic.id)}
+                          className={`w-full text-left px-3 py-2.5 rounded-lg transition-colors flex items-center justify-between gap-3 ${
+                            isSelected
+                              ? 'bg-blue-50 text-blue-950 ring-1 ring-blue-200'
+                              : 'hover:bg-slate-50 text-slate-800'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className="text-sm font-semibold truncate">{topic.title}</div>
+                            <div className="text-[11px] text-slate-500 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                              <span>{topic.gradeBand}</span>
+                              <span aria-hidden="true">·</span>
+                              <span>{theory.formulas.length} formulas</span>
+                              <span aria-hidden="true">·</span>
+                              <span>{theory.questions.length} theory Q&amp;A</span>
+                            </div>
+                          </div>
+                          <div className="text-xs font-medium text-slate-600 tabular-nums shrink-0">
+                            {prog.completed}/{prog.total}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))
             )}
           </div>
         )}
       </div>
 
-      {/* Clear Concept Explanation Card */}
-      <article className="bg-white rounded-xl border border-slate-200 p-5 space-y-5">
+      {/* Clear Concept Explanation Card — strictly one topic at a time */}
+      {!activeTopic || !activeTheory ? (
+        <div className="bg-white rounded-xl border border-slate-200 p-6 text-center space-y-2">
+          <p className="text-sm font-semibold text-slate-800">No topic matches this filter</p>
+          <p className="text-xs text-slate-500">
+            Clear your search or choose another branch to view a topic’s own formulas and theory questions.
+          </p>
+        </div>
+      ) : (
+      <article
+        key={activeTopic.id}
+        data-testid="active-topic-card"
+        data-topic-id={activeTopic.id}
+        className="bg-white rounded-xl border border-slate-200 p-5 space-y-5"
+      >
         <div className="space-y-1.5">
           <div className="text-xs font-medium text-slate-500 flex flex-wrap items-center gap-1.5">
-            <span>{activeTopic.category}</span>
+            <span className="font-semibold text-[#185abd]">{activeTopic.category}</span>
             <span aria-hidden="true">·</span>
             <span>{activeTopic.gradeBand}</span>
             <span aria-hidden="true">·</span>
@@ -305,6 +356,7 @@ export function TopicExplorerPanel({
                           },
                         ],
                         0,
+                        activeTopic.title,
                       )
                     }
                     className="rounded-lg border border-slate-200 bg-slate-50/70 hover:border-blue-400 hover:bg-blue-50/60 p-2 transition-colors flex flex-col items-center gap-1"
@@ -374,6 +426,7 @@ export function TopicExplorerPanel({
                       theoryQuestionToBoardSolution(activeTopic, item, i),
                     ),
                     0,
+                    `${activeTopic.title} — Theory Q&A`,
                   )
                 }
                 className="text-[11px] font-semibold text-[#185abd] hover:underline whitespace-nowrap shrink-0"
@@ -403,6 +456,7 @@ export function TopicExplorerPanel({
                             theoryQuestionToBoardSolution(activeTopic, q, i),
                           ),
                           idx,
+                          `${activeTopic.title} — Theory Q&A`,
                         )
                       }
                       className="text-[10.5px] font-semibold text-[#185abd] hover:underline shrink-0 whitespace-nowrap"
@@ -457,13 +511,14 @@ export function TopicExplorerPanel({
                       questionNumber: e.questionNumber || `Example ${i + 1}`,
                     })),
                     idx,
+                    activeTopic.title,
                   )
                 }
                 className="w-full text-left px-3.5 py-2.5 rounded-lg border border-slate-200 hover:border-blue-400 hover:bg-blue-50/50 transition-colors flex items-center justify-between gap-3"
               >
                 <div className="min-w-0">
                   <div className="text-xs text-slate-500 font-medium">
-                    Example {idx + 1} · {ex.topic}
+                    Example {idx + 1} · {activeTopic.title}
                   </div>
                   <div className="text-sm font-semibold text-slate-900 truncate leading-relaxed">
                     <MathText text={formatBookStyleWriting(ex.question)} />
@@ -488,6 +543,7 @@ export function TopicExplorerPanel({
           </button>
         </div>
       </article>
+      )}
     </div>
   );
 }

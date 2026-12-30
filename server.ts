@@ -6,6 +6,82 @@ import dotenv from 'dotenv';
 import mammoth from 'mammoth';
 import { GoogleGenAI } from '@google/genai';
 
+function normalizeSelectedClassLevel(value: unknown): number | null {
+  if (typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 12) {
+    return value;
+  }
+  if (typeof value === 'string' && value.trim() !== '') {
+    const match = value.trim().match(/^(?:class\s*)?(\d{1,2})$/i);
+    if (match) {
+      const parsed = Number.parseInt(match[1], 10);
+      if (parsed >= 1 && parsed <= 12) return parsed;
+    }
+  }
+  return null;
+}
+
+function buildClassSolveInstruction(classLevel: number): string {
+  if (classLevel <= 3) {
+    return `TARGET CLASS: Class ${classLevel} (Early Primary). Use very short, gentle sentences and simple everyday words. Show counting, place value, basic addition/subtraction/multiplication/division, and elementary shapes step-by-step without algebra variables or advanced formulas.`;
+  }
+  if (classLevel <= 5) {
+    return `TARGET CLASS: Class ${classLevel} (Primary). Solve strictly at Class ${classLevel} textbook level using simple words and clear line-by-line arithmetic, factors/HCF/LCM, fractions, decimals, basic percentages, unitary method, and simple perimeter/area. Avoid high-school algebra unless the question explicitly asks for it.`;
+  }
+  if (classLevel <= 8) {
+    return `TARGET CLASS: Class ${classLevel} (Middle School). Solve strictly at Class ${classLevel} textbook level with clean step-by-step working for integers, ratios, proportions, percentages, commercial math, basic algebra, linear equations, and middle-school geometry. Keep notes simple and clear for a Class ${classLevel} student.`;
+  }
+  if (classLevel <= 10) {
+    return `TARGET CLASS: Class ${classLevel} (Matric / Secondary). Solve strictly at Class ${classLevel} board-exam textbook level using proper standard formulas, algebraic factorization, quadratics, logarithms, matrices, theorems, trigonometry, and geometry proofs with neat downward steps suitable for full exam marks.`;
+  }
+  return `TARGET CLASS: Class ${classLevel} (Intermediate / Higher Secondary). Solve strictly at Class ${classLevel} textbook and board-exam level with accurate notation, clear intermediate steps, justifications, and exact simplified/radical/symbolic answers suitable for Class ${classLevel} exams (functions, vectors, complex numbers, matrices, sequences, limits, calculus, conics, probability).`;
+}
+
+function asksForExampleOrDefinition(rawText: string): boolean {
+  const text = String(rawText || '').trim();
+  if (!text) return false;
+  return (
+    /\b(?:define|defining)\b/i.test(text) ||
+    /\b(?:give|show|write|provide|include|add|state|explain|with|using|list|need|want|please|plz)\b[^.\n]{0,40}\b(?:definitions?|examples?)\b/i.test(
+      text,
+    ) ||
+    /\b(?:definitions?|examples?)\s+(?:and|&|with)\s+(?:definitions?|examples?)\b/i.test(text) ||
+    /\b(?:meaning|concept)\s+of\b/i.test(text) ||
+    /\bwhat\s+(?:is|are)\s+(?:meant\s+by|(?:a|an)\s+(?!number\b|sum\b|value\b|digit\b|fraction\b|percent\b|percentage\b|angle\b|triangle\b|side\b|length\b|width\b|height\b|radius\b|area\b|perimeter\b|volume\b|product\b|quotient\b|remainder\b|total\b)[a-z])/i.test(
+      text,
+    ) ||
+    /^(?:definition|def\.?|example|examples)\s+(?:of|for)\s+[a-z]/im.test(text) ||
+    /\b(?:with|and)\s+(?:an?\s+|two\s+|three\s+|\d+\s+)?examples?\b/i.test(text)
+  );
+}
+
+function hasExerciseContent(rawText: string): boolean {
+  const lines = String(rawText || '')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (lines.length === 0) return false;
+  const hasExerciseHeading = lines.some((l) =>
+    /^(?:(?:chapter|unit)\s+(?:no\.?\s*)?\d+(?:\.\d+)?\s*[-:·,]?\s*)?(?:exercise|ex\.?|practice\s+set|practice\s+exercise|review\s+exercise|revision\s+exercise|miscellaneous\s+exercise|chapter\s+test|worksheet|try\s+these|try\s+this)\b/i.test(
+      l,
+    ),
+  );
+  const hasQuestionLines = lines.some((l) =>
+    /^(?:q(?:uestion)?\s*\d+|\d+\s*[.)]|\([a-zivx]{1,4}\)\s+)/i.test(l),
+  );
+  return hasExerciseHeading || (hasQuestionLines && lines.length >= 2);
+}
+
+function detectExerciseOnlyText(rawText: string): boolean {
+  if (!hasExerciseContent(rawText)) return false;
+  return !asksForExampleOrDefinition(rawText);
+}
+
+function isUnrequestedExampleOrDefLabel(label: string): boolean {
+  return /^(?:(?:solved|worked|practice|illustrative)\s+)?(?:example|ex\.?|def\.?|definition|theorem|property|concept|note|summary)\b/i.test(
+    String(label || '').trim(),
+  );
+}
+
 dotenv.config();
 
 const __filename = fileURLToPath(import.meta.url);
@@ -329,8 +405,11 @@ function cleanBoardText(value: unknown): string {
     .trim();
 }
 
-function sanitizeSolvedProblems(rawProblems: unknown[]) {
-  return rawProblems.map((item) => {
+function sanitizeSolvedProblems(
+  rawProblems: unknown[],
+  opts?: { suppressUnrequestedTheory?: boolean; allowAllTheory?: boolean },
+) {
+  const cleaned = rawProblems.map((item) => {
     const p = (item || {}) as Record<string, unknown>;
     const rawSteps = Array.isArray(p.steps) ? p.steps : [];
     const steps = rawSteps.map((st) => {
@@ -376,6 +455,34 @@ function sanitizeSolvedProblems(rawProblems: unknown[]) {
       question: cleanBoardText(p.question),
       steps,
       answer: cleanBoardText(p.answer),
+    };
+  });
+
+  if (opts?.allowAllTheory) {
+    return cleaned;
+  }
+
+  const hasExerciseItems = cleaned.some(
+    (p) => Boolean(p.exercise) || /^q(?:uestion)?\s*\d/i.test(p.questionNumber || ''),
+  );
+  if (!opts?.suppressUnrequestedTheory && !hasExerciseItems) {
+    return cleaned;
+  }
+
+  const filtered = cleaned.filter((p) => {
+    if (asksForExampleOrDefinition(p.question)) return true;
+    if (p.kind === 'topic') return false;
+    if (isUnrequestedExampleOrDefLabel(p.questionNumber || '')) return false;
+    return true;
+  });
+
+  const target = filtered.length > 0 ? filtered : cleaned;
+  return target.map((p) => {
+    if (asksForExampleOrDefinition(p.question)) return p;
+    const { definition: _d, explanation: _e, keyFormula: _k, ...rest } = p;
+    return {
+      ...rest,
+      kind: 'problem' as const,
     };
   });
 }
@@ -477,6 +584,7 @@ async function createServer() {
         mimeType?: string;
         fileName?: string;
         attachments?: AttachmentPayload[];
+        includeTheory?: boolean;
       };
 
       const items: AttachmentPayload[] =
@@ -491,6 +599,7 @@ async function createServer() {
         return;
       }
 
+      const includeTheory = Boolean(body.includeTheory);
       const ai = getGeminiClient();
 
       const extractSingle = async (item: AttachmentPayload): Promise<string> => {
@@ -499,23 +608,36 @@ async function createServer() {
             ? { type: 'document' as const, mime_type: 'application/pdf', data: item.base64 }
             : { type: 'image' as const, mime_type: item.mimeType, data: item.base64 };
 
+        const extractRules = includeTheory
+          ? `RULES:
+1. Read EVERY page and line. Preserve exercise/section headings on their own line (e.g. "Exercise 1.1", "Exercise 2.3", "Practice Set 1.2", "Review Exercise", "Worksheet 1", "Section A").
+2. ALSO transcribe theoretical content verbatim on its own line with clear labels (e.g. "Definition: ...", "Theorem: ...", "Rule: ...", "Property: ...", "Formula: ...", "Example: ..."). Do NOT skip definitions or theory!
+3. Put each question or sub-part on its own line starting with its label (e.g. "Q1(a): ...", "Q2: ...").
+4. Carefully check signs, decimals, fractions "(a)/(b)", exponents "x^2", "×" vs "x", and "+" vs "÷".
+5. Output ONLY the clean transcribed headings, definitions/theory, examples, and math problems—no solving or commentary.`
+          : `RULES:
+1. Read EVERY page and line. Preserve exercise/section headings on their own line (e.g. "Exercise 1.1", "Exercise 2.3", "Practice Set 1.2", "Review Exercise", "Worksheet 1", "Section A").
+2. If the page contains an exercise (exercise headings or numbered questions/sub-parts), transcribe ONLY the exercise headings, questions, and sub-parts — SKIP surrounding definitions, theorems, rules, properties, formulas, notes, and solved/worked examples! Only transcribe definitions/theory/examples if the page has NO exercise questions at all.
+3. Put each question or sub-part on its own line starting with its label (e.g. "Q1(a): ...", "Q2: ...").
+4. Carefully check signs, decimals, fractions "(a)/(b)", exponents "x^2", "×" vs "x", and "+" vs "÷".
+5. Output ONLY the clean transcribed headings and exercise questions (or definitions only if there are no exercise questions)—no solving or commentary.`;
+
+        const extractPromptText = includeTheory
+          ? 'Transcribe every exercise heading, definition/theorem/rule/formula, example, math question, and sub-part across all pages in exact order—one per line with labels.'
+          : 'If this file contains an exercise, transcribe ONLY the exercise headings, questions, and sub-parts in exact order—skip definitions, theory boxes, and solved/worked examples. Only transcribe definitions/examples if there are no exercise questions on the page.';
+
         const interaction = await callWithFastFallback(
           (model, thinkingLevel, reqOptions) =>
             ai.interactions.create(
               {
                 model,
                 system_instruction: `You are a fast, accurate mathematical OCR specialist reading PDFs, typed sheets, textbooks, and blurry/dim/handwritten photos.
-RULES:
-1. Read EVERY page and line. Preserve exercise/section headings on their own line (e.g. "Exercise 1.1", "Exercise 2.3", "Practice Set 1.2", "Review Exercise", "Worksheet 1", "Section A").
-2. ALSO transcribe theoretical content verbatim on its own line with clear labels (e.g. "Definition: ...", "Theorem: ...", "Rule: ...", "Property: ...", "Formula: ...", "Example: ..."). Do NOT skip definitions or theory!
-3. Put each question or sub-part on its own line starting with its label (e.g. "Q1(a): ...", "Q2: ...").
-4. Carefully check signs, decimals, fractions "(a)/(b)", exponents "x^2", "×" vs "x", and "+" vs "÷".
-5. Output ONLY the clean transcribed headings, definitions/theory, examples, and math problems—no solving or commentary.`,
+${extractRules}`,
                 input: [
                   contentBlock,
                   {
                     type: 'text',
-                    text: 'Transcribe every exercise heading, definition/theorem/rule/formula, math question, and sub-part across all pages in exact order—one per line with labels.',
+                    text: extractPromptText,
                   },
                 ],
                 generation_config: { thinking_level: thinkingLevel },
@@ -569,11 +691,22 @@ RULES:
   // Solve math problem(s) downward step-by-step (supports text + parallel multi-document PDF/photo batches)
   app.post('/api/solve', async (req, res) => {
     try {
-      const { query, attachment, attachments } = req.body as {
+      const { query, attachment, attachments, selectedClass, exerciseOnly, includeTheory } = req.body as {
         query?: string;
         attachment?: AttachmentPayload | null;
         attachments?: AttachmentPayload[];
+        selectedClass?: number | string;
+        exerciseOnly?: boolean;
+        includeTheory?: boolean;
       };
+
+      const validClass = normalizeSelectedClassLevel(selectedClass);
+      if (!validClass) {
+        res.status(400).json({
+          error: 'Please select your class (Class 1 to Class 12) before solving.',
+        });
+        return;
+      }
 
       const trimmed = (query || '').trim();
       const docList: AttachmentPayload[] =
@@ -588,10 +721,38 @@ RULES:
         return;
       }
 
+      const userAskedTheory =
+        Boolean(includeTheory) || (trimmed ? asksForExampleOrDefinition(trimmed) : false);
+      const textHasExercise = trimmed ? hasExerciseContent(trimmed) : false;
+      const isExerciseOnly =
+        (Boolean(exerciseOnly) || textHasExercise) && !userAskedTheory;
+      const strictNoExtraTheory =
+        isExerciseOnly ||
+        (textHasExercise && !Boolean(includeTheory)) ||
+        (docList.length > 0 && !userAskedTheory);
+
       // Always process requests directly with no cross-user server caching.
 
       const ai = getGeminiClient();
+      const classInstruction = buildClassSolveInstruction(validClass);
+      const exerciseRule = strictNoExtraTheory
+        ? `\nEXERCISE-ONLY STRICT MODE (NO UNREQUESTED EXAMPLES OR DEFINITIONS):\n- Solve ONLY the exact questions and sub-parts actually given in the exercise.\n- Do NOT add, transcribe, invent, or generate definitions, explanations, theory cards (kind: "topic"), keyFormula boxes, or solved/worked/extra examples — UNLESS the user explicitly asked for them OR a specific question inside the exercise literally asks to define something or give an example. In that case ONLY, include the requested definition/example for that specific question only.\n- Follow the EXACT method requested by the exercise heading or question instruction (e.g., factorization, quadratic formula, completing the square, Cramer's rule, matrix inversion, substitution, elimination, unitary method, prime factorization, long division).\n- Present complete, proper, textbook-grade downward steps for every given question and sub-part with exact labels (exercise heading + questionNumber).\n`
+        : '';
+      const rule7Block = strictNoExtraTheory
+        ? `7. NO EXAMPLES OR DEFINITIONS UNLESS ASKED: For exercise uploads, DO NOT include definitions, theory notes, keyFormula summaries, or solved/worked/extra examples anywhere in your output. Leave "definition", "explanation", and "keyFormula" empty and set kind: "problem" on every exercise question. ONLY include a definition or example if a specific question explicitly asks to define something or give an example (or the user explicitly requested definitions/examples).`
+        : `7. THEORY, DEFINITIONS & CONCEPTS (FROM TEXT OR UPLOADED FILES): Whenever the input or uploaded PDF/image/Word file contains theoretical content (definitions, theorems, rules, properties, formulas, types, concepts, notes) OR the user enters a topic name / asks to define or explain a topic (e.g. "Binomial Theorem", "define probability", "what is a rational number"), extract EACH theoretical item as its own entry in "problems" with:
+   - kind: "topic"
+   - exercise: matching section/exercise heading if present (e.g. "Exercise 1.1", "Section A", "" if none)
+   - questionNumber: short label (e.g. "Def 1", "Theorem 1", "Q1" as written in the file)
+   - topic: clean textbook title of the concept (e.g. "Prime Numbers", "Pythagoras Theorem")
+   - definition: short, simple 1-2 sentence meaning in very easy words
+   - explanation: very easy explanation using simple everyday words and 2-3 short sentences showing how to remember and use it
+   - keyFormula: main formula or rule using clean symbols (e.g. "(a + b)² = a² + 2ab + b²", "SI = (P × R × T) / 100")
+   - question: an EASY, concrete worked example illustrating the definition (use the file's example if given, otherwise create a very simple example)
+   - steps: complete downward easy step-by-step walkthrough of that example with simple-word notes
+   - answer: exact final answer of that example.`;
       const systemInstruction = `You are a clear, accurate math teacher solving equations, word problems of EVERY type of mathematics, photos, and PDFs step-by-step on a whiteboard.
+${classInstruction}${exerciseRule}
 COVER ALL WORD PROBLEM TYPES:
 - Arithmetic, fractions, decimals, ratios & proportions, unitary method, percentages
 - Commercial math: discount, markup, tax, profit & loss, simple & compound interest (annual, half-yearly, quarterly, monthly)
@@ -610,25 +771,17 @@ RULES:
 - rhs: right side for that step
 - note: short reason in very simple, everyday words (for example: "Put in the numbers", "Add both sides", "Divide by 2", "Work out the power", "Flip the second fraction", "Cancel the same numbers"). Avoid hard words like "transpose", "evaluate", "substitute", "compute", "consequently", or "hence".
 5. Write ALL math in crisp textbook notation using clean Unicode symbols (×, ÷, −, √, ∛, /, ², ³, π, θ, α, β, °, ±, ≤, ≥, ≠, ≈, ⇒, ∴, ∵, ∞), geometry symbols (△ABC, ∠ABC, ⊥, ∥, ≅, ∼), limits (lim(x→0) [sin(x)/x]), integrals (∫₀² 3x² dx, [x³]₀²), derivatives (dy/dx, d²y/dx², f'(x)), summations (∑_{i=1}^{n}), and subscripts (a₁, x₂, log₁₀). Use standard LaTeX commands only if needed (e.g. \\overline{AB}, \\vec{a}, \\hat{i}). Set "topic" to the exact math branch (e.g. "Trigonometry", "Geometry", "Calculus — Integration", "Limits").
-6. ALWAYS use simple, easy words in every explanation, definition, and step note—write like a kind teacher talking to a student so anyone can understand it on the first read. Use short sentences and everyday words.
-7. THEORY, DEFINITIONS & CONCEPTS (FROM TEXT OR UPLOADED FILES): Whenever the input or uploaded PDF/image/Word file contains theoretical content (definitions, theorems, rules, properties, formulas, types, concepts, notes) OR the user enters a topic name / asks to define or explain a topic (e.g. "Binomial Theorem", "define probability", "what is a rational number"), extract EACH theoretical item as its own entry in "problems" with:
-   - kind: "topic"
-   - exercise: matching section/exercise heading if present (e.g. "Exercise 1.1", "Section A", "" if none)
-   - questionNumber: short label (e.g. "Def 1", "Theorem 1", "Q1" as written in the file)
-   - topic: clean textbook title of the concept (e.g. "Prime Numbers", "Pythagoras Theorem")
-   - definition: short, simple 1-2 sentence meaning in very easy words
-   - explanation: very easy explanation using simple everyday words and 2-3 short sentences showing how to remember and use it
-   - keyFormula: main formula or rule using clean symbols (e.g. "(a + b)² = a² + 2ab + b²", "SI = (P × R × T) / 100")
-   - question: an EASY, concrete worked example illustrating the definition (use the file's example if given, otherwise create a very simple example)
-   - steps: complete downward easy step-by-step walkthrough of that example with simple-word notes
-   - answer: exact final answer of that example.
+6. ALWAYS use simple, easy words in every step note${strictNoExtraTheory ? '' : ', explanation, and definition'}—write like a kind teacher talking to a student so anyone can understand it on the first read. Use short sentences and everyday words.
+${rule7Block}
 8. GEOMETRY FIGURES: Whenever a problem or topic involves a geometric shape, solid, angle, basic geometric figure, clock angle, compass turn, ruler segment construction, collinear points, rays from a vertex, or wheel spokes, set "diagramType" to the exact matching figure ID (e.g. "right-triangle", "cylinder", "cone", "sphere", "parallelogram", "trapezoid", "rhombus", "sector", "cube", "cuboid", "square-pyramid", "parallel-transversal", "coordinate-plane", "angle-measure", "clock-angle", "compass-rose", "ruler-segment", "point-line-ray", "points-on-line", "rays-vertex", "spoked-wheel"). Also cover ALL Basic Geometric Figures questions: point/line/ray/segment/plane definitions, endpoints, collinear/coplanar, vertical/horizontal/oblique, clock angles, compass direction turns, counting segments n(n-1)/2, counting angles k(k-1)/2, wheel spokes 360°/n, protractor/ruler constructions, and angle classification.`;
 
       const isTopicRequest =
         docList.length === 0 &&
+        !textHasExercise &&
         !/[\r\n]/.test(trimmed) &&
         ((!/[=+×÷*/^√<>≤≥%$]/.test(trimmed) && !/\d/.test(trimmed) && trimmed.split(/\s+/).length <= 6) ||
-          /\b(define|definition|def\.?|what is|what are|explain|meaning of|concept of|describe|theorem|propert(?:y|ies)|types of|difference between|formula for)\b/i.test(trimmed));
+          asksForExampleOrDefinition(trimmed) ||
+          /\b(explain|describe|theorem|propert(?:y|ies)|types of|difference between|formula for)\b/i.test(trimmed));
 
       const isWordProblem =
         isTopicRequest ||
@@ -687,14 +840,21 @@ RULES:
           throw new Error('No solution steps were generated.');
         }
 
-        return sanitizeSolvedProblems(parsed.problems);
+        return sanitizeSolvedProblems(parsed.problems, {
+          suppressUnrequestedTheory: isExerciseOnly,
+          allowAllTheory: Boolean(includeTheory) || (docList.length === 0 && isTopicRequest && !textHasExercise),
+        });
       };
 
       const executeSolve = async (): Promise<SolvePayload> => {
         if (docList.length === 0) {
-          const promptText = isTopicRequest
-            ? `The user entered a mathematics topic name or asked for a concept explanation:\n"${trimmed}"\n\nReturn ONE item with kind: "topic" including a simple "definition", an easy "explanation" written in simple everyday words, "keyFormula", a simple worked example in "question", complete step-by-step downward "steps" with simple-word notes, and final "answer".`
-            : `Solve ALL math problem(s), word problems, and sub-parts below step-by-step without skipping a single one. Use simple, easy everyday words in every step note. List every question with Given values, formula/equation setup, downward steps, and exact units. One item per question/part in "problems" with exact "questionNumber":\n${trimmed}`;
+          const promptText = isTopicRequest && !textHasExercise
+            ? `The Class ${validClass} student entered a mathematics topic name or asked for a concept explanation:\n"${trimmed}"\n\nReturn ONE item tailored to Class ${validClass} with kind: "topic" including a simple "definition", an easy "explanation" written in simple everyday words, "keyFormula", a simple worked example in "question", complete step-by-step downward "steps" with simple-word notes, and final "answer".`
+            : isExerciseOnly
+              ? `EXERCISE-ONLY UPLOAD for Class ${validClass}. ONLY solve the exact given exercise questions and sub-parts below strictly according to the exercise heading and instructions. SKIP any passive definition/theory boxes and any solved/worked examples. Do NOT add extra definitions, explanations, keyFormula notes, or invented example questions. Use the exact method required by the exercise with complete proper textbook steps, exact "exercise" heading, and exact "questionNumber" for every question/part:\n${trimmed}`
+              : textHasExercise
+                ? `Solve ALL given exercise questions and sub-parts below strictly for a Class ${validClass} student. Do NOT add definitions or extra examples for questions that did not ask for them; ONLY show a definition/example on a specific question that explicitly asks for one. Use exact "exercise" heading and "questionNumber" labels:\n${trimmed}`
+                : `Solve ALL math problem(s), word problems, and sub-parts below step-by-step strictly for a Class ${validClass} student without skipping a single one. Use clear, easy words suited to Class ${validClass} in every step note. List every question with Given values, formula/equation setup, downward steps, and exact units. One item per question/part in "problems" with exact "questionNumber":\n${trimmed}`;
           const problems = await runSolveCall(
             [
               {
@@ -716,10 +876,14 @@ RULES:
                 ? { type: 'document' as const, mime_type: 'application/pdf', data: doc.base64 }
                 : { type: 'image' as const, mime_type: doc.mimeType, data: doc.base64 };
 
+            const mediaRule = userAskedTheory
+              ? `Include definitions, theorems, formulas, and examples as requested by the user.`
+              : `If this file contains an exercise (exercise headings or numbered questions/parts), ONLY solve the exact given exercise questions and sub-parts strictly using the exact method instructed by the exercise. Do NOT include or add any definitions, theory boxes, notes, keyFormula summaries, or solved/worked/extra examples — unless a specific exercise question literally asks to define something or give an example.`;
+
             const noteText =
               docList.length === 1 && trimmed
-                ? `Inspect all pages of this math photo/PDF (note: ${trimmed}). Solve EXERCISE-WISE and QUESTION-WISE: extract EVERY theoretical item (definition, theorem, rule, property, formula) as kind: "topic" with an explanation in very simple everyday words + simple worked example, AND solve every question and sub-part step-by-step using simple everyday words in every step note, as separate items in "problems" with exact "exercise" heading and "questionNumber" labels.`
-                : `Inspect all pages of ${doc.fileName || `document ${idx + 1}`}. Solve EXERCISE-WISE and QUESTION-WISE: extract EVERY theoretical item (definition, theorem, rule, property, formula) as kind: "topic" with an explanation in very simple everyday words + simple worked example, AND solve every question and sub-part step-by-step using simple everyday words in every step note, as separate items in "problems" with exact "exercise" heading and "questionNumber" labels.`;
+                ? `Inspect all pages of this math photo/PDF (note: ${trimmed}). Solve strictly at Class ${validClass} level, EXERCISE-WISE and QUESTION-WISE. ${mediaRule} Present complete proper textbook downward steps with exact "exercise" heading and "questionNumber" labels.`
+                : `Inspect all pages of ${doc.fileName || `document ${idx + 1}`}. Solve strictly at Class ${validClass} level, EXERCISE-WISE and QUESTION-WISE. ${mediaRule} Present complete proper textbook downward steps with exact "exercise" heading and "questionNumber" labels.`;
 
             return runSolveCall([mediaPart, { type: 'text', text: noteText }], true).then(
               (probs) => probs as Array<Record<string, unknown>>,
@@ -748,7 +912,9 @@ RULES:
               [
                 {
                   type: 'text',
-                  text: `Solve ALL math problem(s) and sub-parts below step-by-step, one item per question/part in "problems" with "questionNumber":\n${trimmed}`,
+                  text: isExerciseOnly
+                    ? `EXERCISE-ONLY UPLOAD for Class ${validClass}. ONLY solve the given exercise questions and sub-parts below without definitions or examples:\n${trimmed}`
+                    : `Solve ALL math problem(s) and sub-parts below step-by-step strictly for a Class ${validClass} student, one item per question/part in "problems" with "questionNumber":\n${trimmed}`,
                 },
               ],
               false,

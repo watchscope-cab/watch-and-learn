@@ -102,6 +102,11 @@ test('offline solve cache isolates entries strictly per user UID', () => {
   setActiveStorageUserScope(null);
   assert.equal(lookupCachedSolution('2x + 4 = 10', storage), null);
   assert.equal(lookupCachedSolution('unknown query', storage, 'uid_alice'), null);
+
+  // Class-scoped cache isolation
+  saveCachedSolution('2x + 4 = 10', [sampleSolution], storage, 'uid_alice', 6);
+  assert.ok(lookupCachedSolution('2x + 4 = 10', storage, 'uid_alice', 6));
+  assert.equal(lookupCachedSolution('2x + 4 = 10', storage, 'uid_alice', 10), null);
 });
 
 test('offline solve cache ignores malformed entries', () => {

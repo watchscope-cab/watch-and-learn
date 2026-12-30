@@ -6,6 +6,7 @@ import type {
 } from '../types/bookReader';
 import type { MathSolution, SolutionStep } from '../types/math';
 import type { ReaderSolveTargetUpdate } from './bookReaderHelpers';
+import { asksForExampleOrDefinition } from './exerciseHelpers';
 import { solveSingleMathLocally } from './localMathSolver';
 import {
   isNetworkOfflineError,
@@ -180,7 +181,12 @@ async function fetchSolveBatch(
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       signal: controller.signal,
-      body: JSON.stringify({ input: numberedInput }),
+      body: JSON.stringify({
+        query: numberedInput,
+        selectedClass: batch[0]?.classLevel,
+        exerciseOnly: true,
+        includeTheory: batch.some((item) => asksForExampleOrDefinition(item.prompt)),
+      }),
     });
     const data = (await res.json().catch(() => ({}))) as {
       problems?: unknown[];
@@ -222,12 +228,12 @@ export async function solveReaderTargets(
       if (update) {
         localUpdates.push(update);
         allUpdates.push(update);
-        saveCachedSolution(target.prompt, [toCachedMathSolution(target, update)]);
+        saveCachedSolution(target.prompt, [toCachedMathSolution(target, update)], undefined, undefined, target.classLevel);
         done++;
         continue;
       }
     }
-    const cached = lookupCachedSolution(target.prompt)?.[0];
+    const cached = lookupCachedSolution(target.prompt, undefined, undefined, target.classLevel)?.[0];
     if (cached) {
       const update = toTargetUpdate(target, cached);
       if (update) {
@@ -301,7 +307,7 @@ export async function solveReaderTargets(
         }
         batchUpdates.push(update);
         allUpdates.push(update);
-        saveCachedSolution(target.prompt, [toCachedMathSolution(target, update)]);
+        saveCachedSolution(target.prompt, [toCachedMathSolution(target, update)], undefined, undefined, target.classLevel);
         done++;
       }
 

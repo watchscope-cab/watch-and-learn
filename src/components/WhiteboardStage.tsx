@@ -26,6 +26,12 @@ import {
   VolumeX,
   Square,
   SlidersHorizontal,
+  Upload,
+  Camera,
+  Calculator,
+  FolderOpen,
+  CheckSquare,
+  HelpCircle,
 } from 'lucide-react';
 import { MathText } from './MathText';
 import { GeometryFigure } from './GeometryFigure';
@@ -94,6 +100,10 @@ interface WhiteboardStageProps {
   onRightListOpenChange?: (open: boolean) => void;
   onFullscreenChange?: (fullscreen: boolean) => void;
   onUnsolvedIndicesChange?: (unsolved: Set<number>) => void;
+  myDocsCount?: number;
+  onQuickAction?: (
+    action: 'upload' | 'camera' | 'solver' | 'reader' | 'topics' | 'practice' | 'docs' | 'guide',
+  ) => void;
 }
 
 export function WhiteboardStage({
@@ -129,6 +139,8 @@ export function WhiteboardStage({
   onRightListOpenChange,
   onFullscreenChange,
   onUnsolvedIndicesChange,
+  myDocsCount = 0,
+  onQuickAction,
 }: WhiteboardStageProps) {
   const [showAllQuestions, setShowAllQuestions] = useState(
     Boolean(defaultShowList && problems.length > 1),
@@ -1128,12 +1140,140 @@ export function WhiteboardStage({
                 )}
               </div>
             ) : !current ? (
-              <div className="flex flex-col items-center justify-center text-center py-20 opacity-75">
-                <BookOpen className="w-12 h-12 mb-3 opacity-50" aria-hidden="true" />
-                <p className="text-xl font-bold">Board is Empty</p>
-                <p className="text-sm font-sans mt-1 max-w-md">
-                  Upload any PDF, MS Word file, image, photo, or camera scan — or pick a chapter,
-                  exercise, or topic to begin.
+              <div
+                data-testid="empty-board-quickstart"
+                className="flex flex-col items-center justify-center text-center py-8 sm:py-14 px-2 font-sans max-w-2xl mx-auto"
+              >
+                <span className="w-12 h-12 rounded-2xl bg-[#185abd]/10 text-[#185abd] inline-flex items-center justify-center mb-3">
+                  <BookOpen className="w-6 h-6" aria-hidden="true" />
+                </span>
+                <h2 className="font-display text-lg sm:text-2xl font-bold tracking-tight">
+                  Ready to Solve &amp; Learn
+                </h2>
+                <p className="text-xs sm:text-sm opacity-75 mt-1 max-w-md leading-relaxed">
+                  Upload any PDF, MS Word file, image, or camera scan — or jump straight into a topic, formula sheet, or practice set.
+                </p>
+
+                {onQuickAction && (
+                  <div className="mt-5 w-full grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-left">
+                    <button
+                      type="button"
+                      data-testid="quickstart-upload-btn"
+                      onClick={() => onQuickAction('upload')}
+                      className="min-h-[68px] p-3 rounded-xl border border-blue-200 bg-white/95 hover:bg-blue-50 active:scale-[0.99] text-slate-900 shadow-xs transition flex flex-col justify-center gap-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#185abd]"
+                    >
+                      <span className="flex items-center gap-2 text-xs sm:text-sm font-bold text-[#185abd]">
+                        <Upload className="w-4 h-4 shrink-0" aria-hidden="true" />
+                        <span>Upload File</span>
+                      </span>
+                      <span className="text-[11px] text-slate-500 leading-snug">
+                        PDF, Word, Text, Photo
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      data-testid="quickstart-camera-btn"
+                      onClick={() => onQuickAction('camera')}
+                      className="min-h-[68px] p-3 rounded-xl border border-emerald-200 bg-white/95 hover:bg-emerald-50 active:scale-[0.99] text-slate-900 shadow-xs transition flex flex-col justify-center gap-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
+                    >
+                      <span className="flex items-center gap-2 text-xs sm:text-sm font-bold text-emerald-700">
+                        <Camera className="w-4 h-4 shrink-0" aria-hidden="true" />
+                        <span>Scan Camera</span>
+                      </span>
+                      <span className="text-[11px] text-slate-500 leading-snug">
+                        Snap a textbook page
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      data-testid="quickstart-solver-btn"
+                      onClick={() => onQuickAction('solver')}
+                      className="min-h-[68px] p-3 rounded-xl border border-slate-200 bg-white/95 hover:bg-slate-50 active:scale-[0.99] text-slate-900 shadow-xs transition flex flex-col justify-center gap-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#185abd]"
+                    >
+                      <span className="flex items-center gap-2 text-xs sm:text-sm font-bold text-slate-800">
+                        <Calculator className="w-4 h-4 shrink-0 text-[#185abd]" aria-hidden="true" />
+                        <span>Type &amp; Solve</span>
+                      </span>
+                      <span className="text-[11px] text-slate-500 leading-snug">
+                        Step-by-step solver
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      data-testid="quickstart-reader-btn"
+                      onClick={() => onQuickAction('reader')}
+                      className="min-h-[68px] p-3 rounded-xl border border-slate-200 bg-white/95 hover:bg-indigo-50/70 active:scale-[0.99] text-slate-900 shadow-xs transition flex flex-col justify-center gap-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600"
+                    >
+                      <span className="flex items-center gap-2 text-xs sm:text-sm font-bold text-indigo-700">
+                        <FileText className="w-4 h-4 shrink-0" aria-hidden="true" />
+                        <span>Book Reader</span>
+                      </span>
+                      <span className="text-[11px] text-slate-500 leading-snug">
+                        Chapters &amp; exercises
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      data-testid="quickstart-topics-btn"
+                      onClick={() => onQuickAction('topics')}
+                      className="min-h-[68px] p-3 rounded-xl border border-slate-200 bg-white/95 hover:bg-blue-50/70 active:scale-[0.99] text-slate-900 shadow-xs transition flex flex-col justify-center gap-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#185abd]"
+                    >
+                      <span className="flex items-center gap-2 text-xs sm:text-sm font-bold text-[#185abd]">
+                        <BookOpen className="w-4 h-4 shrink-0" aria-hidden="true" />
+                        <span>Topics &amp; Theory</span>
+                      </span>
+                      <span className="text-[11px] text-slate-500 leading-snug">
+                        Formulas &amp; Q&amp;A notes
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      data-testid="quickstart-practice-btn"
+                      onClick={() => onQuickAction('practice')}
+                      className="min-h-[68px] p-3 rounded-xl border border-slate-200 bg-white/95 hover:bg-amber-50/70 active:scale-[0.99] text-slate-900 shadow-xs transition flex flex-col justify-center gap-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
+                    >
+                      <span className="flex items-center gap-2 text-xs sm:text-sm font-bold text-amber-800">
+                        <CheckSquare className="w-4 h-4 shrink-0" aria-hidden="true" />
+                        <span>Practice Sets</span>
+                      </span>
+                      <span className="text-[11px] text-slate-500 leading-snug">
+                        Quiz &amp; verify answers
+                      </span>
+                    </button>
+                  </div>
+                )}
+
+                {onQuickAction && (
+                  <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                    <button
+                      type="button"
+                      data-testid="quickstart-docs-btn"
+                      onClick={() => onQuickAction('docs')}
+                      className="px-3 py-1.5 rounded-lg border border-slate-300/80 bg-white/90 hover:bg-slate-50 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5"
+                    >
+                      <FolderOpen className="w-3.5 h-3.5 text-amber-700" aria-hidden="true" />
+                      <span>My Documents{myDocsCount > 0 ? ` (${myDocsCount})` : ''}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      data-testid="quickstart-guide-btn"
+                      onClick={() => onQuickAction('guide')}
+                      className="px-3 py-1.5 rounded-lg border border-slate-300/80 bg-white/90 hover:bg-slate-50 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5"
+                    >
+                      <HelpCircle className="w-3.5 h-3.5 text-[#185abd]" aria-hidden="true" />
+                      <span>Quick Guide &amp; Shortcuts</span>
+                    </button>
+                  </div>
+                )}
+
+                <p className="hidden lg:block mt-3 text-[11px] opacity-65">
+                  Windows tip: Drag &amp; drop files anywhere on this window, or press <kbd className="px-1 py-0.5 rounded border border-current/25 font-mono text-[10px]">?</kbd> for keyboard shortcuts.
                 </p>
               </div>
             ) : (
@@ -1569,9 +1709,9 @@ export function WhiteboardStage({
                           type="button"
                           onClick={() => focusQuestion(pIdx)}
                           title={`Open ${parsedCur.displayLabel} on board`}
-                          className="w-full text-left flex flex-wrap items-baseline gap-2 leading-loose rounded px-1 -mx-1 hover:bg-blue-500/5 transition-colors cursor-pointer"
+                          className="question-ink w-full text-left flex flex-wrap items-baseline gap-2 leading-loose rounded px-1 -mx-1 hover:bg-rose-500/5 transition-colors cursor-pointer"
                         >
-                          <span className="font-bold opacity-85">
+                          <span className="font-bold">
                             {prob.kind === 'topic' ? 'Easy Example:' : 'Question:'}
                           </span>
                           <span className="marker-underline font-bold">
@@ -1600,13 +1740,16 @@ export function WhiteboardStage({
                         })()}
                         {solved ? (
                           <>
-                            <div className="flex flex-col gap-3 pl-1 sm:pl-4">
+                            <div className="solution-ink font-bold underline decoration-2 underline-offset-4 pt-1">
+                              Solution:
+                            </div>
+                            <div className="solution-ink flex flex-col gap-3 pl-1 sm:pl-4">
                               {prob.steps.map((step, sIdx) => (
                                 <div
                                   key={`all-q-${pIdx}-s-${sIdx}`}
                                   className="step-row grid grid-cols-1 md:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] gap-2 md:gap-6 items-center py-2 px-2.5"
                                 >
-                                  <div className="font-math-book flex items-center gap-2 sm:gap-3 font-semibold break-words leading-loose">
+                                  <div className="solution-ink font-math-book flex items-center gap-2 sm:gap-3 font-semibold break-words leading-loose">
                                     {step.lhs ? (
                                       <>
                                         <span className="min-w-[2.5rem] sm:min-w-[6.5rem] text-right opacity-95">
@@ -1925,10 +2068,10 @@ export function WhiteboardStage({
                             : ''
                         }`}
                       >
-                        <span className="font-bold opacity-85">
+                        <span className="question-ink font-bold">
                           {current.kind === 'topic' ? 'Easy Example:' : 'Question:'}
                         </span>
-                        <span className="marker-underline font-math-book font-semibold flex-1 min-w-[200px]">
+                        <span className="question-ink marker-underline font-math-book font-semibold flex-1 min-w-[200px]">
                           <MathText
                             text={
                               current.kind === 'topic'
@@ -2016,13 +2159,13 @@ export function WhiteboardStage({
                       </div>
                     ) : (
                       <>
-                        <div className="font-bold underline decoration-2 underline-offset-4 opacity-90 pt-1">
+                        <div className="solution-ink font-bold underline decoration-2 underline-offset-4 pt-1">
                           Solution:
                         </div>
 
                         <div
                           data-testid="steps-container"
-                          className="flex flex-col gap-3.5 pl-1 sm:pl-4"
+                          className="solution-ink flex flex-col gap-3.5 pl-1 sm:pl-4"
                         >
                           {visibleSteps.length === 0 && totalSteps > 0 && (
                             <div
@@ -2085,7 +2228,7 @@ export function WhiteboardStage({
                                   isLatest ? 'active-step-highlight' : ''
                                 } ${isStepSpeaking ? 'ring-2 ring-[#185abd]/65 rounded-md' : ''}`}
                               >
-                                <div className="font-math-book flex items-center gap-2 sm:gap-3 font-semibold break-words leading-loose">
+                                <div className="solution-ink font-math-book flex items-center gap-2 sm:gap-3 font-semibold break-words leading-loose">
                                   {step.lhs ? (
                                     <>
                                       <span className="min-w-[2.5rem] sm:min-w-[6.5rem] text-right opacity-95">

@@ -829,5 +829,72 @@ service cloud.firestore {
         }
       }
     }
+
+    function isValidOwnerWhatsAppSettings(data) {
+      return data.keys().hasAll([
+          'ownerUid',
+          'whatsappNumber',
+          'shareMessage',
+          'shareUrl',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid',
+          'whatsappNumber',
+          'shareMessage',
+          'shareUrl',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerUid is string
+        && isValidId(data.ownerUid)
+        && data.ownerUid == request.auth.uid
+        && data.whatsappNumber is string
+        && data.whatsappNumber.size() <= 24
+        && data.whatsappNumber.matches('^(\\+?[0-9][0-9\\s\\-()]{5,22})?$')
+        && data.shareMessage is string
+        && data.shareMessage.size() >= 1
+        && data.shareMessage.size() <= 1000
+        && data.shareUrl is string
+        && data.shareUrl.size() >= 8
+        && data.shareUrl.size() <= 500
+        && data.shareUrl.matches('^https?://.+$')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isUpdateOwnerWhatsAppSettingsAction() {
+      return incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'whatsappNumber',
+          'shareMessage',
+          'shareUrl',
+          'updatedAt'
+        ]);
+    }
+
+    // Strictly owner-only app settings (WhatsApp share number & invitation template)
+    match /ownerSettings/{settingId} {
+      allow get: if isSignedIn() && isAdmin() && settingId == 'whatsapp';
+      allow list: if false;
+
+      allow create: if isSignedIn()
+        && isAdmin()
+        && settingId == 'whatsapp'
+        && isValidOwnerWhatsAppSettings(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn()
+        && isAdmin()
+        && settingId == 'whatsapp'
+        && isValidOwnerWhatsAppSettings(incoming())
+        && isUpdateOwnerWhatsAppSettingsAction();
+
+      allow delete: if isSignedIn() && isAdmin() && settingId == 'whatsapp';
+    }
   }
 }

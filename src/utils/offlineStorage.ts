@@ -2,6 +2,7 @@ import type {
   MathSolution,
   WorkspaceTab,
 } from '../types/math';
+import { buildClassScopedCacheKey } from './classSolveGuide';
 import type {
   ClassroomAnnouncement,
   ClassroomCourse,
@@ -251,11 +252,12 @@ export function saveCachedSolution(
   problems: MathSolution[],
   storage: StorageLike | null = getDefaultStorage(),
   uid: string | null | undefined = activeUserScopeUid,
+  classLevel?: number | null,
 ): void {
   if (!storage || !Array.isArray(problems) || problems.length === 0) return;
   const storageKey = scopedStorageKey(STORAGE_SOLVE_CACHE_KEY, uid);
   if (!storageKey) return;
-  const key = normalizeOfflineCacheKey(query);
+  const key = buildClassScopedCacheKey(query, classLevel);
   if (!key) return;
   const cleanProblems = problems.filter(isValidMathSolution);
   if (cleanProblems.length === 0) return;
@@ -276,8 +278,9 @@ export function lookupCachedSolution(
   query: string,
   storage: StorageLike | null = getDefaultStorage(),
   uid: string | null | undefined = activeUserScopeUid,
+  classLevel?: number | null,
 ): MathSolution[] | null {
-  const key = normalizeOfflineCacheKey(query);
+  const key = buildClassScopedCacheKey(query, classLevel);
   if (!key) return null;
   const entries = readSolveCache(storage, uid);
   const found = entries.find((entry) => entry.key === key);

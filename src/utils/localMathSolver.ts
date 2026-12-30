@@ -2,7 +2,12 @@ import type { MathSolution, SolutionStep } from '../types/math';
 import { solveWordProblemLocally } from './localWordProblemSolver.ts';
 import { solveGeometryProblemLocally } from './localGeometrySolver.ts';
 import { explainTopicLocally, parseTheoryLineLocally } from './localTopicExplainer.ts';
-import { detectExerciseHeading } from './exerciseHelpers.ts';
+import {
+  asksForExampleOrDefinition,
+  detectExerciseHeading,
+  hasExerciseContent,
+  isPassiveTheoryOrExampleLine,
+} from './exerciseHelpers.ts';
 
 function gcd(a: number, b: number): number {
   let x = Math.abs(Math.round(a));
@@ -962,6 +967,8 @@ export function solveMathLocally(query: string): MathSolution[] | null {
   if (rawLines.length === 0) return null;
 
   const solved: MathSolution[] = [];
+  const exerciseOnlyMode = hasExerciseContent(query);
+  const wholeAskedTheory = asksForExampleOrDefinition(query);
   let activeExercise: string | undefined;
   let activeParent: string | null = null;
   let plainIndex = 1;
@@ -975,21 +982,31 @@ export function solveMathLocally(query: string): MathSolution[] | null {
       continue;
     }
 
-    // Attach a standalone "Example: ..." line directly onto the preceding definition/theory card
-    const followExMatch = line.match(/^(?:example|ex\.?|e\.?\s*g\.?)\s*[:\-–—]\s*(.+)$/i);
-    if (followExMatch && solved.length > 0 && solved[solved.length - 1].kind === 'topic') {
-      const exText = followExMatch[1].trim();
-      const prev = solved[solved.length - 1];
-      solved[solved.length - 1] = {
-        ...prev,
-        question: `Example: ${exText}`,
-        steps: [
-          ...prev.steps.filter((s) => s.lhs !== 'Example'),
-          { lhs: 'Example', op: '→', rhs: exText, note: 'Easy example from your file' },
-        ],
-        answer: exText,
-      };
+    // In exercise mode, skip passive textbook definitions/examples unless explicitly asked
+    if (exerciseOnlyMode && !wholeAskedTheory && isPassiveTheoryOrExampleLine(line)) {
       continue;
+    }
+
+    // Attach a standalone "Example: ..." line directly onto the preceding definition/theory card (non-exercise or when asked)
+    const followExMatch = line.match(/^(?:example|ex\.?|e\.?\s*g\.?)\s*[:\-–—]\s*(.+)$/i);
+    if (followExMatch) {
+      if (exerciseOnlyMode && !wholeAskedTheory) {
+        continue;
+      }
+      if (solved.length > 0 && solved[solved.length - 1].kind === 'topic') {
+        const exText = followExMatch[1].trim();
+        const prev = solved[solved.length - 1];
+        solved[solved.length - 1] = {
+          ...prev,
+          question: `Example: ${exText}`,
+          steps: [
+            ...prev.steps.filter((s) => s.lhs !== 'Example'),
+            { lhs: 'Example', op: '→', rhs: exText, note: 'Easy example from your file' },
+          ],
+          answer: exText,
+        };
+        continue;
+      }
     }
 
     const parentNum = detectParentQuestionNumber(line);
@@ -1002,8 +1019,18 @@ export function solveMathLocally(query: string): MathSolution[] | null {
     if (sub && activeParent) {
       const res = solveSingleMathLocally(sub.body);
       if (!res) return null;
+      const sanitizedRes =
+        exerciseOnlyMode && !asksForExampleOrDefinition(sub.body)
+          ? {
+              ...res,
+              kind: 'problem' as const,
+              definition: undefined,
+              explanation: undefined,
+              keyFormula: undefined,
+            }
+          : res;
       solved.push({
-        ...res,
+        ...sanitizedRes,
         ...(activeExercise ? { exercise: activeExercise } : {}),
         questionNumber: `${activeParent}(${sub.subLabel})`,
       });
@@ -1013,16 +1040,31 @@ export function solveMathLocally(query: string): MathSolution[] | null {
     const res = solveSingleMathLocally(line);
     if (!res) return null;
 
-    if (res.questionNumber) {
-      const baseMatch = res.questionNumber.match(/^Q(\d+)/i);
+    if (exerciseOnlyMode && res.kind === 'topic' && !asksForExampleOrDefinition(line)) {
+      continue;
+    }
+
+    const sanitizedRes =
+      exerciseOnlyMode && !asksForExampleOrDefinition(line)
+        ? {
+            ...res,
+            kind: 'problem' as const,
+            definition: undefined,
+            explanation: undefined,
+            keyFormula: undefined,
+          }
+        : res;
+
+    if (sanitizedRes.questionNumber) {
+      const baseMatch = sanitizedRes.questionNumber.match(/^Q(\d+)/i);
       if (baseMatch) activeParent = `Q${baseMatch[1]}`;
       solved.push({
-        ...res,
+        ...sanitizedRes,
         ...(activeExercise ? { exercise: activeExercise } : {}),
       });
     } else {
       solved.push({
-        ...res,
+        ...sanitizedRes,
         ...(activeExercise ? { exercise: activeExercise } : {}),
         questionNumber: `Q${plainIndex}`,
       });

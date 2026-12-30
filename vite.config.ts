@@ -52,6 +52,36 @@ export default defineConfig(() => {
               purpose: 'maskable',
             },
           ],
+          shortcuts: [
+            {
+              name: 'Solver & Upload',
+              short_name: 'Solver',
+              description: 'Upload PDF, Word, photo, or type a math problem',
+              url: '/?tab=solver',
+              icons: [{ src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
+            },
+            {
+              name: 'Book Reader',
+              short_name: 'Reader',
+              description: 'Read books, chapters, examples, and exercises',
+              url: '/?tab=reader',
+              icons: [{ src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
+            },
+            {
+              name: 'Topics & Formulas',
+              short_name: 'Topics',
+              description: 'Browse all math topics, formulas, and theory Q&A',
+              url: '/?tab=topics',
+              icons: [{ src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
+            },
+            {
+              name: 'Practice Sets',
+              short_name: 'Practice',
+              description: 'Practice questions with step-by-step checks',
+              url: '/?tab=practice',
+              icons: [{ src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
+            },
+          ],
         },
         workbox: {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,webmanifest}'],

@@ -276,3 +276,81 @@ export function groupByQuestionParent<T>(
   return groups;
 }
 
+/**
+ * Returns true ONLY when the user or a specific question explicitly asks for
+ * a definition or example (e.g. "Define prime numbers", "with an example",
+ * "give an example", "what is a rational number", "definition of matrix").
+ * Passive textbook boxes like "Definition: ..." or "Example 1: ..." return false
+ * so uploaded exercises do not trigger unrequested definitions or examples.
+ */
+export function asksForExampleOrDefinition(rawText: string): boolean {
+  const text = String(rawText ?? '').trim();
+  if (!text) return false;
+  return (
+    /\b(?:define|defining)\b/i.test(text) ||
+    /\b(?:give|show|write|provide|include|add|state|explain|with|using|list|need|want|please|plz)\b[^.\n]{0,40}\b(?:definitions?|examples?)\b/i.test(
+      text,
+    ) ||
+    /\b(?:definitions?|examples?)\s+(?:and|&|with)\s+(?:definitions?|examples?)\b/i.test(text) ||
+    /\b(?:meaning|concept)\s+of\b/i.test(text) ||
+    /\bwhat\s+(?:is|are)\s+(?:meant\s+by|(?:a|an)\s+(?!number\b|sum\b|value\b|digit\b|fraction\b|percent\b|percentage\b|angle\b|triangle\b|side\b|length\b|width\b|height\b|radius\b|area\b|perimeter\b|volume\b|product\b|quotient\b|remainder\b|total\b)[a-z])/i.test(
+      text,
+    ) ||
+    /^(?:definition|def\.?|example|examples)\s+(?:of|for)\s+[a-z]/im.test(text) ||
+    /\b(?:with|and)\s+(?:an?\s+|two\s+|three\s+|\d+\s+)?examples?\b/i.test(text)
+  );
+}
+
+/**
+ * Returns true for passive textbook theory/definition/example lines (e.g.
+ * "Definition: ...", "Theorem 1: ...", "Solved Example: ...", "Example 1: ...")
+ * that are NOT numbered exercise questions asking the student to define/give an example.
+ */
+export function isPassiveTheoryOrExampleLine(rawLine: string): boolean {
+  const trimmed = String(rawLine ?? '').trim();
+  if (!trimmed) return false;
+  if (/^(?:q(?:uestion)?\.?\s*\d+|\d+\s*[.)]|\([a-zivx]{1,4}\)\s+)/i.test(trimmed)) {
+    return false;
+  }
+  if (asksForExampleOrDefinition(trimmed)) {
+    return false;
+  }
+  return (
+    /^(?:definition|definitions|def\.?|theorem|theorems|property|properties|concept|concepts|rule|rules|formula|formulas|law|axiom|note|notes|summary|key\s+points?|remember)\s*\d*\s*[:\-–—]/i.test(
+      trimmed,
+    ) ||
+    /^(?:definition|definitions|theorem|theorems|property|properties|concept|concepts|notes?|summary|key\s+points?|solved\s+examples?|worked\s+examples?)\s*[:\-–—]?$/i.test(
+      trimmed,
+    ) ||
+    /^(?:(?:solved|worked|practice|illustrative)\s+)?(?:example|ex\.?|e\.?\s*g\.?)\s*\d*(?:\s*\([a-zivx]+\))?\s*[:\-–—]/i.test(
+      trimmed,
+    )
+  );
+}
+
+/**
+ * Detects whether text contains an exercise heading or multiple numbered questions/parts.
+ */
+export function hasExerciseContent(rawText: string): boolean {
+  const lines = String(rawText ?? '')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (lines.length === 0) return false;
+
+  const hasExerciseHeading = lines.some((l) => Boolean(detectExerciseHeading(l)));
+  const hasQuestionLines = lines.some((l) =>
+    /^(?:q(?:uestion)?\s*\d+|\d+\s*[.)]|\([a-zivx]{1,4}\)\s+)/i.test(l),
+  );
+  return hasExerciseHeading || (hasQuestionLines && lines.length >= 2);
+}
+
+/**
+ * Detects when uploaded or pasted text is an exercise where unrequested definitions
+ * and examples should NOT be added. Returns false when no exercise is present or when
+ * the user explicitly asks for definitions/examples.
+ */
+export function isExerciseOnlyText(rawText: string): boolean {
+  if (!hasExerciseContent(rawText)) return false;
+  return !asksForExampleOrDefinition(rawText);
+}

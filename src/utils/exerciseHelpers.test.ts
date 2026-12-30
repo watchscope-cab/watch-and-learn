@@ -177,3 +177,68 @@ test('groupByQuestionParent nests consecutive parts under their parent question 
   assert.equal(groups[3].hasParts, false);
 });
 
+test('isExerciseOnlyText suppresses unrequested definitions and examples in any exercise upload', async () => {
+  const {
+    isExerciseOnlyText,
+    asksForExampleOrDefinition,
+    isPassiveTheoryOrExampleLine,
+    hasExerciseContent,
+  } = await import('./exerciseHelpers.ts');
+
+  assert.equal(
+    isExerciseOnlyText('Exercise 1.1\n1. Solve by factorization: x^2 + 5x + 6 = 0\n2. x^2 - 9 = 0'),
+    true,
+  );
+  assert.equal(
+    isExerciseOnlyText('1. 2x + 4 = 10\n2. 3x - 6 = 9\n3. 5x = 25'),
+    true,
+  );
+  // Passive textbook definition box or worked example on an exercise page does NOT disable exercise-only mode
+  assert.equal(
+    isExerciseOnlyText('Definition: Prime numbers have exactly two factors.\nExercise 1.1\n1. List primes under 10'),
+    true,
+  );
+  assert.equal(
+    isExerciseOnlyText('Exercise 1.1\nWorked Example 1: 2 + 2 = 4\n1. 3 + 5\n2. 6 + 7'),
+    true,
+  );
+  // Explicit user request for definition/example DOES allow showing them
+  assert.equal(
+    isExerciseOnlyText('Exercise 1.1\n1. Define prime numbers and give an example\n2. 2x + 4 = 10'),
+    false,
+  );
+  assert.equal(hasExerciseContent('Exercise 1.1\n1. Define prime numbers'), true);
+  assert.equal(asksForExampleOrDefinition('Define Pythagoras theorem'), true);
+  assert.equal(asksForExampleOrDefinition('Show example and definition for linear equation'), true);
+  assert.equal(asksForExampleOrDefinition('What is a rational number?'), true);
+  assert.equal(asksForExampleOrDefinition('Definition of matrix'), true);
+  assert.equal(asksForExampleOrDefinition('Definition: Prime numbers have two factors.'), false);
+  assert.equal(asksForExampleOrDefinition('Example 1: Solve 2x + 3 = 7'), false);
+  assert.equal(asksForExampleOrDefinition('What is the area of a circle of radius 5?'), false);
+  assert.equal(isPassiveTheoryOrExampleLine('Definition: Prime numbers have two factors.'), true);
+  assert.equal(isPassiveTheoryOrExampleLine('Solved Example 1: Solve 2x + 3 = 7'), true);
+  assert.equal(isPassiveTheoryOrExampleLine('Q1. Define prime numbers'), false);
+  assert.equal(isExerciseOnlyText('Pythagoras Theorem'), false);
+  assert.equal(isExerciseOnlyText(''), false);
+});
+
+test('solveMathLocally skips passive definitions and examples inside exercise uploads unless asked', async () => {
+  const { solveMathLocally } = await import('./localMathSolver.ts');
+
+  const exWithPassiveTheory = [
+    'Definition: A linear equation has highest power 1.',
+    'Example: 1 + 1 = 2',
+    'Exercise 1.1',
+    '1. 2x + 4 = 10',
+    '2. 3x - 6 = 9',
+  ].join('\n');
+
+  const solved = solveMathLocally(exWithPassiveTheory);
+  assert.ok(solved && solved.length === 2);
+  assert.equal(solved[0].exercise, 'Exercise 1.1');
+  assert.equal(solved[0].questionNumber, 'Q1');
+  assert.equal(solved[0].definition, undefined);
+  assert.equal(solved[0].explanation, undefined);
+  assert.equal(solved[1].questionNumber, 'Q2');
+  assert.ok(solved.every((item) => item.kind !== 'topic'));
+});

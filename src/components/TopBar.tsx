@@ -12,9 +12,11 @@ import {
   FileText,
   FolderOpen,
   GraduationCap,
+  HelpCircle,
   Loader2,
   LogOut,
   MailCheck,
+  MessageCircle,
   PanelLeftClose,
   PanelLeftOpen,
   Pencil,
@@ -55,6 +57,7 @@ interface TopBarProps {
   onSignOut?: () => Promise<void>;
   showOwnerUsersButton?: boolean;
   onOpenOwnerUsers?: () => void;
+  onOpenOwnerWhatsApp?: () => void;
   selectedClass?: number;
   onOpenClassPicker?: () => void;
   landscapeMode?: boolean;
@@ -67,6 +70,7 @@ interface TopBarProps {
     showList?: boolean,
     initialIndex?: number,
   ) => void;
+  onOpenQuickGuide?: () => void;
 }
 
 export function TopBar({
@@ -91,6 +95,7 @@ export function TopBar({
   onSignOut,
   showOwnerUsersButton = false,
   onOpenOwnerUsers,
+  onOpenOwnerWhatsApp,
   selectedClass = 0,
   onOpenClassPicker,
   landscapeMode = false,
@@ -98,6 +103,7 @@ export function TopBar({
   readerBooks = [],
   onOpenMyDocuments,
   onOpenReaderExerciseOnBoard,
+  onOpenQuickGuide,
 }: TopBarProps) {
   const navItems: { id: WorkspaceTab; label: string }[] = [
     { id: 'home', label: 'Home' },
@@ -297,7 +303,7 @@ export function TopBar({
       />
 
       {/* Row 1: Classic MS Word Blue Title Bar with Quick Access + Document Title */}
-      <div className="mobile-landscape-header-row w-full px-2 h-10 sm:h-9 flex items-center justify-between gap-2 border-b border-white/10">
+      <div className="mobile-landscape-header-row w-full px-2 min-h-10 py-1 flex items-center justify-between gap-2 border-b border-white/10">
         <div className="flex items-center gap-1.5 min-w-0">
           {onTogglePanel && activeTab !== 'home' && activeTab !== 'reader' && (
             <button
@@ -347,80 +353,83 @@ export function TopBar({
         </div>
 
         <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
-          {onOpenClassPicker && isSignedIn && (
-            <button
-              type="button"
-              data-testid="topbar-class-btn"
-              onClick={onOpenClassPicker}
-              className="py-1 px-2 text-[11px] sm:text-xs font-semibold whitespace-nowrap shrink-0 rounded-sm bg-white/15 hover:bg-white/25 text-white border border-white/25 inline-flex items-center gap-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
-              title="Select your class (Class 1 to Class 12)"
+          {/* Stacked Pair 1: USERs with Class button directly under it */}
+          {((showOwnerUsersButton && onOpenOwnerUsers) || (onOpenClassPicker && isSignedIn)) && (
+            <div
+              data-testid="topbar-users-class-stack"
+              className="flex flex-col items-stretch justify-center gap-0.5 shrink-0"
             >
-              <GraduationCap className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              <span>{selectedClass >= 1 ? `Class ${selectedClass}` : 'Class'}</span>
-            </button>
-          )}
-
-          {showInstallButton && onOpenInstall && (
-            <button
-              type="button"
-              onClick={onOpenInstall}
-              className="py-1 px-1.5 sm:px-2 text-[11px] sm:text-xs font-medium whitespace-nowrap shrink-0 rounded-sm text-white/90 hover:bg-white/15 hover:text-white inline-flex items-center gap-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
-            >
-              <Smartphone className="w-3.5 h-3.5 hidden sm:inline shrink-0" aria-hidden="true" />
-              <span className="hidden sm:inline">Install App</span>
-              <span className="sm:hidden">Install</span>
-            </button>
-          )}
-
-          {onToggleLandscape && (
-            <button
-              type="button"
-              data-testid="topbar-landscape-btn"
-              onClick={onToggleLandscape}
-              aria-pressed={landscapeMode}
-              title={landscapeMode ? 'Exit landscape view' : 'Switch to mobile landscape view'}
-              className={`lg:hidden py-1 px-1.5 sm:px-2 text-[11px] sm:text-xs font-semibold whitespace-nowrap shrink-0 rounded-sm border inline-flex items-center gap-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white ${
-                landscapeMode
-                  ? 'bg-white text-[#185abd] border-white shadow-sm'
-                  : 'bg-white/15 hover:bg-white/25 text-white border-white/25'
-              }`}
-            >
-              <RotateCw className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              <span className="hidden sm:inline">{landscapeMode ? 'Portrait' : 'Landscape'}</span>
-              <span className="sr-only sm:hidden">{landscapeMode ? 'Portrait' : 'Landscape'}</span>
-            </button>
-          )}
-
-          {showOwnerUsersButton && onOpenOwnerUsers && (
-            <button
-              type="button"
-              data-testid="topbar-owner-users-btn"
-              onClick={onOpenOwnerUsers}
-              className="py-1 px-2 text-[11px] sm:text-xs font-bold whitespace-nowrap shrink-0 rounded-sm bg-amber-300 hover:bg-amber-200 text-slate-900 border border-amber-400/70 inline-flex items-center gap-1 shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
-              title="Owner only: View registered accounts (user data is private)"
-            >
-              <Users className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              <span>USERs</span>
-            </button>
-          )}
-
-          {isSignedIn && onOpenMyDocuments && (
-            <button
-              type="button"
-              data-testid="topbar-my-documents-btn"
-              onClick={onOpenMyDocuments}
-              title="My Documents — Saved privately to your account"
-              className="py-1 px-2 sm:px-2.5 text-[11px] sm:text-xs font-bold whitespace-nowrap shrink-0 rounded-sm bg-white/15 hover:bg-white/25 text-white border border-white/30 inline-flex items-center gap-1.5 shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
-            >
-              <FolderOpen className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              <span className="hidden sm:inline">My Documents</span>
-              <span className="sm:hidden">Docs</span>
-              {readerBooks.length > 0 && (
-                <span className="min-w-[16px] h-4 px-1 rounded-full bg-white text-[#185abd] text-[10px] font-bold inline-flex items-center justify-center">
-                  {readerBooks.length}
-                </span>
+              {showOwnerUsersButton && onOpenOwnerUsers && (
+                <button
+                  type="button"
+                  data-testid="topbar-owner-users-btn"
+                  onClick={onOpenOwnerUsers}
+                  className="h-6 px-1.5 sm:px-2 text-[11px] font-bold whitespace-nowrap rounded-sm bg-amber-300 hover:bg-amber-200 text-slate-900 border border-amber-400/70 inline-flex items-center justify-center gap-1 shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                  title="Owner only: View registered accounts (user data is private)"
+                >
+                  <Users className="w-3 h-3 shrink-0" aria-hidden="true" />
+                  <span>USERs</span>
+                </button>
               )}
-            </button>
+
+              {onOpenClassPicker && isSignedIn && (
+                <button
+                  type="button"
+                  data-testid="topbar-class-btn"
+                  onClick={onOpenClassPicker}
+                  className="h-5 px-1.5 sm:px-2 text-[10px] font-semibold whitespace-nowrap rounded-sm bg-white/10 hover:bg-white/20 text-white/95 border border-white/25 inline-flex items-center justify-center gap-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                  title="Select your class (Class 1 to Class 12)"
+                >
+                  <GraduationCap className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
+                  <span>{selectedClass >= 1 ? `Class ${selectedClass}` : 'Class'}</span>
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* Stacked Pair 2: My Documents with Landscape button directly under it */}
+          {((isSignedIn && onOpenMyDocuments) || onToggleLandscape) && (
+            <div
+              data-testid="topbar-docs-landscape-stack"
+              className="flex flex-col items-stretch justify-center gap-0.5 shrink-0"
+            >
+              {isSignedIn && onOpenMyDocuments && (
+                <button
+                  type="button"
+                  data-testid="topbar-my-documents-btn"
+                  onClick={onOpenMyDocuments}
+                  title="My Documents — Saved privately to your account"
+                  className="h-6 px-2 sm:px-2.5 text-[11px] font-bold whitespace-nowrap rounded-sm bg-white/15 hover:bg-white/25 text-white border border-white/30 inline-flex items-center justify-center gap-1 shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                >
+                  <FolderOpen className="w-3 h-3 shrink-0" aria-hidden="true" />
+                  <span className="hidden sm:inline">My Documents</span>
+                  <span className="sm:hidden">Docs</span>
+                  {readerBooks.length > 0 && (
+                    <span className="min-w-[15px] h-3.5 px-1 rounded-full bg-white text-[#185abd] text-[9px] font-bold inline-flex items-center justify-center">
+                      {readerBooks.length}
+                    </span>
+                  )}
+                </button>
+              )}
+
+              {onToggleLandscape && (
+                <button
+                  type="button"
+                  data-testid="topbar-landscape-btn"
+                  onClick={onToggleLandscape}
+                  aria-pressed={landscapeMode}
+                  title={landscapeMode ? 'Exit landscape view' : 'Switch to landscape view'}
+                  className={`h-5 px-2 sm:px-2.5 text-[10px] font-semibold whitespace-nowrap rounded-sm border inline-flex items-center justify-center gap-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white ${
+                    landscapeMode
+                      ? 'bg-white text-[#185abd] border-white shadow-sm'
+                      : 'bg-white/10 hover:bg-white/20 text-white/95 border-white/25'
+                  }`}
+                >
+                  <RotateCw className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
+                  <span>{landscapeMode ? 'Portrait' : 'Landscape'}</span>
+                </button>
+              )}
+            </div>
           )}
 
           {onOpenAuth && authReady && !isSignedIn && (
@@ -436,40 +445,80 @@ export function TopBar({
             </button>
           )}
 
+          {/* Stacked Pair 3: Account ID with owner-only WhatsApp button directly under it */}
           {isSignedIn && (
-            <button
-              ref={accountBtnRef}
-              type="button"
-              data-testid="topbar-account-btn"
-              aria-haspopup="menu"
-              aria-expanded={accountMenuOpen}
-              onClick={() => {
-                if (!accountMenuOpen) updateAccountMenuPosition();
-                setAccountMenuOpen((v) => !v);
-              }}
-              className="py-0.5 pl-0.5 pr-1.5 sm:pr-2 rounded-full bg-white/15 hover:bg-white/25 border border-white/25 text-white text-[11px] sm:text-xs font-semibold inline-flex items-center gap-1.5 max-w-[140px] sm:max-w-[180px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white shrink-0"
-              title={resolvedEmail || resolvedName || 'Account'}
+            <div
+              data-testid="topbar-account-whatsapp-stack"
+              className="flex flex-col items-stretch justify-center gap-0.5 shrink-0"
             >
-              <span className="w-5 h-5 sm:w-6 sm:h-6 rounded-full bg-white text-[#185abd] text-[10px] font-bold inline-flex items-center justify-center shrink-0">
-                {initials}
-              </span>
-              <span className="hidden sm:inline truncate">
-                {resolvedName || resolvedEmail || 'Account'}
-              </span>
-              <ChevronDown className="w-3 h-3 shrink-0 opacity-85" aria-hidden="true" />
-            </button>
+              <button
+                ref={accountBtnRef}
+                type="button"
+                data-testid="topbar-account-btn"
+                aria-haspopup="menu"
+                aria-expanded={accountMenuOpen}
+                onClick={() => {
+                  if (!accountMenuOpen) updateAccountMenuPosition();
+                  setAccountMenuOpen((v) => !v);
+                }}
+                className="h-6 pl-0.5 pr-1.5 sm:pr-2 rounded-sm bg-white/15 hover:bg-white/25 border border-white/25 text-white text-[11px] font-semibold inline-flex items-center justify-center gap-1 max-w-[140px] sm:max-w-[180px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white shrink-0"
+                title={resolvedEmail || resolvedName || 'Account'}
+              >
+                <span className="w-4 h-4 sm:w-5 sm:h-5 rounded-full bg-white text-[#185abd] text-[9px] font-bold inline-flex items-center justify-center shrink-0">
+                  {initials}
+                </span>
+                <span className="hidden sm:inline truncate">
+                  {resolvedName || resolvedEmail || 'Account'}
+                </span>
+                <ChevronDown className="w-3 h-3 shrink-0 opacity-85" aria-hidden="true" />
+              </button>
+
+              {showOwnerUsersButton && onOpenOwnerWhatsApp && (
+                <button
+                  type="button"
+                  data-testid="topbar-owner-whatsapp-btn"
+                  onClick={onOpenOwnerWhatsApp}
+                  title="Owner only: Share app on WhatsApp & change WhatsApp number"
+                  aria-label="Share app on WhatsApp"
+                  className="h-5 px-1.5 sm:px-2 text-[10px] font-bold whitespace-nowrap rounded-sm bg-[#25d366] hover:bg-[#1ebe5a] text-slate-950 border border-emerald-300/80 inline-flex items-center justify-center gap-1 shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                >
+                  <MessageCircle className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
+                  <span>WhatsApp</span>
+                </button>
+              )}
+            </div>
           )}
 
-          <button
-            type="button"
-            onClick={onOpenExport}
-            aria-label="Export Sheet"
-            className="px-2 sm:px-3 py-1 rounded-sm bg-white hover:bg-blue-50 text-[#185abd] text-[11px] sm:text-xs font-bold inline-flex items-center gap-1 sm:gap-1.5 shadow-sm transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-1 focus-visible:ring-offset-[#185abd]"
+          {/* Stacked Pair 4: Export Sheet with Install button directly under it */}
+          <div
+            data-testid="topbar-export-install-stack"
+            className="flex flex-col items-stretch justify-center gap-0.5 shrink-0"
           >
-            <Download className="w-3.5 h-3.5" aria-hidden="true" />
-            <span className="hidden sm:inline">Export Sheet</span>
-            <span className="sm:hidden">Export</span>
-          </button>
+            <button
+              type="button"
+              data-testid="topbar-export-btn"
+              onClick={onOpenExport}
+              aria-label="Export Sheet"
+              className="h-6 px-2 sm:px-2.5 rounded-sm bg-white hover:bg-blue-50 text-[#185abd] text-[11px] font-bold inline-flex items-center justify-center gap-1 shadow-sm transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-1 focus-visible:ring-offset-[#185abd]"
+            >
+              <Download className="w-3 h-3 shrink-0" aria-hidden="true" />
+              <span className="hidden sm:inline">Export Sheet</span>
+              <span className="sm:hidden">Export</span>
+            </button>
+
+            {showInstallButton && onOpenInstall && (
+              <button
+                type="button"
+                data-testid="topbar-install-btn"
+                onClick={onOpenInstall}
+                className="h-5 px-2 sm:px-2.5 text-[10px] font-semibold whitespace-nowrap rounded-sm bg-white/15 hover:bg-white/25 text-white border border-white/25 inline-flex items-center justify-center gap-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+              >
+                <Smartphone className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
+                <span className="hidden sm:inline">Install App</span>
+                <span className="sm:hidden">Install</span>
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
@@ -693,6 +742,34 @@ export function TopBar({
                 </span>
               </span>
             </button>
+
+            {onOpenQuickGuide && (
+              <>
+                <div className="my-1 border-t border-slate-100" />
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="file-menu-guide-btn"
+                  onClick={() => {
+                    setFileMenuOpen(false);
+                    onOpenQuickGuide();
+                  }}
+                  className="w-full px-3 py-2.5 text-left hover:bg-[#f3f2f1] flex items-center gap-3 transition-colors focus-visible:outline-none focus-visible:bg-[#eff6ff]"
+                >
+                  <span className="w-8 h-8 rounded-sm bg-slate-100 text-slate-700 inline-flex items-center justify-center shrink-0">
+                    <HelpCircle className="w-4 h-4" aria-hidden="true" />
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block text-xs font-semibold text-slate-900">
+                      Quick Guide &amp; Shortcuts
+                    </span>
+                    <span className="block text-[11px] text-slate-500">
+                      Windows keys &amp; mobile tips (?)
+                    </span>
+                  </span>
+                </button>
+              </>
+            )}
           </div>,
           document.body,
         )}

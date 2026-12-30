@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -58,6 +58,8 @@ interface BookReaderPanelProps {
   books: ExtractedReaderBook[];
   onSaveBook: (book: ExtractedReaderBook) => void;
   onDeleteBook: (bookId: string) => void;
+  onChangeClass?: (classLevel: number) => void;
+  onOpenClassPicker?: () => void;
   onOpenOnBoard: (
     solutions: MathSolution[],
     sourceLabel: string,
@@ -119,6 +121,8 @@ export function BookReaderPanel({
   books,
   onSaveBook,
   onDeleteBook,
+  onChangeClass,
+  onOpenClassPicker,
   onOpenOnBoard,
 }: BookReaderPanelProps) {
   const pdfInputRef = useRef<HTMLInputElement | null>(null);
@@ -153,43 +157,84 @@ export function BookReaderPanel({
   const [pastedTitle, setPastedTitle] = useState('');
   const [pageFrom, setPageFrom] = useState('');
   const [pageTo, setPageTo] = useState('');
+  const [uploadClearedView, setUploadClearedView] = useState(false);
+  const extractRunIdRef = useRef(0);
 
-  const activeBook = useMemo(
-    () => books.find((b) => b.id === activeBookId) || books[0] || null,
-    [books, activeBookId],
-  );
+  useEffect(() => {
+    if (selectedClass >= 1 && selectedClass <= 12) {
+      setClassChoice(selectedClass);
+    }
+  }, [selectedClass]);
+
+  const activeBook = useMemo(() => {
+    if (uploadClearedView && !activeBookId) return null;
+    if (activeBookId) {
+      return books.find((b) => b.id === activeBookId) || null;
+    }
+    return books[0] || null;
+  }, [books, activeBookId, uploadClearedView]);
 
   const stats = useMemo(() => (activeBook ? getReaderBookStats(activeBook) : null), [activeBook]);
 
+  const ensureReaderClassSelected = (): boolean => {
+    if (classChoice >= 1 && classChoice <= 12) return true;
+    setErrorMsg('Please select your class (Class 1 to Class 12) first so extraction and solutions match your class.');
+    onOpenClassPicker?.();
+    return false;
+  };
+
   const addFilesToQueue = (list: FileList | null) => {
     if (!list || list.length === 0) return;
+    // Cancel any previous in-flight extraction and auto-remove previous upload file & view
+    extractRunIdRef.current += 1;
     const incoming = Array.from(list);
-    setErrorMsg(null);
-    setQueuedFiles((prev) => {
-      const seen = new Set(prev.map((f) => `${f.name}::${f.size}::${f.lastModified}`));
-      const next = [...prev];
-      for (const file of incoming) {
-        const key = `${file.name}::${file.size}::${file.lastModified}`;
-        if (!seen.has(key)) {
-          seen.add(key);
-          next.push(file);
-        }
+    const seen = new Set<string>();
+    const next: File[] = [];
+    for (const file of incoming) {
+      const key = `${file.name}::${file.size}::${file.lastModified}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        next.push(file);
       }
-      return next;
-    });
+    }
+    setExtracting(false);
+    setProgressStage('');
+    setProgressPct(0);
+    setErrorMsg(null);
+    setPastedText('');
+    setPastedTitle('');
+    setPasteOpen(false);
+    setPageFrom('');
+    setPageTo('');
+    setSearchQuery('');
+    setFilterMode('all');
+    setBookStyleOpen(false);
+    setOpenChapterIds(new Set());
+    setSelectedNavChapterId(null);
+    setSelectedNavSection(null);
+    setActiveBookId(null);
+    setUploadClearedView(true);
+    setQueuedFiles(next);
+    if (classChoice < 1 || classChoice > 12) {
+      setErrorMsg('Please select your class (Class 1 to Class 12) before extracting.');
+      onOpenClassPicker?.();
+    }
   };
 
   const hasQueuedPdf = queuedFiles.some((f) => detectDocumentFileType(f) === 'pdf');
 
   const handleExtract = async () => {
+    if (!ensureReaderClassSelected()) return;
     const hasPaste = pasteOpen && pastedText.trim().length > 0;
     if (queuedFiles.length === 0 && !hasPaste) {
       setErrorMsg('Upload a PDF, Word document, image, photo — or paste textbook text first.');
       return;
     }
+    const runId = ++extractRunIdRef.current;
+    const filesSnapshot = [...queuedFiles];
     setErrorMsg(null);
     setExtracting(true);
-    setProgressStage(hasPaste && queuedFiles.length === 0 ? 'Reading pasted text…' : 'Reading uploaded files…');
+    setProgressStage(hasPaste && filesSnapshot.length === 0 ? 'Reading pasted text…' : 'Reading uploaded files…');
     setProgressPct(4);
     try {
       const fromNum = Number(pageFrom);
@@ -203,25 +248,28 @@ export function BookReaderPanel({
           : undefined;
 
       const result =
-        hasPaste && queuedFiles.length === 0
+        hasPaste && filesSnapshot.length === 0
           ? await extractEducationalBookFromText(pastedText, {
               bookName: pastedTitle.trim() || undefined,
               classHint: classChoice >= 1 && classChoice <= 12 ? classChoice : undefined,
               subjectHint: subjectChoice !== 'Auto-detect' ? subjectChoice : undefined,
               onProgress: ({ stage, percent }) => {
+                if (runId !== extractRunIdRef.current) return;
                 setProgressStage(stage);
                 setProgressPct(percent);
               },
             })
-          : await extractEducationalBookFiles(queuedFiles, {
+          : await extractEducationalBookFiles(filesSnapshot, {
               classHint: classChoice >= 1 && classChoice <= 12 ? classChoice : undefined,
               subjectHint: subjectChoice !== 'Auto-detect' ? subjectChoice : undefined,
               pageRange,
               onProgress: ({ stage, percent }) => {
+                if (runId !== extractRunIdRef.current) return;
                 setProgressStage(stage);
                 setProgressPct(percent);
               },
             });
+      if (runId !== extractRunIdRef.current) return;
       if (result.chapters.length === 0) {
         setErrorMsg(
           'No solved examples or exercise questions were detected. Try clearer pages, another page range, or paste text directly.',
@@ -229,12 +277,15 @@ export function BookReaderPanel({
         return;
       }
       onSaveBook(result);
+      setUploadClearedView(false);
       setActiveBookId(result.id);
       setOpenChapterIds(new Set(result.chapters.slice(0, 2).map((ch) => ch.id)));
       setSelectedNavChapterId(result.chapters[0]?.id ?? null);
       setSelectedNavSection(null);
       setQueuedFiles([]);
-      if (hasPaste && queuedFiles.length === 0) {
+      setPageFrom('');
+      setPageTo('');
+      if (hasPaste && filesSnapshot.length === 0) {
         setPastedText('');
         setPastedTitle('');
         setPasteOpen(false);
@@ -243,13 +294,16 @@ export function BookReaderPanel({
       setFilterMode('all');
       setBookStyleOpen(true);
     } catch (err) {
+      if (runId !== extractRunIdRef.current) return;
       setErrorMsg(
         err instanceof Error ? err.message : 'Extraction failed. Please try again.',
       );
     } finally {
-      setExtracting(false);
-      setProgressStage('');
-      setProgressPct(0);
+      if (runId === extractRunIdRef.current) {
+        setExtracting(false);
+        setProgressStage('');
+        setProgressPct(0);
+      }
     }
   };
 
@@ -407,7 +461,7 @@ export function BookReaderPanel({
           <div className="bg-white rounded-xl shadow-xl px-6 py-4 text-center space-y-1 border border-blue-200">
             <FileUp className="w-8 h-8 text-[#185abd] mx-auto" aria-hidden="true" />
             <p className="text-sm font-bold text-slate-900">Drop PDF, Word, images, or photos here</p>
-            <p className="text-xs text-slate-500">They will be queued for chapter &amp; exercise extraction.</p>
+            <p className="text-xs text-slate-500">Replaces any previous upload for chapter &amp; exercise extraction.</p>
           </div>
         </div>
       )}
@@ -502,10 +556,23 @@ export function BookReaderPanel({
             <select
               aria-label="Select class"
               value={classChoice}
-              onChange={(e) => setClassChoice(Number(e.target.value))}
-              className="h-8 px-2 rounded-md border border-slate-300 bg-white text-[11px] font-semibold text-slate-800 focus:outline-none focus:border-[#185abd]"
+              onChange={(e) => {
+                const next = Number(e.target.value);
+                setClassChoice(next);
+                if (next >= 1 && next <= 12) {
+                  setErrorMsg(null);
+                  onChangeClass?.(next);
+                }
+              }}
+              className={`h-8 px-2 rounded-md border text-[11px] font-semibold focus:outline-none focus:border-[#185abd] ${
+                classChoice >= 1 && classChoice <= 12
+                  ? 'border-slate-300 bg-white text-slate-800'
+                  : 'border-amber-400 bg-amber-50 text-amber-950'
+              }`}
             >
-              <option value={0}>Auto Class</option>
+              <option value={0} disabled>
+                Select Class *
+              </option>
               {Array.from({ length: 12 }, (_, i) => i + 1).map((lvl) => (
                 <option key={lvl} value={lvl}>
                   Class {lvl}
@@ -1360,7 +1427,7 @@ export function BookReaderPanel({
                                           dir={isUrdu ? 'rtl' : 'ltr'}
                                           onClick={() => openQuestionOnBoard(0)}
                                           title={`Show ${q.number} on board`}
-                                          className="w-full text-left font-serif text-[13px] text-slate-900 leading-relaxed whitespace-pre-line rounded px-1.5 py-1 -mx-1.5 hover:bg-blue-50/80 transition-colors cursor-pointer"
+                                          className="w-full text-left font-serif text-[13px] text-[#c81e1e] font-semibold leading-relaxed whitespace-pre-line rounded px-1.5 py-1 -mx-1.5 hover:bg-rose-50/80 transition-colors cursor-pointer"
                                         >
                                           <MathText text={formatBookStyleWriting(q.statement)} />
                                         </button>
@@ -1394,9 +1461,9 @@ export function BookReaderPanel({
                                                   type="button"
                                                   onClick={() => openQuestionOnBoard(pIdx)}
                                                   title={`Show ${q.number} ${part.label} on board`}
-                                                  className="flex-1 min-w-0 text-left leading-relaxed cursor-pointer"
+                                                  className="flex-1 min-w-0 text-left leading-relaxed cursor-pointer text-[#c81e1e] font-semibold"
                                                 >
-                                                  <strong className="font-sans text-[11.5px] text-indigo-700 mr-1.5">
+                                                  <strong className="font-sans text-[11.5px] text-[#c81e1e] mr-1.5">
                                                     {formatBookStyleWriting(part.label)}
                                                   </strong>
                                                   <MathText text={formatBookStyleWriting(part.text)} />
@@ -1419,7 +1486,7 @@ export function BookReaderPanel({
                                           </p>
                                         )}
                                         {q.answer && (
-                                          <p className="font-serif text-[12.5px] font-bold text-emerald-800">
+                                          <p className="font-serif text-[12.5px] font-bold text-[#0b3a82]">
                                             Answer: <MathText text={formatBookStyleWriting(q.answer)} />
                                           </p>
                                         )}

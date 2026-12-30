@@ -19,6 +19,7 @@ import { parseUnsolvedQuestionList, validateSolveInput } from '../utils/mathEngi
 import { solveMathLocally } from '../utils/localMathSolver';
 import { mergeSolvedOverrides, partitionLocalSolveList } from '../utils/solveList';
 import { formatSelectedClassLabel } from '../utils/curriculumFilters';
+import { isValidSelectedClass } from '../utils/classSolveGuide';
 import { prepareImageAttachment } from '../utils/imageEnhance';
 import {
   MAX_UPLOAD_MB,
@@ -31,7 +32,12 @@ import {
 } from '../utils/documentBatch';
 import { extractDocxTextOffline } from '../utils/offlineDocx';
 import { extractPdfTextLayerFast, extractPdfTextOffline } from '../utils/offlinePdf';
-import { detectExerciseHeading } from '../utils/exerciseHelpers';
+import {
+  asksForExampleOrDefinition,
+  detectExerciseHeading,
+  isExerciseOnlyText,
+  isPassiveTheoryOrExampleLine,
+} from '../utils/exerciseHelpers';
 import { looksLikeTheoryLine } from '../utils/localTopicExplainer';
 import { recognizeImageTextOffline } from '../utils/offlineOcr';
 import {
@@ -218,6 +224,7 @@ export function SolverPanel({
   autoEnhanceRef.current = autoEnhanceScan;
   const activeRunIdRef = useRef(0);
   const activeAbortRef = useRef<AbortController | null>(null);
+  const activeExtractAbortRef = useRef<AbortController | null>(null);
   const processFilesRef = useRef<(fileList: File[] | FileList) => Promise<void>>(async () => {});
 
   const insertSymbol = (sym: string) => {
@@ -237,7 +244,18 @@ export function SolverPanel({
     });
   };
 
+  const ensureClassSelected = (): boolean => {
+    if (isValidSelectedClass(selectedClass)) return true;
+    setBanner({
+      type: 'error',
+      text: 'Please select your class (Class 1 to Class 12) first so every solution matches your class.',
+    });
+    onOpenClassPicker?.();
+    return false;
+  };
+
   const processFiles = async (fileList: File[] | FileList) => {
+    if (!ensureClassSelected()) return;
     const incoming = Array.from(fileList).slice(0, MAX_BATCH_FILES);
     if (incoming.length === 0) return;
 
@@ -275,12 +293,41 @@ export function SolverPanel({
       return;
     }
 
+    // Cancel any previous upload, extraction, or solve immediately so files never mix
+    activeAbortRef.current?.abort();
+    activeAbortRef.current = null;
+    activeExtractAbortRef.current?.abort();
+    const extractAbortController = new AbortController();
+    activeExtractAbortRef.current = extractAbortController;
+    const uploadRunId = ++activeRunIdRef.current;
+
+    const acceptedFiles = [...textFiles, ...docxFiles, ...pdfFiles, ...imageFiles];
+    const incomingLabel =
+      acceptedFiles.length === 1
+        ? acceptedFiles[0].name || 'Uploaded file'
+        : `${acceptedFiles.length} files: ${acceptedFiles
+            .slice(0, 2)
+            .map((f) => f.name || 'file')
+            .join(', ')}${acceptedFiles.length > 2 ? '…' : ''}`;
+
+    // Immediately wipe previous file's text, attachments, extracted rows, and board state
+    setQuery('');
+    setExtractedFromFile(false);
+    setAttachments([]);
+    setEditableQuestions([]);
+    setLowQualityNotice(null);
+    setLoading(false);
+    setExtracting(false);
+    if (fileInputRef.current) fileInputRef.current.value = '';
+    if (cameraInputRef.current) cameraInputRef.current.value = '';
+    onStartUpload(incomingLabel);
+
     setBanner({
       type: 'info',
       text:
         totalAccepted > 1
           ? `Reading ${totalAccepted} documents in parallel...`
-          : `Reading ${incoming[0].name || 'document'} fast...`,
+          : `Reading ${acceptedFiles[0].name || 'document'} fast...`,
     });
 
     const textEntries: Array<{ fileName: string; text: string }> = [];
@@ -324,6 +371,8 @@ export function SolverPanel({
                 })),
               );
               const controller = new AbortController();
+              const abortFromParent = () => controller.abort();
+              extractAbortController.signal.addEventListener('abort', abortFromParent, { once: true });
               const timer = window.setTimeout(() => controller.abort(), 20000);
               try {
                 const res = await fetch('/api/parse-docx', {
@@ -347,6 +396,7 @@ export function SolverPanel({
                   parsedResults.push({ fileName: filesPayload[0].fileName, text: data.text });
                 }
               } finally {
+                extractAbortController.signal.removeEventListener('abort', abortFromParent);
                 window.clearTimeout(timer);
               }
             }
@@ -366,7 +416,9 @@ export function SolverPanel({
           const name = f.name || 'document.pdf';
           try {
             const fast = await extractPdfTextLayerFast(f, (status) => {
-              setBanner({ type: 'info', text: status });
+              if (uploadRunId === activeRunIdRef.current) {
+                setBanner({ type: 'info', text: status });
+              }
             });
             if (fast.text && fast.text.length >= 12) {
               return { kind: 'text', fileName: name, text: fast.text };
@@ -419,6 +471,8 @@ export function SolverPanel({
       imageTask,
     ]);
 
+    if (uploadRunId !== activeRunIdRef.current) return;
+
     if (textRes.status === 'fulfilled') {
       textRes.value.forEach((r, idx) => {
         if (r.status === 'fulfilled' && r.value.text) textEntries.push(r.value);
@@ -459,9 +513,8 @@ export function SolverPanel({
     const mergedText = mergeExtractedTexts(textEntries);
 
     if (mergedText || newMediaItems.length > 0) {
-      // Cancel any previous in-flight upload solve so stale responses never overwrite this upload
-      activeAbortRef.current?.abort();
-      const runId = ++activeRunIdRef.current;
+      if (uploadRunId !== activeRunIdRef.current) return;
+      const runId = uploadRunId;
 
       const allNames = [
         ...textEntries.map((t) => t.fileName),
@@ -504,6 +557,8 @@ export function SolverPanel({
       if (uniqueReasons.length > 0) {
         if (newMediaItems.length > 0) {
           await extractIntoQuestionListFirst(textEntries, newMediaItems, {
+            runId,
+            signal: extractAbortController.signal,
             sourceLabel: uploadLabel,
             startedAt,
             warnings,
@@ -552,7 +607,7 @@ export function SolverPanel({
           parsedUpload.items.length >= 2 &&
           (typeof navigator === 'undefined' || navigator.onLine !== false)
         ) {
-          await handleSolveGivenList(strippedUpload || mergedText, uploadLabel, true);
+          await handleSolveGivenList(strippedUpload || mergedText, uploadLabel, true, runId);
           return;
         }
       }
@@ -578,6 +633,8 @@ export function SolverPanel({
         textEntries,
       });
     } else {
+      if (uploadRunId !== activeRunIdRef.current) return;
+      onUploadFailed();
       setBanner({
         type: 'error',
         text: warnings[0] || 'Could not read the selected file(s).',
@@ -626,6 +683,7 @@ export function SolverPanel({
 
   const handleToggleAutoEnhance = async (checked: boolean) => {
     setAutoEnhanceScan(checked);
+    const runIdAtStart = activeRunIdRef.current;
     const hasImages = attachments.some(
       (item) => item.sourceFile && item.mimeType !== 'application/pdf',
     );
@@ -652,6 +710,7 @@ export function SolverPanel({
         }
       }),
     );
+    if (runIdAtStart !== activeRunIdRef.current) return;
     setAttachments(updated);
     setBanner({ type: 'success', text: 'Photo clarity updated.' });
   };
@@ -699,6 +758,13 @@ export function SolverPanel({
   };
 
   const handleClearInputAll = () => {
+    activeAbortRef.current?.abort();
+    activeAbortRef.current = null;
+    activeExtractAbortRef.current?.abort();
+    activeExtractAbortRef.current = null;
+    activeRunIdRef.current += 1;
+    setLoading(false);
+    setExtracting(false);
     setQuery('');
     setExtractedFromFile(false);
     setEditableQuestions([]);
@@ -755,12 +821,15 @@ export function SolverPanel({
     baseTextEntries: Array<{ fileName: string; text: string }>,
     mediaItems: AttachmentItem[],
     opts: {
+      runId: number;
+      signal?: AbortSignal;
       sourceLabel: string;
       startedAt: number;
       warnings: string[];
       lowQualityReasons: string[];
     },
   ) => {
+    if (opts.runId !== activeRunIdRef.current) return;
     setExtracting(true);
     setBanner({
       type: 'info',
@@ -774,14 +843,20 @@ export function SolverPanel({
     try {
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
         const offline = await extractAttachmentsOffline(mediaItems, (status) => {
-          setBanner({ type: 'info', text: status });
+          if (opts.runId === activeRunIdRef.current) {
+            setBanner({ type: 'info', text: status });
+          }
         });
+        if (opts.runId !== activeRunIdRef.current) return;
         setAttachments(offline.updatedItems);
         extractedEntries.push(...offline.entries);
         warnings.push(...offline.warnings);
         usedOfflineFallback = true;
       } else {
         const settled = await runWithConcurrency(mediaItems, 3, async (item) => {
+          if (opts.runId !== activeRunIdRef.current || opts.signal?.aborted) {
+            throw new DOMException('Aborted', 'AbortError');
+          }
           if (item.mimeType === 'application/pdf' && item.sourceFile) {
             try {
               const fast = await extractPdfTextLayerFast(item.sourceFile);
@@ -793,7 +868,13 @@ export function SolverPanel({
             }
           }
 
+          if (opts.runId !== activeRunIdRef.current || opts.signal?.aborted) {
+            throw new DOMException('Aborted', 'AbortError');
+          }
+
           const controller = new AbortController();
+          const abortFromParent = () => controller.abort();
+          opts.signal?.addEventListener('abort', abortFromParent, { once: true });
           const timeoutId = window.setTimeout(() => controller.abort(), 55000);
           try {
             const res = await fetch('/api/extract', {
@@ -804,6 +885,7 @@ export function SolverPanel({
                 base64: item.base64,
                 mimeType: item.mimeType,
                 fileName: item.fileName,
+                includeTheory: asksForExampleOrDefinition(query),
               }),
             });
             const data = (await res.json()) as {
@@ -811,20 +893,31 @@ export function SolverPanel({
               warnings?: string[];
               error?: string;
             };
+            if (opts.runId !== activeRunIdRef.current || opts.signal?.aborted) {
+              throw new DOMException('Aborted', 'AbortError');
+            }
             if (!res.ok || !data.text) {
               throw new Error(data.error || `Could not read ${item.fileName}.`);
             }
             if (data.warnings?.length) warnings.push(...data.warnings);
             return { fileName: item.fileName, text: data.text, source: 'online' as const };
-          } catch {
+          } catch (err) {
+            if (opts.runId !== activeRunIdRef.current || opts.signal?.aborted) {
+              throw err;
+            }
             // Fall back to local OCR automatically so users still get a Question List
             setBanner({
               type: 'info',
               text: `Reading ${item.fileName} with local OCR to build Question List...`,
             });
             const offline = await extractAttachmentsOffline([item], (status) => {
-              setBanner({ type: 'info', text: status });
+              if (opts.runId === activeRunIdRef.current) {
+                setBanner({ type: 'info', text: status });
+              }
             });
+            if (opts.runId !== activeRunIdRef.current || opts.signal?.aborted) {
+              throw new DOMException('Aborted', 'AbortError');
+            }
             if (offline.entries.length > 0) {
               if (offline.warnings.length) warnings.push(...offline.warnings);
               return {
@@ -835,9 +928,12 @@ export function SolverPanel({
             }
             throw new Error(`Could not read ${item.fileName}.`);
           } finally {
+            opts.signal?.removeEventListener('abort', abortFromParent);
             window.clearTimeout(timeoutId);
           }
         });
+
+        if (opts.runId !== activeRunIdRef.current) return;
 
         settled.forEach((result, idx) => {
           if (result.status === 'fulfilled' && result.value.text) {
@@ -853,8 +949,11 @@ export function SolverPanel({
         });
       }
 
+      if (opts.runId !== activeRunIdRef.current) return;
+
       const merged = mergeExtractedTexts(extractedEntries);
       if (!merged) {
+        onUploadFailed();
         setBanner({
           type: 'error',
           text:
@@ -874,17 +973,23 @@ export function SolverPanel({
         usedOfflineFallback,
       });
     } finally {
-      setExtracting(false);
+      if (opts.runId === activeRunIdRef.current) {
+        setExtracting(false);
+      }
     }
   };
 
   const runOfflineExtractIntoQuery = async (
     items: AttachmentItem[],
     startedAt: number,
+    runId: number,
   ) => {
     const offline = await extractAttachmentsOffline(items, (status) => {
-      setBanner({ type: 'info', text: status });
+      if (runId === activeRunIdRef.current) {
+        setBanner({ type: 'info', text: status });
+      }
     });
+    if (runId !== activeRunIdRef.current) return;
     setAttachments(offline.updatedItems);
     const merged = mergeExtractedTexts(offline.entries);
     if (!merged) {
@@ -909,6 +1014,7 @@ export function SolverPanel({
   };
 
   const handleExtractOnly = async () => {
+    if (!ensureClassSelected()) return;
     if (attachments.length === 0) {
       const trimmed = query.trim();
       if (!trimmed) {
@@ -924,9 +1030,17 @@ export function SolverPanel({
       });
       return;
     }
+    activeAbortRef.current?.abort();
+    activeAbortRef.current = null;
+    activeExtractAbortRef.current?.abort();
+    const extractAbortController = new AbortController();
+    activeExtractAbortRef.current = extractAbortController;
+    const extractRunId = ++activeRunIdRef.current;
+    const currentAttachments = [...attachments];
+
     setExtracting(true);
     const startedAt = performance.now();
-    const totalCount = attachments.length;
+    const totalCount = currentAttachments.length;
     setBanner({
       type: 'info',
       text:
@@ -937,9 +1051,11 @@ export function SolverPanel({
 
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
       try {
-        await runOfflineExtractIntoQuery(attachments, startedAt);
+        await runOfflineExtractIntoQuery(currentAttachments, startedAt, extractRunId);
       } finally {
-        setExtracting(false);
+        if (extractRunId === activeRunIdRef.current) {
+          setExtracting(false);
+        }
       }
       return;
     }
@@ -949,14 +1065,17 @@ export function SolverPanel({
       const warnings: string[] = [];
       const extractedEntries: Array<{ fileName: string; text: string }> = [];
 
-      const settled = await runWithConcurrency(attachments, 3, async (item) => {
+      const settled = await runWithConcurrency(currentAttachments, 3, async (item) => {
+        if (extractRunId !== activeRunIdRef.current || extractAbortController.signal.aborted) {
+          throw new DOMException('Aborted', 'AbortError');
+        }
         // 1. Instant native PDF text layer check before sending any bytes to server
         if (item.mimeType === 'application/pdf' && item.sourceFile) {
           try {
             const fast = await extractPdfTextLayerFast(item.sourceFile);
             if (fast.text && fast.text.length >= 12) {
               completedCount += 1;
-              if (totalCount > 1) {
+              if (totalCount > 1 && extractRunId === activeRunIdRef.current) {
                 setBanner({
                   type: 'info',
                   text: `Read ${completedCount}/${totalCount} documents...`,
@@ -969,8 +1088,14 @@ export function SolverPanel({
           }
         }
 
+        if (extractRunId !== activeRunIdRef.current || extractAbortController.signal.aborted) {
+          throw new DOMException('Aborted', 'AbortError');
+        }
+
         // 2. Per-file online OCR with generous timeout so one slow file never cancels the batch
         const controller = new AbortController();
+        const abortFromParent = () => controller.abort();
+        extractAbortController.signal.addEventListener('abort', abortFromParent, { once: true });
         const timeoutId = window.setTimeout(() => controller.abort(), 55000);
         try {
           const res = await fetch('/api/extract', {
@@ -981,6 +1106,7 @@ export function SolverPanel({
               base64: item.base64,
               mimeType: item.mimeType,
               fileName: item.fileName,
+              includeTheory: asksForExampleOrDefinition(query),
             }),
           });
           const data = (await res.json()) as {
@@ -988,6 +1114,9 @@ export function SolverPanel({
             warnings?: string[];
             error?: string;
           };
+          if (extractRunId !== activeRunIdRef.current || extractAbortController.signal.aborted) {
+            throw new DOMException('Aborted', 'AbortError');
+          }
           if (!res.ok || !data.text) {
             throw new Error(data.error || `Could not read ${item.fileName}.`);
           }
@@ -1001,6 +1130,9 @@ export function SolverPanel({
           }
           return { fileName: item.fileName, text: data.text, source: 'online' as const };
         } catch (onlineErr) {
+          if (extractRunId !== activeRunIdRef.current || extractAbortController.signal.aborted) {
+            throw onlineErr;
+          }
           // 3. Automatic fallback to built-in local OCR when online extraction times out or stalls
           const isTimeout = onlineErr instanceof Error && onlineErr.name === 'AbortError';
           if (isTimeout || isNetworkOfflineError(onlineErr)) {
@@ -1009,8 +1141,13 @@ export function SolverPanel({
               text: `Online OCR busy — finishing ${item.fileName} with fast local OCR...`,
             });
             const offline = await extractAttachmentsOffline([item], (status) => {
-              setBanner({ type: 'info', text: status });
+              if (extractRunId === activeRunIdRef.current) {
+                setBanner({ type: 'info', text: status });
+              }
             });
+            if (extractRunId !== activeRunIdRef.current || extractAbortController.signal.aborted) {
+              throw new DOMException('Aborted', 'AbortError');
+            }
             if (offline.entries.length > 0) {
               if (offline.warnings.length) warnings.push(...offline.warnings);
               completedCount += 1;
@@ -1023,13 +1160,16 @@ export function SolverPanel({
           }
           throw onlineErr;
         } finally {
+          extractAbortController.signal.removeEventListener('abort', abortFromParent);
           window.clearTimeout(timeoutId);
         }
       });
 
+      if (extractRunId !== activeRunIdRef.current) return;
+
       let usedOfflineFallback = false;
       settled.forEach((result, idx) => {
-        const label = attachments[idx].fileName || `Document ${idx + 1}`;
+        const label = currentAttachments[idx].fileName || `Document ${idx + 1}`;
         if (result.status === 'fulfilled' && result.value.text) {
           extractedEntries.push({ fileName: result.value.fileName, text: result.value.text });
           if (result.value.source === 'offline') usedOfflineFallback = true;
@@ -1059,7 +1199,7 @@ export function SolverPanel({
       const merged = mergeExtractedTexts(extractedEntries);
       const timing = formatDurationLabel(performance.now() - startedAt);
       const textReasons = assessInputQuality({ extractedText: merged }).reasons;
-      const mediaReasons = attachments.flatMap(
+      const mediaReasons = currentAttachments.flatMap(
         (m) =>
           assessInputQuality({
             fileName: m.fileName,
@@ -1073,9 +1213,9 @@ export function SolverPanel({
       );
       const allReasons = Array.from(new Set([...mediaReasons, ...textReasons]));
       const label =
-        attachments.length === 1
-          ? `${attachments[0].fileName} (Question List)`
-          : `Question List (${attachments.length} files)`;
+        currentAttachments.length === 1
+          ? `${currentAttachments[0].fileName} (Question List)`
+          : `Question List (${currentAttachments.length} files)`;
       applyExtractedQuestionList(merged, label, allReasons, {
         sendToBoard: true,
         timingLabel: timing,
@@ -1083,6 +1223,7 @@ export function SolverPanel({
         usedOfflineFallback,
       });
     } catch (err) {
+      if (extractRunId !== activeRunIdRef.current) return;
       setBanner({
         type: 'error',
         text:
@@ -1091,7 +1232,9 @@ export function SolverPanel({
             : 'Unable to extract text. Please try again.',
       });
     } finally {
-      setExtracting(false);
+      if (extractRunId === activeRunIdRef.current) {
+        setExtracting(false);
+      }
     }
   };
 
@@ -1182,7 +1325,12 @@ export function SolverPanel({
     const offlineItems = [...parsed.items];
     const offlineUnresolved: number[] = [];
     for (const uIdx of parsed.unresolvedIndices) {
-      const cachedItem = lookupCachedSolution(offlineItems[uIdx].question)?.[0];
+      const cachedItem = lookupCachedSolution(
+        offlineItems[uIdx].question,
+        undefined,
+        undefined,
+        selectedClass,
+      )?.[0];
       if (cachedItem && cachedItem.answer?.trim() && cachedItem.steps?.length > 0) {
         offlineItems[uIdx] = {
           ...cachedItem,
@@ -1209,7 +1357,7 @@ export function SolverPanel({
     }
 
     // 3. Offline cache check
-    const cached = lookupCachedSolution(strippedMerged || merged);
+    const cached = lookupCachedSolution(strippedMerged || merged, undefined, undefined, selectedClass);
     if (cached && cached.length > 0) {
       onSolved(cached, opts.sourceLabel, {
         replaceHistory: opts.replaceHistory,
@@ -1279,6 +1427,9 @@ export function SolverPanel({
         signal: controller.signal,
         body: JSON.stringify({
           query: queryText,
+          selectedClass,
+          exerciseOnly: queryText ? isExerciseOnlyText(queryText) : false,
+          includeTheory: queryText ? asksForExampleOrDefinition(queryText) : false,
           attachments: hasMedia
             ? mediaItems.map((a) => ({
                 base64: a.base64,
@@ -1300,7 +1451,7 @@ export function SolverPanel({
       const timingLabel = formatDurationLabel(performance.now() - solveStartedAt);
       const mergedWarnings = [...(opts.extraWarnings || []), ...(data.warnings || [])];
       if (!hasMedia && queryText.trim()) {
-        saveCachedSolution(queryText, data.problems);
+        saveCachedSolution(queryText, data.problems, undefined, undefined, selectedClass);
       }
       if (!queryText.trim() && hasMedia && data.problems.length > 0) {
         const outLines: string[] = [];
@@ -1378,6 +1529,7 @@ export function SolverPanel({
   };
 
   const handleSolve = async () => {
+    if (!ensureClassSelected()) return;
     const hasMedia = attachments.length > 0;
     const validationErr = validateSolveInput(query, hasMedia);
     if (validationErr) {
@@ -1404,14 +1556,19 @@ export function SolverPanel({
 
       // Hybrid mode for multi-question lists: solve every supported question offline
       // immediately and only send unresolved ones to /api/solve.
-      const parsedCheck = partitionLocalSolveList(strippedQuery || query);
+      const parsedCheck = partitionLocalSolveList(strippedQuery || query, selectedClassLabel);
       if (parsedCheck.items.length > 1) {
         await handleSolveGivenList();
         return;
       }
 
       // Check offline cache of previously solved problems/topics
-      const cached = lookupCachedSolution(strippedQuery || query);
+      const cached = lookupCachedSolution(
+        strippedQuery || query,
+        undefined,
+        undefined,
+        selectedClass,
+      );
       if (cached && cached.length > 0) {
         onSolved(
           cached,
@@ -1436,6 +1593,7 @@ export function SolverPanel({
       }
     } else if (typeof navigator !== 'undefined' && !navigator.onLine) {
       activeAbortRef.current?.abort();
+      activeExtractAbortRef.current?.abort();
       const runId = ++activeRunIdRef.current;
       const sourceLabel =
         attachments.length > 1
@@ -1455,6 +1613,7 @@ export function SolverPanel({
     }
 
     activeAbortRef.current?.abort();
+    activeExtractAbortRef.current?.abort();
     const runId = ++activeRunIdRef.current;
     const sourceLabel =
       attachments.length > 1
@@ -1478,7 +1637,9 @@ export function SolverPanel({
     overrideText?: string,
     overrideLabel?: string,
     overrideReplaceHistory?: boolean,
+    runIdOverride?: number,
   ) => {
+    if (!ensureClassSelected()) return;
     const clean = (overrideText ?? query).replace(/^---\s+.+?\s+---\s*$/gm, '').trim();
     if (!clean) {
       setBanner({
@@ -1503,7 +1664,12 @@ export function SolverPanel({
     const unresolvedIndices: number[] = [];
     let solvedCount = rawSolvedCount;
     for (const uIdx of rawUnresolved) {
-      const cachedItem = lookupCachedSolution(items[uIdx].question)?.[0];
+      const cachedItem = lookupCachedSolution(
+        items[uIdx].question,
+        undefined,
+        undefined,
+        selectedClass,
+      )?.[0];
       if (cachedItem && cachedItem.answer?.trim() && cachedItem.steps?.length > 0) {
         items[uIdx] = {
           ...cachedItem,
@@ -1551,8 +1717,15 @@ export function SolverPanel({
       return;
     }
 
-    activeAbortRef.current?.abort();
-    const runId = ++activeRunIdRef.current;
+    let runId: number;
+    if (runIdOverride !== undefined) {
+      if (runIdOverride !== activeRunIdRef.current) return;
+      runId = runIdOverride;
+    } else {
+      activeAbortRef.current?.abort();
+      activeExtractAbortRef.current?.abort();
+      runId = ++activeRunIdRef.current;
+    }
     const BATCH_SIZE = 6;
     const batches: number[][] = [];
     for (let i = 0; i < unresolvedIndices.length; i += BATCH_SIZE) {
@@ -1590,7 +1763,13 @@ export function SolverPanel({
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             signal: controller.signal,
-            body: JSON.stringify({ query: promptLines, attachments: [] }),
+            body: JSON.stringify({
+              query: promptLines,
+              attachments: [],
+              selectedClass,
+              exerciseOnly: isExerciseOnlyText(clean),
+              includeTheory: asksForExampleOrDefinition(clean),
+            }),
           });
           const data = (await res.json()) as {
             problems?: MathSolution[];
@@ -1609,7 +1788,13 @@ export function SolverPanel({
           batchIndices.forEach((targetIdx, pos) => {
             const solvedItem = data.problems?.[pos];
             if (solvedItem && solvedItem.answer?.trim() && solvedItem.steps?.length > 0) {
-              saveCachedSolution(workingItems[targetIdx].question, [solvedItem]);
+              saveCachedSolution(
+                workingItems[targetIdx].question,
+                [solvedItem],
+                undefined,
+                undefined,
+                selectedClass,
+              );
             }
           });
           workingItems = merged;
@@ -1625,6 +1810,8 @@ export function SolverPanel({
           window.clearTimeout(timeoutId);
         }
       }
+
+      if (runId !== activeRunIdRef.current) return;
 
       const stillUnsolvedCount = workingItems.filter(
         (p) => !p.answer?.trim() || !Array.isArray(p.steps) || p.steps.length === 0,
@@ -1868,10 +2055,15 @@ export function SolverPanel({
           (extractedFromFile ||
             /[\/^⁰¹²³⁴⁵⁶⁷⁸⁹¼½¾⅐⅑⅒⅓⅔⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞√∛∜]|(?:sqrt|cbrt)\s*\(/i.test(query) ||
             /^(?:definition|def\.?|theorem|rule|propert(?:y|ies)|concept|formula|law|axiom|note|define|what is|what are|exercise|ex\.?)\b/im.test(query)) && (() => {
-            const previewLines = query
+            const rawPreviewLines = query
               .split(/\r?\n/)
               .map((line) => line.trim())
               .filter(Boolean);
+            const hideUnrequestedTheoryInPreview =
+              isExerciseOnlyText(query) && !asksForExampleOrDefinition(query);
+            const previewLines = hideUnrequestedTheoryInPreview
+              ? rawPreviewLines.filter((l) => !isPassiveTheoryOrExampleLine(l))
+              : rawPreviewLines;
             const detectedExercises = previewLines.filter((l) => Boolean(detectExerciseHeading(l))).length;
             let attachedExamples = 0;
             let prevWasTheory = false;
@@ -1884,7 +2076,7 @@ export function SolverPanel({
                 attachedExamples += 1;
                 return { kind: 'example' as const, line };
               }
-              if (looksLikeTheoryLine(line)) {
+              if (!hideUnrequestedTheoryInPreview && looksLikeTheoryLine(line)) {
                 prevWasTheory = true;
                 return { kind: 'theory' as const, line };
               }
@@ -1990,7 +2182,7 @@ export function SolverPanel({
                     return (
                       <div
                         key={`prev-${idx}`}
-                        className="rounded bg-white/90 border border-blue-100 px-2.5 py-1 break-words"
+                        className="rounded bg-white/95 border border-rose-200 px-2.5 py-1 break-words text-[#c81e1e] font-semibold"
                       >
                         <MathText text={line} />
                       </div>
@@ -2018,10 +2210,32 @@ export function SolverPanel({
       </div>
 
       <div className="space-y-2 min-w-0">
+      {onOpenClassPicker && (
+        <button
+          type="button"
+          onClick={onOpenClassPicker}
+          data-testid="solver-class-gate-btn"
+          className={`w-full px-3 py-1.5 rounded-sm border text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors ${
+            isValidSelectedClass(selectedClass)
+              ? 'bg-blue-50 hover:bg-blue-100 border-blue-200 text-[#185abd]'
+              : 'bg-amber-50 hover:bg-amber-100 border-amber-400 text-amber-950'
+          }`}
+        >
+          <GraduationCap className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+          <span>
+            {isValidSelectedClass(selectedClass)
+              ? `Solving for Class ${selectedClass} (Change)`
+              : 'Select Class Required (Class 1–12)'}
+          </span>
+        </button>
+      )}
       <div className="grid grid-cols-2 gap-2">
         <button
           type="button"
-          onClick={() => fileInputRef.current?.click()}
+          onClick={() => {
+            if (!ensureClassSelected()) return;
+            fileInputRef.current?.click();
+          }}
           className="px-3 py-2.5 sm:py-2 rounded-sm bg-[#f3f2f1] hover:bg-[#e1dfdd] text-[#323130] border border-[#c8c6c4] text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
         >
           <Upload className="w-4 h-4 shrink-0" aria-hidden="true" />
@@ -2030,7 +2244,10 @@ export function SolverPanel({
 
         <button
           type="button"
-          onClick={() => cameraInputRef.current?.click()}
+          onClick={() => {
+            if (!ensureClassSelected()) return;
+            cameraInputRef.current?.click();
+          }}
           className="px-3 py-2.5 sm:py-2 rounded-sm bg-[#f3f2f1] hover:bg-[#e1dfdd] text-[#323130] border border-[#c8c6c4] text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
         >
           <Camera className="w-4 h-4 shrink-0" aria-hidden="true" />

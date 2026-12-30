@@ -48,7 +48,9 @@ export function ClassSelectorModal({
                 Select Your Class
               </h2>
               <p className="text-[11px] text-white/80 truncate">
-                Choose Class 1 to Class 12 for your math topics and practice
+                {required
+                  ? 'Required — all solutions and explanations will match your class'
+                  : 'Choose Class 1 to Class 12 so all solutions match your class'}
               </p>
             </div>
           </div>

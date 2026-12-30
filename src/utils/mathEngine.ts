@@ -472,9 +472,9 @@ export function buildWordDocumentHtml(solutions: MathSolution[]): string {
         .map((step) => {
           const eq = [step.lhs, step.op, step.rhs].filter(Boolean).join(' ');
           const note = step.note
-            ? `<span style="color:#475569; font-size:10.5pt; margin-left:14px;">(${fmt(step.note)})</span>`
+            ? `<span style="color:#1e3a8a; font-size:10.5pt; margin-left:14px;">(${fmt(step.note)})</span>`
             : '';
-          return `<div style="margin:8px 0 8px 18px; font-size:12.5pt; font-weight:600; color:#0f172a;">${fmt(eq)}${note}</div>`;
+          return `<div style="margin:8px 0 8px 18px; font-size:12.5pt; font-weight:600; color:#0b3a82;">${fmt(eq)}${note}</div>`;
         })
         .join('');
 
@@ -496,7 +496,7 @@ export function buildWordDocumentHtml(solutions: MathSolution[]): string {
       return `
         ${exerciseHeader}
         ${separator}
-        <div style="font-family:Calibri, Cambria, Arial, sans-serif; color:#0f172a; line-height:1.6;">
+        <div style="font-family:Calibri, Cambria, Arial, sans-serif; color:#0b3a82; line-height:1.6;">
           <div style="font-size:10pt; text-transform:uppercase; letter-spacing:0.06em; color:#64748b; font-weight:700; margin-bottom:4px;">
             ${escapeHtml(
               prob.questionNumber
@@ -505,14 +505,14 @@ export function buildWordDocumentHtml(solutions: MathSolution[]): string {
             )}
           </div>
           ${topicBlock}
-          <div style="font-size:13pt; font-weight:700; margin-bottom:12px; padding-bottom:8px; border-bottom:1.5px solid #cbd5e1;">
+          <div style="font-size:13pt; font-weight:700; color:#c81e1e; margin-bottom:12px; padding-bottom:8px; border-bottom:2px solid #c81e1e;">
             ${prob.kind === 'topic' ? 'Worked Example' : 'Question'}: ${fmt(prob.question)}
           </div>
-          <div style="font-size:12pt; font-weight:700; text-decoration:underline; margin-bottom:8px;">
+          <div style="font-size:12pt; font-weight:700; color:#0b3a82; text-decoration:underline; margin-bottom:8px;">
             Solution:
           </div>
           ${stepsHtml}
-          <div style="margin-top:16px; padding:10px 14px; border:2px solid #15803d; background:#f0fdf4; color:#14532d; border-radius:6px; font-size:12.5pt; font-weight:700;">
+          <div style="margin-top:16px; padding:10px 14px; border:2px solid #0b3a82; background:#eff6ff; color:#0b3a82; border-radius:6px; font-size:12.5pt; font-weight:700;">
             Final Answer: ${fmt(prob.answer)}
           </div>
         </div>
