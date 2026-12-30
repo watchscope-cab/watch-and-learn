@@ -1,7 +1,9 @@
 import { useState, useMemo } from 'react';
-import { Search, Play, ArrowRight, BookOpen } from 'lucide-react';
+import { Search, Play, ArrowRight, BookOpen, HelpCircle, List } from 'lucide-react';
 import type { MathSolution, MathTopic, TopicCategory } from '../types/math';
 import { computeTopicProgress } from '../utils/mathEngine';
+import { getTopicTheory, type TheoreticalQuestion } from '../data/topicTheory';
+import { formatBookStyleWriting } from '../utils/bookStyleFormat';
 import { MathText } from './MathText';
 import { GeometryFigure } from './GeometryFigure';
 import { GEOMETRY_FIGURES } from '../data/geometryFigures';
@@ -26,6 +28,49 @@ const CATEGORIES: Array<'All' | TopicCategory> = [
   'Statistics & Calculus',
 ];
 
+function theoryQuestionToBoardSolution(
+  topic: MathTopic,
+  item: TheoreticalQuestion,
+  index: number,
+): MathSolution {
+  return {
+    questionNumber: `Theory Q${index + 1}`,
+    kind: 'topic',
+    topic: topic.title,
+    definition: formatBookStyleWriting(item.question),
+    explanation: formatBookStyleWriting(item.answer),
+    ...(item.formula ? { keyFormula: formatBookStyleWriting(item.formula) } : {}),
+    question: formatBookStyleWriting(item.question),
+    steps: [
+      {
+        lhs: 'Question',
+        op: ':',
+        rhs: formatBookStyleWriting(item.question),
+        note: 'Read the concept carefully',
+      },
+      ...(item.formula
+        ? [
+            {
+              lhs: 'Formula',
+              op: ':',
+              rhs: formatBookStyleWriting(item.formula),
+              note: 'Key rule to remember',
+            },
+          ]
+        : []),
+      {
+        lhs: 'Answer',
+        op: ':',
+        rhs: formatBookStyleWriting(item.answer),
+        note: 'Clear explanation in simple words',
+      },
+    ],
+    answer: item.formula
+      ? formatBookStyleWriting(item.formula)
+      : formatBookStyleWriting(item.answer),
+  };
+}
+
 export function TopicExplorerPanel({
   topics,
   selectedTopicId,
@@ -36,25 +81,45 @@ export function TopicExplorerPanel({
 }: TopicExplorerPanelProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<'All' | TopicCategory>('All');
+  const [showAllTopics, setShowAllTopics] = useState(false);
+
   const filteredTopics = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const matched = topics.filter((topic) => {
       const matchesCat = selectedCategory === 'All' || topic.category === selectedCategory;
-      const matchesQuery =
-        !q ||
+      if (!matchesCat) return false;
+      if (!q) return true;
+      const theory = getTopicTheory(topic);
+      const inMeta =
         topic.title.toLowerCase().includes(q) ||
         topic.summary.toLowerCase().includes(q) ||
         topic.category.toLowerCase().includes(q) ||
         topic.gradeBand.toLowerCase().includes(q);
-      return matchesCat && matchesQuery;
+      if (inMeta) return true;
+      const inFormulas = theory.formulas.some(
+        (f) =>
+          f.label.toLowerCase().includes(q) ||
+          f.expression.toLowerCase().includes(q) ||
+          f.whenToUse.toLowerCase().includes(q),
+      );
+      if (inFormulas) return true;
+      return theory.questions.some(
+        (tq) =>
+          tq.question.toLowerCase().includes(q) ||
+          tq.answer.toLowerCase().includes(q) ||
+          (tq.formula || '').toLowerCase().includes(q),
+      );
     });
     return sortTopics(matched, 'class');
   }, [topics, searchQuery, selectedCategory]);
 
-  const showTopicList = searchQuery.trim().length > 0 || selectedCategory !== 'All';
+  const showTopicList =
+    showAllTopics || searchQuery.trim().length > 0 || selectedCategory !== 'All';
 
   const activeTopic =
     topics.find((t) => t.id === selectedTopicId) || filteredTopics[0] || topics[0];
+
+  const activeTheory = useMemo(() => getTopicTheory(activeTopic), [activeTopic]);
 
   const activeProgress = computeTopicProgress(
     activeTopic.practiceProblems,
@@ -70,7 +135,8 @@ export function TopicExplorerPanel({
     <div className="space-y-5">
       {/* Search & Category Filter */}
       <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
-        <div className="flex items-center justify-end gap-2 text-xs text-slate-600">
+        <div className="flex items-center justify-between gap-2 text-xs text-slate-600">
+          <span className="font-semibold text-slate-700">{topics.length} topics</span>
           <span className="tabular-nums font-medium">
             {overallProgress.completed}/{overallProgress.total} mastered ({overallProgress.percent}%)
           </span>
@@ -90,7 +156,7 @@ export function TopicExplorerPanel({
         </div>
         <div>
           <label htmlFor="topic-search" className="sr-only">
-            Search mathematics topics
+            Search mathematics topics, formulas, or theoretical questions
           </label>
           <div className="relative">
             <Search
@@ -102,13 +168,27 @@ export function TopicExplorerPanel({
               type="search"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search topics (e.g. fractions, quadratic, calculus)..."
+              placeholder="Search topics, formulas, or theory Q&A..."
               className="w-full pl-9 pr-3 py-2 text-sm rounded-lg border border-slate-300 text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-blue-600"
             />
           </div>
         </div>
 
         <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filter by math branch">
+          <button
+            type="button"
+            aria-pressed={showAllTopics}
+            data-testid="toggle-all-topics-btn"
+            onClick={() => setShowAllTopics((v) => !v)}
+            className={`px-2.5 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1 ${
+              showAllTopics
+                ? 'bg-[#185abd] text-white'
+                : 'bg-blue-50 text-[#185abd] hover:bg-blue-100'
+            }`}
+          >
+            <List className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>All Topics</span>
+          </button>
           {CATEGORIES.filter((cat) => cat !== 'All').map((cat) => {
             const active = selectedCategory === cat;
             return (
@@ -129,7 +209,7 @@ export function TopicExplorerPanel({
           })}
         </div>
 
-        {/* Topic List (shown only when searching or filtering by branch) */}
+        {/* Topic List */}
         {showTopicList && (
           <div
             data-testid="topic-list"
@@ -143,6 +223,7 @@ export function TopicExplorerPanel({
               filteredTopics.map((topic) => {
                 const isSelected = topic.id === activeTopic.id;
                 const prog = computeTopicProgress(topic.practiceProblems, completedProblemIds);
+                const theory = getTopicTheory(topic);
                 return (
                   <button
                     key={topic.id}
@@ -156,10 +237,12 @@ export function TopicExplorerPanel({
                   >
                     <div className="min-w-0">
                       <div className="text-sm font-semibold truncate">{topic.title}</div>
-                      <div className="text-xs text-slate-500 flex items-center gap-1.5">
-                        <span>{topic.category}</span>
-                        <span aria-hidden="true">·</span>
+                      <div className="text-[11px] text-slate-500 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                         <span>{topic.gradeBand}</span>
+                        <span aria-hidden="true">·</span>
+                        <span>{theory.formulas.length} formulas</span>
+                        <span aria-hidden="true">·</span>
+                        <span>{theory.questions.length} theory Q&amp;A</span>
                       </div>
                     </div>
                     <div className="text-xs font-medium text-slate-600 tabular-nums shrink-0">
@@ -176,7 +259,7 @@ export function TopicExplorerPanel({
       {/* Clear Concept Explanation Card */}
       <article className="bg-white rounded-xl border border-slate-200 p-5 space-y-5">
         <div className="space-y-1.5">
-          <div className="text-xs font-medium text-slate-500 flex items-center gap-1.5">
+          <div className="text-xs font-medium text-slate-500 flex flex-wrap items-center gap-1.5">
             <span>{activeTopic.category}</span>
             <span aria-hidden="true">·</span>
             <span>{activeTopic.gradeBand}</span>
@@ -188,8 +271,8 @@ export function TopicExplorerPanel({
           <h2 className="font-display text-xl font-bold text-slate-900 text-balance">
             {activeTopic.title}
           </h2>
-          <p className="text-sm text-slate-700 leading-relaxed">
-            <MathText text={activeTopic.coreIdea} />
+          <p className="font-serif text-[14px] text-slate-800 leading-relaxed">
+            <MathText text={formatBookStyleWriting(activeTopic.coreIdea)} />
           </p>
         </div>
 
@@ -242,25 +325,110 @@ export function TopicExplorerPanel({
         })()}
 
         {/* Key Rules & Formulas */}
-        <div className="space-y-2.5 pt-3 border-t border-slate-100">
-          <h3 className="text-sm font-semibold text-slate-900">Key Rules &amp; Formulas</h3>
+        <div
+          data-testid="topic-formulas-section"
+          className="space-y-2.5 pt-3 border-t border-slate-100"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold text-slate-900">
+              Key Rules &amp; Formulas ({activeTheory.formulas.length})
+            </h3>
+          </div>
           <div className="space-y-2.5">
-            {activeTopic.formulas.map((f) => (
+            {activeTheory.formulas.map((f) => (
               <div
-                key={f.label}
-                className="rounded-lg bg-slate-50 border border-slate-200 px-3.5 py-2.5 space-y-1"
+                key={`${f.label}-${f.expression}`}
+                className="rounded-lg bg-[#fdfbf7] border border-[#e3dccd] px-3.5 py-2.5 space-y-1"
               >
-                <div className="text-xs font-semibold text-slate-600">{f.label}</div>
-                <div className="font-math text-sm font-semibold text-slate-900 break-words leading-loose">
-                  <MathText text={f.expression} />
+                <div className="text-xs font-semibold text-[#0f4799]">
+                  {formatBookStyleWriting(f.label)}
                 </div>
-                <p className="text-xs text-slate-600 leading-relaxed">
-                  <MathText text={f.whenToUse} />
+                <div className="font-serif text-[14px] font-semibold text-slate-900 break-words leading-loose">
+                  <MathText text={formatBookStyleWriting(f.expression)} />
+                </div>
+                <p className="font-serif text-xs text-slate-700 leading-relaxed">
+                  <MathText text={formatBookStyleWriting(f.whenToUse)} />
                 </p>
               </div>
             ))}
           </div>
         </div>
+
+        {/* Theoretical Questions & Answers */}
+        {activeTheory.questions.length > 0 && (
+          <div
+            data-testid="topic-theory-questions-section"
+            className="space-y-2.5 pt-3 border-t border-slate-100"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold text-slate-900 inline-flex items-center gap-1.5">
+                <HelpCircle className="w-4 h-4 text-[#185abd]" aria-hidden="true" />
+                <span>Theoretical Questions &amp; Answers ({activeTheory.questions.length})</span>
+              </h3>
+              <button
+                type="button"
+                data-testid="topic-theory-all-board-btn"
+                onClick={() =>
+                  onLoadSolutions(
+                    activeTheory.questions.map((item, i) =>
+                      theoryQuestionToBoardSolution(activeTopic, item, i),
+                    ),
+                    0,
+                  )
+                }
+                className="text-[11px] font-semibold text-[#185abd] hover:underline whitespace-nowrap shrink-0"
+              >
+                All on Board
+              </button>
+            </div>
+            <div className="space-y-2.5">
+              {activeTheory.questions.map((item, idx) => (
+                <div
+                  key={`${activeTopic.id}-tq-${idx}`}
+                  data-testid="topic-theory-question-card"
+                  className="rounded-lg border border-[#d6cfc0] bg-[#fdfbf7] px-3.5 py-3 space-y-1.5"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <p className="font-serif text-[13.5px] font-bold text-slate-900 leading-snug">
+                      <span className="font-sans text-[10.5px] font-bold uppercase tracking-wide text-[#0f4799] mr-1.5">
+                        Q{idx + 1}.
+                      </span>
+                      <MathText text={formatBookStyleWriting(item.question)} />
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onLoadSolutions(
+                          activeTheory.questions.map((q, i) =>
+                            theoryQuestionToBoardSolution(activeTopic, q, i),
+                          ),
+                          idx,
+                        )
+                      }
+                      className="text-[10.5px] font-semibold text-[#185abd] hover:underline shrink-0 whitespace-nowrap"
+                    >
+                      Board
+                    </button>
+                  </div>
+                  <p className="font-serif text-[13px] text-slate-800 leading-relaxed">
+                    <strong className="font-sans text-[10.5px] font-bold uppercase tracking-wide text-emerald-800 mr-1">
+                      Ans:
+                    </strong>
+                    <MathText text={formatBookStyleWriting(item.answer)} />
+                  </p>
+                  {item.formula && (
+                    <div className="rounded-sm bg-[#f7f3ea] border border-[#e3dccd] px-2.5 py-1.5 font-serif text-[13px] font-semibold text-[#0f4799]">
+                      <span className="font-sans text-[10px] font-bold uppercase tracking-wide text-slate-500 mr-1.5">
+                        Formula:
+                      </span>
+                      <MathText text={formatBookStyleWriting(item.formula)} />
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Common Mistakes */}
         <div className="space-y-2 pt-3 border-t border-slate-100">
@@ -268,7 +436,7 @@ export function TopicExplorerPanel({
           <ul className="space-y-1.5 text-xs sm:text-sm text-slate-600 list-disc pl-4">
             {activeTopic.commonMistakes.map((mistake) => (
               <li key={mistake} className="leading-relaxed">
-                <MathText text={mistake} />
+                <MathText text={formatBookStyleWriting(mistake)} />
               </li>
             ))}
           </ul>
@@ -298,7 +466,7 @@ export function TopicExplorerPanel({
                     Example {idx + 1} · {ex.topic}
                   </div>
                   <div className="text-sm font-semibold text-slate-900 truncate leading-relaxed">
-                    <MathText text={ex.question} />
+                    <MathText text={formatBookStyleWriting(ex.question)} />
                   </div>
                 </div>
                 <span className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 shrink-0 whitespace-nowrap">

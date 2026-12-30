@@ -11,16 +11,6 @@ import {
   OperationType,
 } from '../lib/firebase';
 import type { AccountProvider } from './userAccountService';
-import type { ExtractedBookRecord } from '../types/math';
-import {
-  loadUserBooksCloud,
-  loadUserCloudData,
-  type LoadedUserCloudData,
-} from './userDataService';
-
-export interface LoadedAdminUserDetail extends LoadedUserCloudData {
-  books: ExtractedBookRecord[];
-}
 
 export const OWNER_ADMIN_EMAIL = 'uae00751@gmail.com';
 const MAX_ADMIN_USERS_LOAD = 200;
@@ -90,18 +80,4 @@ export async function loadAllUsersForOwner(): Promise<AdminUserRecord[]> {
     if (isFirestoreOfflineError(error)) return [];
     handleFirestoreError(error, OperationType.LIST, path);
   }
-}
-
-export async function loadSelectedUserDataForOwner(
-  targetUid: string,
-): Promise<LoadedAdminUserDetail | null> {
-  const [core, books] = await Promise.all([
-    loadUserCloudData(targetUid),
-    loadUserBooksCloud(targetUid),
-  ]);
-  if (!core) return null;
-  return {
-    ...core,
-    books: books || [],
-  };
 }

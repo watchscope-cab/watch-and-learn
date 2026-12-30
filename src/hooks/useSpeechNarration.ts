@@ -4,8 +4,13 @@ import {
   pickPreferredVoice,
   type NarrationSegment,
 } from '../utils/mathSpeech';
+import { getActiveStorageUserScope, scopedStorageKey } from '../utils/offlineStorage';
 
 export const STORAGE_VOICE_PREFS_KEY = 'digimbs_voice_prefs_v1';
+
+function getVoicePrefsKey(): string | null {
+  return scopedStorageKey(STORAGE_VOICE_PREFS_KEY, getActiveStorageUserScope());
+}
 
 interface VoicePrefs {
   autoNarrate: boolean;
@@ -21,8 +26,10 @@ const DEFAULT_PREFS: VoicePrefs = {
 
 function loadVoicePrefs(): VoicePrefs {
   try {
+    const key = getVoicePrefsKey();
+    if (!key) return DEFAULT_PREFS;
     if (typeof window === 'undefined' || !window.localStorage) return DEFAULT_PREFS;
-    const raw = window.localStorage.getItem(STORAGE_VOICE_PREFS_KEY);
+    const raw = window.localStorage.getItem(key);
     if (!raw) return DEFAULT_PREFS;
     const parsed = JSON.parse(raw) as Partial<VoicePrefs>;
     const rate =
@@ -30,7 +37,8 @@ function loadVoicePrefs(): VoicePrefs {
         ? parsed.rate
         : DEFAULT_PREFS.rate;
     return {
-      autoNarrate: Boolean(parsed.autoNarrate),
+      // Never auto-play speech on load; user must explicitly click Allow Auto each session.
+      autoNarrate: false,
       rate,
       voiceURI: typeof parsed.voiceURI === 'string' && parsed.voiceURI.trim() ? parsed.voiceURI : null,
     };
@@ -41,8 +49,17 @@ function loadVoicePrefs(): VoicePrefs {
 
 function saveVoicePrefs(prefs: VoicePrefs): void {
   try {
+    const key = getVoicePrefsKey();
+    if (!key) return;
     if (typeof window !== 'undefined' && window.localStorage) {
-      window.localStorage.setItem(STORAGE_VOICE_PREFS_KEY, JSON.stringify(prefs));
+      window.localStorage.setItem(
+        key,
+        JSON.stringify({
+          autoNarrate: false,
+          rate: prefs.rate,
+          voiceURI: prefs.voiceURI,
+        }),
+      );
     }
   } catch {
     // Ignore storage quota / privacy errors

@@ -142,7 +142,7 @@ export function formatBookStyleWriting(rawText: string): string {
     .replace(/\bcbrt\s*\(([^()]+)\)/gi, '∛($1)')
     .replace(/\bsqrt\s*\(([^()]+)\)/gi, '√($1)')
     // ASCII relational & arithmetic operators -> book-style symbols
-    .replace(/\+\s*\/\s*-|\+-(?=\s|$|\(|[A-Za-z√∛])/g, '±')
+    .replace(/\+\s*\/\s*-|\+-(?=\s|$|\(|[0-9A-Za-z√∛])/g, '±')
     .replace(/<=/g, '≤')
     .replace(/>=/g, '≥')
     .replace(/!=/g, '≠')

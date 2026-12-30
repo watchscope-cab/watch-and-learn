@@ -10,6 +10,7 @@ import {
   ChevronDown,
   Download,
   FileText,
+  FolderOpen,
   GraduationCap,
   Loader2,
   LogOut,
@@ -59,6 +60,7 @@ interface TopBarProps {
   landscapeMode?: boolean;
   onToggleLandscape?: () => void;
   readerBooks?: ExtractedReaderBook[];
+  onOpenMyDocuments?: () => void;
   onOpenReaderExerciseOnBoard?: (
     solutions: MathSolution[],
     sourceLabel: string,
@@ -94,6 +96,7 @@ export function TopBar({
   landscapeMode = false,
   onToggleLandscape,
   readerBooks = [],
+  onOpenMyDocuments,
   onOpenReaderExerciseOnBoard,
 }: TopBarProps) {
   const navItems: { id: WorkspaceTab; label: string }[] = [
@@ -394,10 +397,29 @@ export function TopBar({
               data-testid="topbar-owner-users-btn"
               onClick={onOpenOwnerUsers}
               className="py-1 px-2 text-[11px] sm:text-xs font-bold whitespace-nowrap shrink-0 rounded-sm bg-amber-300 hover:bg-amber-200 text-slate-900 border border-amber-400/70 inline-flex items-center gap-1 shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
-              title="Owner only: View all users and saved data"
+              title="Owner only: View registered accounts (user data is private)"
             >
               <Users className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
               <span>USERs</span>
+            </button>
+          )}
+
+          {isSignedIn && onOpenMyDocuments && (
+            <button
+              type="button"
+              data-testid="topbar-my-documents-btn"
+              onClick={onOpenMyDocuments}
+              title="My Documents — Saved privately to your account"
+              className="py-1 px-2 sm:px-2.5 text-[11px] sm:text-xs font-bold whitespace-nowrap shrink-0 rounded-sm bg-white/15 hover:bg-white/25 text-white border border-white/30 inline-flex items-center gap-1.5 shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+            >
+              <FolderOpen className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span className="hidden sm:inline">My Documents</span>
+              <span className="sm:hidden">Docs</span>
+              {readerBooks.length > 0 && (
+                <span className="min-w-[16px] h-4 px-1 rounded-full bg-white text-[#185abd] text-[10px] font-bold inline-flex items-center justify-center">
+                  {readerBooks.length}
+                </span>
+              )}
             </button>
           )}
 
@@ -592,6 +614,39 @@ export function TopBar({
                 </span>
               </span>
             </button>
+
+            {isSignedIn && onOpenMyDocuments && (
+              <>
+                <div className="my-1 border-t border-slate-100" />
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="file-menu-my-documents-btn"
+                  onClick={() => {
+                    setFileMenuOpen(false);
+                    onOpenMyDocuments();
+                  }}
+                  className="w-full px-3 py-2.5 min-h-[44px] text-left hover:bg-[#f3f2f1] flex items-center gap-3 transition-colors focus-visible:outline-none focus-visible:bg-[#eff6ff]"
+                >
+                  <span className="w-8 h-8 rounded-sm bg-amber-50 text-amber-700 inline-flex items-center justify-center shrink-0">
+                    <FolderOpen className="w-4 h-4" aria-hidden="true" />
+                  </span>
+                  <span className="min-w-0">
+                    <span className="flex items-center gap-1.5 text-xs font-semibold text-slate-900">
+                      <span>My Documents</span>
+                      {readerBooks.length > 0 && (
+                        <span className="text-[10px] font-bold px-1.5 py-0.2 rounded-full bg-blue-50 text-[#185abd]">
+                          {readerBooks.length}
+                        </span>
+                      )}
+                    </span>
+                    <span className="block text-[11px] text-slate-500">
+                      Your private saved books &amp; files
+                    </span>
+                  </span>
+                </button>
+              </>
+            )}
 
             <div className="my-1 border-t border-slate-100" />
 

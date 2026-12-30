@@ -881,7 +881,11 @@ export function WhiteboardStage({
                 data-testid="voice-auto-btn"
                 onClick={() => narration.setAutoNarrate(!narration.autoNarrate)}
                 aria-pressed={narration.autoNarrate}
-                title="Automatically read each new step when revealed"
+                title={
+                  narration.autoNarrate
+                    ? 'Auto-play speech is allowed — click to turn off'
+                    : 'Auto-play speech is off until you allow it'
+                }
                 className={`px-2 py-1.5 sm:py-1 rounded-sm border text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap transition-colors ${
                   narration.autoNarrate
                     ? 'bg-[#c7e0f4] text-[#0f4799] border-[#185abd]/60'
@@ -893,7 +897,7 @@ export function WhiteboardStage({
                 ) : (
                   <VolumeX className="w-3.5 h-3.5 opacity-60" aria-hidden="true" />
                 )}
-                <span>Auto</span>
+                <span>{narration.autoNarrate ? 'Auto On' : 'Allow Auto'}</span>
               </button>
 
               <button

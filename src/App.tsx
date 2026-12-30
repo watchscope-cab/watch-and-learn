@@ -25,6 +25,7 @@ import { InstallAppModal } from './components/InstallAppModal';
 import { AuthModal, type AuthModalMode } from './components/AuthModal';
 import { ClassSelectorModal } from './components/ClassSelectorModal';
 import { OwnerUsersModal } from './components/OwnerUsersModal';
+import { MyDocumentsModal } from './components/MyDocumentsModal';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { usePWAInstall } from './hooks/usePWAInstall';
@@ -59,12 +60,20 @@ import { ensureQuestionNumbers } from './utils/mathEngine';
 import { solveSingleMathLocally } from './utils/localMathSolver';
 import { prewarmOfflineOcrAssets } from './utils/offlineOcr';
 import {
+  clearLegacyUnscopedStorage,
   loadBoardSession,
   lookupCachedSolution,
   saveBoardSession,
   saveCachedSolution,
-  STORAGE_BOARD_SESSION_KEY,
+  scopedStorageKey,
+  setActiveStorageUserScope,
 } from './utils/offlineStorage';
+import { formatExtractedBookAsBookish } from './utils/myDocumentsConstants';
+import {
+  deleteMyDocumentCloud,
+  loadMyDocumentsCloud,
+  saveMyDocumentCloud,
+} from './utils/myDocumentsService';
 
 const STORAGE_PROGRESS_KEY = 'mathboard_completed_problems_v1';
 const STORAGE_PREFS_KEY = 'mathboard_board_prefs_v1';
@@ -73,32 +82,7 @@ const STORAGE_HISTORY_KEY = 'mathboard_solver_history_v1';
 const STORAGE_CLASS_KEY = 'mathboard_selected_class_v1';
 const STORAGE_READER_BOOKS_KEY = 'digimbs_book_reader_v1';
 
-function loadSavedReaderBooks(): ExtractedReaderBook[] {
-  try {
-    const raw = localStorage.getItem(STORAGE_READER_BOOKS_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return (parsed as ExtractedReaderBook[])
-      .filter((b) => b && typeof b === 'object')
-      .map((b, idx) => ({
-        ...b,
-        id: typeof b.id === 'string' && b.id.trim() ? b.id : `reader_saved_${idx + 1}`,
-        chapters: normalizeReaderChapters(Array.isArray(b.chapters) ? b.chapters : []),
-      }));
-  } catch {
-    return [];
-  }
-}
-
-function loadSelectedClass(): number {
-  try {
-    const raw = Number(localStorage.getItem(STORAGE_CLASS_KEY));
-    return Number.isFinite(raw) && raw >= 1 && raw <= 12 ? Math.floor(raw) : 0;
-  } catch {
-    return 0;
-  }
-}
+const DEFAULT_PREFS: BoardPrefs = { theme: 'whiteboard', pattern: 'lined', fontSize: 'md' };
 
 interface BoardPrefs {
   theme: BoardTheme;
@@ -106,9 +90,44 @@ interface BoardPrefs {
   fontSize: BoardFontSize;
 }
 
-function loadCompletedIds(): string[] {
+function loadSavedReaderBooks(uid: string | null): ExtractedReaderBook[] {
+  const key = scopedStorageKey(STORAGE_READER_BOOKS_KEY, uid);
+  if (!key) return [];
   try {
-    const raw = localStorage.getItem(STORAGE_PROGRESS_KEY);
+    const raw = localStorage.getItem(key);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return (parsed as ExtractedReaderBook[])
+      .filter((b) => b && typeof b === 'object')
+      .map((b, idx) =>
+        formatExtractedBookAsBookish({
+          ...b,
+          id: typeof b.id === 'string' && b.id.trim() ? b.id : `reader_saved_${idx + 1}`,
+          chapters: normalizeReaderChapters(Array.isArray(b.chapters) ? b.chapters : []),
+        }),
+      );
+  } catch {
+    return [];
+  }
+}
+
+function loadSelectedClass(uid: string | null): number {
+  const key = scopedStorageKey(STORAGE_CLASS_KEY, uid);
+  if (!key) return 0;
+  try {
+    const raw = Number(localStorage.getItem(key));
+    return Number.isFinite(raw) && raw >= 1 && raw <= 12 ? Math.floor(raw) : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function loadCompletedIds(uid: string | null): string[] {
+  const key = scopedStorageKey(STORAGE_PROGRESS_KEY, uid);
+  if (!key) return [];
+  try {
+    const raw = localStorage.getItem(key);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? parsed : [];
@@ -117,9 +136,11 @@ function loadCompletedIds(): string[] {
   }
 }
 
-function loadCustomProblems(): Record<string, PracticeProblem[]> {
+function loadCustomProblems(uid: string | null): Record<string, PracticeProblem[]> {
+  const key = scopedStorageKey(STORAGE_CUSTOM_PROBLEMS_KEY, uid);
+  if (!key) return {};
   try {
-    const raw = localStorage.getItem(STORAGE_CUSTOM_PROBLEMS_KEY);
+    const raw = localStorage.getItem(key);
     if (!raw) return {};
     const parsed = JSON.parse(raw);
     return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
@@ -130,9 +151,11 @@ function loadCustomProblems(): Record<string, PracticeProblem[]> {
   }
 }
 
-function loadSolverHistory(): SolverHistoryEntry[] {
+function loadSolverHistory(uid: string | null): SolverHistoryEntry[] {
+  const key = scopedStorageKey(STORAGE_HISTORY_KEY, uid);
+  if (!key) return [];
   try {
-    const raw = localStorage.getItem(STORAGE_HISTORY_KEY);
+    const raw = localStorage.getItem(key);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? (parsed as SolverHistoryEntry[]) : [];
@@ -141,10 +164,12 @@ function loadSolverHistory(): SolverHistoryEntry[] {
   }
 }
 
-function loadBoardPrefs(): BoardPrefs {
+function loadBoardPrefs(uid: string | null): BoardPrefs {
+  const key = scopedStorageKey(STORAGE_PREFS_KEY, uid);
+  if (!key) return DEFAULT_PREFS;
   try {
-    const raw = localStorage.getItem(STORAGE_PREFS_KEY);
-    if (!raw) return { theme: 'whiteboard', pattern: 'lined', fontSize: 'md' };
+    const raw = localStorage.getItem(key);
+    if (!raw) return DEFAULT_PREFS;
     const parsed = JSON.parse(raw) as Partial<BoardPrefs>;
     return {
       theme: parsed.theme === 'chalkboard' ? 'chalkboard' : 'whiteboard',
@@ -158,32 +183,48 @@ function loadBoardPrefs(): BoardPrefs {
           : 'md',
     };
   } catch {
-    return { theme: 'whiteboard', pattern: 'lined', fontSize: 'md' };
+    return DEFAULT_PREFS;
+  }
+}
+
+function clearUserScopedLocalStorage(uid: string | null): void {
+  if (!uid) return;
+  const bases = [
+    STORAGE_PROGRESS_KEY,
+    STORAGE_PREFS_KEY,
+    STORAGE_CUSTOM_PROBLEMS_KEY,
+    STORAGE_HISTORY_KEY,
+    STORAGE_CLASS_KEY,
+    STORAGE_READER_BOOKS_KEY,
+  ];
+  for (const base of bases) {
+    const key = scopedStorageKey(base, uid);
+    if (!key) continue;
+    try {
+      localStorage.removeItem(key);
+    } catch {
+      // Ignore storage access errors
+    }
   }
 }
 
 export default function App() {
   const defaultTopic = MATH_TOPICS.find((t) => t.id === 'linear') || MATH_TOPICS[0];
-  const [initialSession] = useState(() => loadBoardSession());
-  const initialTopic =
-    (initialSession && MATH_TOPICS.find((t) => t.id === initialSession.selectedTopicId)) ||
-    defaultTopic;
+  const initialTopic = defaultTopic;
   const initialProblems: MathSolution[] = [];
   const initialIdx = 0;
   const initialStepCount = 0;
 
-  const [activeTab, setActiveTab] = useState<WorkspaceTab>(
-    initialSession?.activeTab || 'home',
-  );
-  const [selectedClass, setSelectedClass] = useState<number>(loadSelectedClass);
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>('home');
+  const [selectedClass, setSelectedClass] = useState<number>(0);
   const [classPickerOpen, setClassPickerOpen] = useState<boolean>(false);
   const [selectedTopicId, setSelectedTopicId] = useState<string>(initialTopic.id);
-  const [completedProblemIds, setCompletedProblemIds] = useState<string[]>(loadCompletedIds);
+  const [completedProblemIds, setCompletedProblemIds] = useState<string[]>([]);
   const [customProblemsByTopic, setCustomProblemsByTopic] = useState<
     Record<string, PracticeProblem[]>
-  >(loadCustomProblems);
-  const [solverHistory, setSolverHistory] = useState<SolverHistoryEntry[]>(loadSolverHistory);
-  const [readerBooks, setReaderBooks] = useState<ExtractedReaderBook[]>(loadSavedReaderBooks);
+  >({});
+  const [solverHistory, setSolverHistory] = useState<SolverHistoryEntry[]>([]);
+  const [readerBooks, setReaderBooks] = useState<ExtractedReaderBook[]>([]);
 
   const [boardProblems, setBoardProblems] = useState<MathSolution[]>(initialProblems);
   const [activeProblemIndex, setActiveProblemIndex] = useState<number>(initialIdx);
@@ -193,9 +234,7 @@ export default function App() {
   const [isBoardLoading, setIsBoardLoading] = useState<boolean>(false);
   const [boardLoadingLabel, setBoardLoadingLabel] = useState<string | null>(null);
   const [boardDefaultShowList, setBoardDefaultShowList] = useState<boolean>(false);
-  const [boardStartUnsolved, setBoardStartUnsolved] = useState<boolean>(
-    initialSession?.boardStartUnsolved ?? false,
-  );
+  const [boardStartUnsolved, setBoardStartUnsolved] = useState<boolean>(false);
   const [boardRightListOpen, setBoardRightListOpen] = useState<boolean>(false);
   const [boardFullscreen, setBoardFullscreen] = useState<boolean>(false);
   const [landscapeMode, setLandscapeMode] = useState<boolean>(false);
@@ -246,12 +285,14 @@ export default function App() {
     });
   }, [landscapeMode]);
 
-  const [prefs, setPrefs] = useState<BoardPrefs>(loadBoardPrefs);
+  const [prefs, setPrefs] = useState<BoardPrefs>(DEFAULT_PREFS);
   const [exportOpen, setExportOpen] = useState<boolean>(false);
   const [installOpen, setInstallOpen] = useState<boolean>(false);
   const [authModalOpen, setAuthModalOpen] = useState<boolean>(false);
   const [authModalMode, setAuthModalMode] = useState<AuthModalMode>('signup');
   const [ownerUsersOpen, setOwnerUsersOpen] = useState<boolean>(false);
+  const [myDocumentsOpen, setMyDocumentsOpen] = useState<boolean>(false);
+  const [myDocumentsSyncing, setMyDocumentsSyncing] = useState<boolean>(false);
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [userProfile, setUserProfile] = useState<UserProfileDoc | null>(null);
   const [authReady, setAuthReady] = useState<boolean>(false);
@@ -269,6 +310,8 @@ export default function App() {
   const lastSavedWorkspaceFpRef = useRef<string>('');
   const autoSaveTimerRef = useRef<number | null>(null);
   const historySyncChainRef = useRef<Promise<void>>(Promise.resolve());
+  const myDocIdsInCloudRef = useRef<Set<string>>(new Set());
+  const lastActiveUidRef = useRef<string | null>(null);
   const localSnapshotRef = useRef({
     prefs,
     activeTab,
@@ -301,13 +344,14 @@ export default function App() {
     customProblemsByTopic,
   };
 
-  const resetUserWorkspaceLocal = useCallback(() => {
+  const resetUserWorkspaceLocal = useCallback((uidToClear?: string | null) => {
     if (autoSaveTimerRef.current !== null) {
       window.clearTimeout(autoSaveTimerRef.current);
       autoSaveTimerRef.current = null;
     }
     workspaceExistsInCloudRef.current = false;
     lastSavedWorkspaceFpRef.current = '';
+    myDocIdsInCloudRef.current = new Set();
     setCloudHydratedUid(null);
     setUserProfile(null);
     setSelectedClass(0);
@@ -316,7 +360,7 @@ export default function App() {
     setCustomProblemsByTopic({});
     setSolverHistory([]);
     setReaderBooks([]);
-    setPrefs({ theme: 'whiteboard', pattern: 'lined', fontSize: 'md' });
+    setPrefs(DEFAULT_PREFS);
     setActiveTab('home');
     setSelectedTopicId(defaultTopic.id);
     setBoardSourceLabel(null);
@@ -330,16 +374,11 @@ export default function App() {
     setBoardProblems([]);
     setActiveProblemIndex(0);
     setVisibleStepCount(0);
-    try {
-      localStorage.removeItem(STORAGE_PROGRESS_KEY);
-      localStorage.removeItem(STORAGE_CUSTOM_PROBLEMS_KEY);
-      localStorage.removeItem(STORAGE_HISTORY_KEY);
-      localStorage.removeItem(STORAGE_READER_BOOKS_KEY);
-      localStorage.removeItem(STORAGE_PREFS_KEY);
-      localStorage.removeItem(STORAGE_CLASS_KEY);
-      localStorage.removeItem(STORAGE_BOARD_SESSION_KEY);
-    } catch {
-      // Ignore storage access errors
+    setMyDocumentsOpen(false);
+    setOwnerUsersOpen(false);
+    clearLegacyUnscopedStorage();
+    if (uidToClear) {
+      clearUserScopedLocalStorage(uidToClear);
     }
   }, [defaultTopic]);
 
@@ -347,27 +386,42 @@ export default function App() {
   const totalSteps = activeBoardSolution ? activeBoardSolution.steps.length : 0;
 
   useEffect(() => {
+    clearLegacyUnscopedStorage();
     prewarmOfflineOcrAssets();
     void testConnection();
   }, []);
 
   useEffect(() => {
     const unsubscribe = subscribeToAuth((nextUser) => {
+      const prevUid = lastActiveUidRef.current;
+      const nextUid = nextUser?.uid ?? null;
+      lastActiveUidRef.current = nextUid;
+      setActiveStorageUserScope(nextUid);
+
+      if (prevUid !== nextUid) {
+        // Always wipe in-memory state when switching accounts or signing out
+        // so User B can never see any of User A's input or output data.
+        resetUserWorkspaceLocal(null);
+        if (nextUid) {
+          const session = loadBoardSession(undefined, nextUid);
+          setSelectedClass(loadSelectedClass(nextUid));
+          setCompletedProblemIds(loadCompletedIds(nextUid));
+          setCustomProblemsByTopic(loadCustomProblems(nextUid));
+          setSolverHistory(loadSolverHistory(nextUid));
+          setReaderBooks(loadSavedReaderBooks(nextUid));
+          setPrefs(loadBoardPrefs(nextUid));
+          if (session?.selectedTopicId) {
+            const matched = MATH_TOPICS.find((t) => t.id === session.selectedTopicId);
+            if (matched) setSelectedTopicId(matched.id);
+          }
+        }
+      }
+
       setCurrentUser(nextUser);
       setAuthReady(true);
-      if (!nextUser) {
-        if (autoSaveTimerRef.current !== null) {
-          window.clearTimeout(autoSaveTimerRef.current);
-          autoSaveTimerRef.current = null;
-        }
-        workspaceExistsInCloudRef.current = false;
-        lastSavedWorkspaceFpRef.current = '';
-        setCloudHydratedUid(null);
-        setUserProfile(null);
-      }
     });
     return () => unsubscribe();
-  }, []);
+  }, [resetUserWorkspaceLocal]);
 
   useEffect(() => {
     if (!currentUser || cloudHydratedUid === currentUser.uid) return;
@@ -385,8 +439,17 @@ export default function App() {
           return;
         }
 
-        const cloud = await loadUserCloudData(uid);
+        const [cloud, cloudDocs] = await Promise.all([
+          loadUserCloudData(uid),
+          loadMyDocumentsCloud(uid).catch(() => [] as ExtractedReaderBook[]),
+        ]);
         if (cancelled || !cloud) return;
+
+        // Hydrate this user's private My Documents saved by user ID
+        myDocIdsInCloudRef.current = new Set(cloudDocs.map((d) => d.id));
+        if (cloudDocs.length > 0) {
+          setReaderBooks(cloudDocs.slice(0, 30));
+        }
 
         if (cloud.workspace) {
           const ws = cloud.workspace;
@@ -417,22 +480,21 @@ export default function App() {
           workspaceExistsInCloudRef.current = true;
           lastSavedWorkspaceFpRef.current = buildWorkspaceFingerprint(ws);
         } else {
-          // Brand-new account or first Gmail login: migrate current local workspace data to cloud
-          const snap = localSnapshotRef.current;
+          // Brand-new account: start with clean isolated state (never copy stale cross-user data)
           const initialPayload = sanitizeWorkspacePayload(uid, {
-            theme: snap.prefs.theme,
-            pattern: snap.prefs.pattern,
-            fontSize: snap.prefs.fontSize,
-            activeTab: snap.activeTab,
-            selectedClass: snap.selectedClass,
-            selectedTopicId: snap.selectedTopicId,
-            completedProblemIds: snap.completedProblemIds,
-            boardSourceLabel: snap.boardSourceLabel,
-            activeProblemIndex: snap.activeProblemIndex,
-            visibleStepCount: snap.visibleStepCount,
-            boardDefaultShowList: snap.boardDefaultShowList,
-            boardStartUnsolved: snap.boardStartUnsolved,
-            boardProblems: snap.boardProblems,
+            theme: DEFAULT_PREFS.theme,
+            pattern: DEFAULT_PREFS.pattern,
+            fontSize: DEFAULT_PREFS.fontSize,
+            activeTab: 'home',
+            selectedClass: 0,
+            selectedTopicId: defaultTopic.id,
+            completedProblemIds: [],
+            boardSourceLabel: null,
+            activeProblemIndex: 0,
+            visibleStepCount: 0,
+            boardDefaultShowList: false,
+            boardStartUnsolved: false,
+            boardProblems: [],
           });
 
           const saved = await saveUserWorkspaceState(uid, initialPayload, false);
@@ -442,25 +504,8 @@ export default function App() {
             lastSavedWorkspaceFpRef.current = buildWorkspaceFingerprint(initialPayload);
           }
 
-          if (cloud.solverHistory.length > 0) {
-            setSolverHistory(cloud.solverHistory);
-          } else if (snap.solverHistory.length > 0) {
-            for (const entry of snap.solverHistory.slice(0, 12).reverse()) {
-              await saveSolverHistoryItem(uid, entry);
-              if (cancelled) return;
-            }
-          }
-
-          if (Object.keys(cloud.customProblemsByTopic).length > 0) {
-            setCustomProblemsByTopic(cloud.customProblemsByTopic);
-          } else {
-            for (const [topicId, probs] of Object.entries(snap.customProblemsByTopic)) {
-              if (probs.length > 0) {
-                await saveCustomProblemsCloud(uid, topicId, probs);
-                if (cancelled) return;
-              }
-            }
-          }
+          setSolverHistory(cloud.solverHistory);
+          setCustomProblemsByTopic(cloud.customProblemsByTopic);
         }
 
         if (!cancelled) {
@@ -546,76 +591,89 @@ export default function App() {
   ]);
 
   useEffect(() => {
+    const uid = currentUser?.uid ?? null;
+    const key = scopedStorageKey(STORAGE_CLASS_KEY, uid);
+    if (!key) return;
     try {
       if (selectedClass >= 1 && selectedClass <= 12) {
-        localStorage.setItem(STORAGE_CLASS_KEY, String(selectedClass));
+        localStorage.setItem(key, String(selectedClass));
       } else {
-        localStorage.removeItem(STORAGE_CLASS_KEY);
+        localStorage.removeItem(key);
       }
     } catch {
       // Ignore storage errors
     }
-  }, [selectedClass]);
+  }, [currentUser?.uid, selectedClass]);
 
   useEffect(() => {
+    const key = scopedStorageKey(STORAGE_PROGRESS_KEY, currentUser?.uid ?? null);
+    if (!key) return;
     try {
-      localStorage.setItem(
-        STORAGE_PROGRESS_KEY,
-        JSON.stringify(completedProblemIds),
-      );
+      localStorage.setItem(key, JSON.stringify(completedProblemIds));
     } catch {
       // Ignore storage quota issues
     }
-  }, [completedProblemIds]);
+  }, [currentUser?.uid, completedProblemIds]);
 
   useEffect(() => {
+    const key = scopedStorageKey(STORAGE_CUSTOM_PROBLEMS_KEY, currentUser?.uid ?? null);
+    if (!key) return;
     try {
-      localStorage.setItem(
-        STORAGE_CUSTOM_PROBLEMS_KEY,
-        JSON.stringify(customProblemsByTopic),
-      );
+      localStorage.setItem(key, JSON.stringify(customProblemsByTopic));
     } catch {
       // Ignore storage quota issues
     }
-  }, [customProblemsByTopic]);
+  }, [currentUser?.uid, customProblemsByTopic]);
 
   useEffect(() => {
+    const key = scopedStorageKey(STORAGE_HISTORY_KEY, currentUser?.uid ?? null);
+    if (!key) return;
     try {
-      localStorage.setItem(STORAGE_HISTORY_KEY, JSON.stringify(solverHistory));
+      localStorage.setItem(key, JSON.stringify(solverHistory));
     } catch {
       // Ignore storage quota issues
     }
-  }, [solverHistory]);
+  }, [currentUser?.uid, solverHistory]);
 
   useEffect(() => {
+    const key = scopedStorageKey(STORAGE_READER_BOOKS_KEY, currentUser?.uid ?? null);
+    if (!key) return;
     try {
-      localStorage.setItem(STORAGE_READER_BOOKS_KEY, JSON.stringify(readerBooks));
+      localStorage.setItem(key, JSON.stringify(readerBooks));
     } catch {
       // Ignore storage quota issues
     }
-  }, [readerBooks]);
+  }, [currentUser?.uid, readerBooks]);
 
   useEffect(() => {
+    const key = scopedStorageKey(STORAGE_PREFS_KEY, currentUser?.uid ?? null);
+    if (!key) return;
     try {
-      localStorage.setItem(STORAGE_PREFS_KEY, JSON.stringify(prefs));
+      localStorage.setItem(key, JSON.stringify(prefs));
     } catch {
       // Ignore storage quota issues
     }
-  }, [prefs]);
+  }, [currentUser?.uid, prefs]);
 
   useEffect(() => {
-    if (isBoardLoading) return;
-    saveBoardSession({
-      activeTab,
-      selectedTopicId,
-      boardProblems,
-      activeProblemIndex,
-      visibleStepCount,
-      boardSourceLabel,
-      boardDefaultShowList,
-      boardStartUnsolved,
-    });
+    const uid = currentUser?.uid ?? null;
+    if (isBoardLoading || !uid) return;
+    saveBoardSession(
+      {
+        activeTab,
+        selectedTopicId,
+        boardProblems,
+        activeProblemIndex,
+        visibleStepCount,
+        boardSourceLabel,
+        boardDefaultShowList,
+        boardStartUnsolved,
+      },
+      undefined,
+      uid,
+    );
   }, [
+    currentUser?.uid,
     isBoardLoading,
     activeTab,
     selectedTopicId,
@@ -1081,6 +1139,7 @@ export default function App() {
         authModalOpen ||
         classroomModalOpen ||
         ownerUsersOpen ||
+        myDocumentsOpen ||
         classPickerOpen
       ) {
         return;
@@ -1108,11 +1167,53 @@ export default function App() {
     authModalOpen,
     classroomModalOpen,
     ownerUsersOpen,
+    myDocumentsOpen,
     classPickerOpen,
     handleNextStep,
     handleNextQuestion,
     handlePrevQuestion,
   ]);
+
+  const handleSaveReaderBook = useCallback(
+    (book: ExtractedReaderBook) => {
+      const formatted = formatExtractedBookAsBookish(book);
+      setReaderBooks((prev) =>
+        [formatted, ...prev.filter((b) => b.id !== formatted.id)].slice(0, 30),
+      );
+      if (currentUser?.uid) {
+        const uid = currentUser.uid;
+        const alreadyInCloud = myDocIdsInCloudRef.current.has(formatted.id);
+        setMyDocumentsSyncing(true);
+        void saveMyDocumentCloud(uid, formatted, alreadyInCloud)
+          .then((ok) => {
+            if (ok) {
+              myDocIdsInCloudRef.current.add(formatted.id);
+            }
+          })
+          .catch(() => {
+            // Structured error already logged by handleFirestoreError; local uid-scoped copy kept
+          })
+          .finally(() => {
+            setMyDocumentsSyncing(false);
+          });
+      }
+    },
+    [currentUser?.uid],
+  );
+
+  const handleDeleteReaderBook = useCallback(
+    (bookId: string) => {
+      setReaderBooks((prev) => prev.filter((b) => b.id !== bookId));
+      if (currentUser?.uid) {
+        const uid = currentUser.uid;
+        myDocIdsInCloudRef.current.delete(bookId);
+        void deleteMyDocumentCloud(uid, bookId).catch(() => {
+          // Structured error already logged by handleFirestoreError
+        });
+      }
+    },
+    [currentUser?.uid],
+  );
 
   const handleSelectWorkspaceTab = useCallback((tab: WorkspaceTab) => {
     setActiveTab(tab);
@@ -1202,9 +1303,12 @@ export default function App() {
         }}
         onSendVerificationEmail={sendAccountVerificationEmail}
         onSignOut={async () => {
+          const signingOutUid = currentUser?.uid ?? null;
           setOwnerUsersOpen(false);
+          setMyDocumentsOpen(false);
           await signOutAccount();
-          resetUserWorkspaceLocal();
+          setActiveStorageUserScope(null);
+          resetUserWorkspaceLocal(signingOutUid);
         }}
         showOwnerUsersButton={canManageUsers}
         onOpenOwnerUsers={() => setOwnerUsersOpen(true)}
@@ -1213,6 +1317,7 @@ export default function App() {
         landscapeMode={landscapeMode}
         onToggleLandscape={handleToggleLandscape}
         readerBooks={readerBooks}
+        onOpenMyDocuments={() => setMyDocumentsOpen(true)}
         onOpenReaderExerciseOnBoard={(solutions, sourceLabel, showList, initialIndex) => {
           setActiveTab('home');
           loadSolutionsToBoard(solutions, initialIndex ?? 0, sourceLabel, Boolean(showList));
@@ -1258,14 +1363,8 @@ export default function App() {
             <BookReaderPanel
               selectedClass={selectedClass}
               books={readerBooks}
-              onSaveBook={(book) => {
-                setReaderBooks((prev) =>
-                  [book, ...prev.filter((b) => b.id !== book.id)].slice(0, 15),
-                );
-              }}
-              onDeleteBook={(bookId) => {
-                setReaderBooks((prev) => prev.filter((b) => b.id !== bookId));
-              }}
+              onSaveBook={handleSaveReaderBook}
+              onDeleteBook={handleDeleteReaderBook}
               onOpenOnBoard={(solutions, sourceLabel, showList, initialIndex) => {
                 setActiveTab('home');
                 loadSolutionsToBoard(solutions, initialIndex ?? 0, sourceLabel, Boolean(showList));
@@ -1459,6 +1558,21 @@ export default function App() {
           onClose={() => setOwnerUsersOpen(false)}
         />
       )}
+
+      <MyDocumentsModal
+        open={myDocumentsOpen}
+        books={readerBooks}
+        ownerLabel={currentUser?.email || currentUser?.displayName || null}
+        isSyncing={myDocumentsSyncing}
+        onClose={() => setMyDocumentsOpen(false)}
+        onOpenReaderTab={() => setActiveTab('reader')}
+        onUpdateBook={handleSaveReaderBook}
+        onDeleteBook={handleDeleteReaderBook}
+        onOpenOnBoard={(solutions, sourceLabel, showList, initialIndex) => {
+          setActiveTab('home');
+          loadSolutionsToBoard(solutions, initialIndex ?? 0, sourceLabel, Boolean(showList));
+        }}
+      />
 
       <ClassSelectorModal
         open={classPickerOpen || (Boolean(currentUser) && cloudHydratedUid === currentUser?.uid && selectedClass === 0)}

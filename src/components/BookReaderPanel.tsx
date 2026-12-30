@@ -48,6 +48,7 @@ import {
   extractEducationalBookFiles,
   extractEducationalBookFromText,
 } from '../utils/bookReaderPipeline';
+import { formatBookStyleWriting } from '../utils/bookStyleFormat';
 import { BookStyleDialog } from './BookStyleDialog';
 import { ChapterExerciseDropdown } from './ChapterExerciseDropdown';
 import { MathText } from './MathText';
@@ -1236,27 +1237,27 @@ export function BookReaderPanel({
                                         )
                                       }
                                       title={`Show ${eg.label} on board`}
-                                      className="w-full text-left text-xs text-slate-900 leading-relaxed whitespace-pre-line rounded px-1.5 py-1 -mx-1.5 hover:bg-amber-100/70 transition-colors cursor-pointer"
+                                      className="w-full text-left font-serif text-[13px] text-slate-900 leading-relaxed whitespace-pre-line rounded px-1.5 py-1 -mx-1.5 hover:bg-amber-100/70 transition-colors cursor-pointer"
                                     >
-                                      <MathText text={eg.statement} />
+                                      <MathText text={formatBookStyleWriting(eg.statement)} />
                                     </button>
                                     {eg.solution && (
                                       <p
                                         dir={isUrdu ? 'rtl' : 'ltr'}
-                                        className="text-[11.5px] text-slate-700 leading-relaxed whitespace-pre-line pt-1 border-t border-amber-200/60"
+                                        className="font-serif text-[12.5px] text-slate-800 leading-relaxed whitespace-pre-line pt-1 border-t border-amber-200/60"
                                       >
-                                        <strong className="text-slate-900">Solution: </strong>
-                                        <MathText text={eg.solution} />
+                                        <strong className="font-sans text-[11px] uppercase tracking-wide text-slate-900 mr-1">Solution:</strong>
+                                        <MathText text={formatBookStyleWriting(eg.solution)} />
                                       </p>
                                     )}
                                     {eg.answer && (
-                                      <p className="text-[11.5px] font-bold text-emerald-800">
-                                        Answer: <MathText text={eg.answer} />
+                                      <p className="font-serif text-[12.5px] font-bold text-emerald-800">
+                                        Answer: <MathText text={formatBookStyleWriting(eg.answer)} />
                                       </p>
                                     )}
                                     {eg.diagramNote && (
-                                      <p className="text-[10.5px] italic text-slate-600">
-                                        [Diagram: {eg.diagramNote}]
+                                      <p className="font-serif text-[11.5px] italic text-slate-600">
+                                        [Diagram: {formatBookStyleWriting(eg.diagramNote)}]
                                       </p>
                                     )}
                                   </div>
@@ -1359,20 +1360,20 @@ export function BookReaderPanel({
                                           dir={isUrdu ? 'rtl' : 'ltr'}
                                           onClick={() => openQuestionOnBoard(0)}
                                           title={`Show ${q.number} on board`}
-                                          className="w-full text-left text-xs text-slate-900 leading-relaxed whitespace-pre-line rounded px-1.5 py-1 -mx-1.5 hover:bg-blue-50/80 transition-colors cursor-pointer"
+                                          className="w-full text-left font-serif text-[13px] text-slate-900 leading-relaxed whitespace-pre-line rounded px-1.5 py-1 -mx-1.5 hover:bg-blue-50/80 transition-colors cursor-pointer"
                                         >
-                                          <MathText text={q.statement} />
+                                          <MathText text={formatBookStyleWriting(q.statement)} />
                                         </button>
 
                                         {/* MCQ Options */}
                                         {q.options && q.options.length > 0 && (
                                           <div
                                             dir={isUrdu ? 'rtl' : 'ltr'}
-                                            className="pl-3 space-y-1 text-xs text-slate-800"
+                                            className="pl-3 space-y-1 font-serif text-[12.5px] text-slate-800"
                                           >
                                             {q.options.map((opt, idx) => (
                                               <div key={idx}>
-                                                <MathText text={opt} />
+                                                <MathText text={formatBookStyleWriting(opt)} />
                                               </div>
                                             ))}
                                           </div>
@@ -1387,7 +1388,7 @@ export function BookReaderPanel({
                                             {q.parts.map((part, pIdx) => (
                                               <div
                                                 key={part.id}
-                                                className="flex items-start justify-between gap-2 text-xs text-slate-800 rounded px-1.5 py-1 -mx-1.5 hover:bg-blue-50/80 transition-colors"
+                                                className="flex items-start justify-between gap-2 font-serif text-[12.5px] text-slate-800 rounded px-1.5 py-1 -mx-1.5 hover:bg-blue-50/80 transition-colors"
                                               >
                                                 <button
                                                   type="button"
@@ -1395,15 +1396,15 @@ export function BookReaderPanel({
                                                   title={`Show ${q.number} ${part.label} on board`}
                                                   className="flex-1 min-w-0 text-left leading-relaxed cursor-pointer"
                                                 >
-                                                  <strong className="text-indigo-700 mr-1.5">
-                                                    {part.label}
+                                                  <strong className="font-sans text-[11.5px] text-indigo-700 mr-1.5">
+                                                    {formatBookStyleWriting(part.label)}
                                                   </strong>
-                                                  <MathText text={part.text} />
+                                                  <MathText text={formatBookStyleWriting(part.text)} />
                                                 </button>
                                                 <button
                                                   type="button"
                                                   onClick={() => openQuestionOnBoard(pIdx)}
-                                                  className="text-[10px] font-semibold text-slate-500 hover:text-[#185abd] shrink-0"
+                                                  className="text-[10px] font-sans font-semibold text-slate-500 hover:text-[#185abd] shrink-0"
                                                 >
                                                   Board
                                                 </button>
@@ -1413,13 +1414,13 @@ export function BookReaderPanel({
                                         )}
 
                                         {q.diagramNote && (
-                                          <p className="text-[10.5px] italic text-slate-600">
-                                            [Diagram: {q.diagramNote}]
+                                          <p className="font-serif text-[11.5px] italic text-slate-600">
+                                            [Diagram: {formatBookStyleWriting(q.diagramNote)}]
                                           </p>
                                         )}
                                         {q.answer && (
-                                          <p className="text-[11px] font-bold text-emerald-800">
-                                            Answer: <MathText text={q.answer} />
+                                          <p className="font-serif text-[12.5px] font-bold text-emerald-800">
+                                            Answer: <MathText text={formatBookStyleWriting(q.answer)} />
                                           </p>
                                         )}
                                       </div>

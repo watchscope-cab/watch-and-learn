@@ -47,24 +47,7 @@ interface AttachmentPayload {
   fileName?: string;
 }
 
-const solveCache = new Map<string, SolvePayload>();
-const inFlightSolves = new Map<string, Promise<SolvePayload>>();
-const extractCache = new Map<string, string>();
-const inFlightExtracts = new Map<string, Promise<string>>();
-const docxCache = new Map<string, string>();
-
-function hashKey(value: string): string {
-  return createHash('sha256').update(value).digest('hex').slice(0, 24);
-}
-
-function setBoundedCache<T>(cache: Map<string, T>, key: string, value: T) {
-  if (cache.has(key)) cache.delete(key);
-  if (cache.size >= CACHE_MAX) {
-    const oldest = cache.keys().next().value;
-    if (oldest !== undefined) cache.delete(oldest);
-  }
-  cache.set(key, value);
-}
+// Per-user privacy: do not share cached extraction or solve outputs across requests/users.
 
 function mergeDocTexts(entries: Array<{ fileName: string; text: string }>): string {
   const valid = entries
@@ -436,18 +419,12 @@ async function createServer() {
       };
 
       const parseOne = async (base64: string, fileName = 'Word Document') => {
-        const key = hashKey(base64);
-        const cached = docxCache.get(key);
-        if (cached !== undefined) {
-          return { fileName, text: cached };
-        }
         const buffer = Buffer.from(base64, 'base64');
         const result = await mammoth.extractRawText({ buffer });
         const text = (result.value || '').trim();
         if (!text) {
           throw new Error(`No readable text found in ${fileName}.`);
         }
-        setBoundedCache(docxCache, key, text);
         return { fileName, text };
       };
 
@@ -517,60 +494,43 @@ async function createServer() {
       const ai = getGeminiClient();
 
       const extractSingle = async (item: AttachmentPayload): Promise<string> => {
-        const key = hashKey(`${item.mimeType}:${item.base64}`);
-        const cached = extractCache.get(key);
-        if (cached !== undefined) return cached;
+        const contentBlock =
+          item.mimeType === 'application/pdf'
+            ? { type: 'document' as const, mime_type: 'application/pdf', data: item.base64 }
+            : { type: 'image' as const, mime_type: item.mimeType, data: item.base64 };
 
-        const existing = inFlightExtracts.get(key);
-        if (existing) return existing;
-
-        const task = (async () => {
-          const contentBlock =
-            item.mimeType === 'application/pdf'
-              ? { type: 'document' as const, mime_type: 'application/pdf', data: item.base64 }
-              : { type: 'image' as const, mime_type: item.mimeType, data: item.base64 };
-
-          const interaction = await callWithFastFallback(
-            (model, thinkingLevel, reqOptions) =>
-              ai.interactions.create(
-                {
-                  model,
-                  system_instruction: `You are a fast, accurate mathematical OCR specialist reading PDFs, typed sheets, textbooks, and blurry/dim/handwritten photos.
+        const interaction = await callWithFastFallback(
+          (model, thinkingLevel, reqOptions) =>
+            ai.interactions.create(
+              {
+                model,
+                system_instruction: `You are a fast, accurate mathematical OCR specialist reading PDFs, typed sheets, textbooks, and blurry/dim/handwritten photos.
 RULES:
 1. Read EVERY page and line. Preserve exercise/section headings on their own line (e.g. "Exercise 1.1", "Exercise 2.3", "Practice Set 1.2", "Review Exercise", "Worksheet 1", "Section A").
 2. ALSO transcribe theoretical content verbatim on its own line with clear labels (e.g. "Definition: ...", "Theorem: ...", "Rule: ...", "Property: ...", "Formula: ...", "Example: ..."). Do NOT skip definitions or theory!
 3. Put each question or sub-part on its own line starting with its label (e.g. "Q1(a): ...", "Q2: ...").
 4. Carefully check signs, decimals, fractions "(a)/(b)", exponents "x^2", "×" vs "x", and "+" vs "÷".
 5. Output ONLY the clean transcribed headings, definitions/theory, examples, and math problems—no solving or commentary.`,
-                  input: [
-                    contentBlock,
-                    {
-                      type: 'text',
-                      text: 'Transcribe every exercise heading, definition/theorem/rule/formula, math question, and sub-part across all pages in exact order—one per line with labels.',
-                    },
-                  ],
-                  generation_config: { thinking_level: thinkingLevel },
-                  store: false,
-                },
-                reqOptions,
-              ),
-            false,
-          );
+                input: [
+                  contentBlock,
+                  {
+                    type: 'text',
+                    text: 'Transcribe every exercise heading, definition/theorem/rule/formula, math question, and sub-part across all pages in exact order—one per line with labels.',
+                  },
+                ],
+                generation_config: { thinking_level: thinkingLevel },
+                store: false,
+              },
+              reqOptions,
+            ),
+          false,
+        );
 
-          const extracted = interaction.output_text?.trim();
-          if (!extracted) {
-            throw new Error(`No readable math text detected in ${item.fileName || 'this file'}.`);
-          }
-          setBoundedCache(extractCache, key, extracted);
-          return extracted;
-        })();
-
-        inFlightExtracts.set(key, task);
-        try {
-          return await task;
-        } finally {
-          inFlightExtracts.delete(key);
+        const extracted = interaction.output_text?.trim();
+        if (!extracted) {
+          throw new Error(`No readable math text detected in ${item.fileName || 'this file'}.`);
         }
+        return extracted;
       };
 
       const settled = await Promise.allSettled(items.map((item) => extractSingle(item)));
@@ -628,25 +588,7 @@ RULES:
         return;
       }
 
-      const normQuery = trimmed.toLowerCase().replace(/\s+/g, ' ');
-      const batchCacheKey =
-        docList.length === 0
-          ? `t:${hashKey(normQuery)}`
-          : `b:${hashKey(
-              `${normQuery}|${docList.map((d) => `${d.mimeType}:${hashKey(d.base64)}`).join(',')}`,
-            )}`;
-
-      const cached = solveCache.get(batchCacheKey);
-      if (cached) {
-        res.json(cached);
-        return;
-      }
-      const inFlight = inFlightSolves.get(batchCacheKey);
-      if (inFlight) {
-        const payload = await inFlight;
-        res.json(payload);
-        return;
-      }
+      // Always process requests directly with no cross-user server caching.
 
       const ai = getGeminiClient();
       const systemInstruction = `You are a clear, accurate math teacher solving equations, word problems of EVERY type of mathematics, photos, and PDFs step-by-step on a whiteboard.
@@ -763,7 +705,6 @@ RULES:
             isWordProblem,
           );
           const payload: SolvePayload = { problems };
-          setBoundedCache(solveCache, batchCacheKey, payload);
           return payload;
         }
 
@@ -780,17 +721,8 @@ RULES:
                 ? `Inspect all pages of this math photo/PDF (note: ${trimmed}). Solve EXERCISE-WISE and QUESTION-WISE: extract EVERY theoretical item (definition, theorem, rule, property, formula) as kind: "topic" with an explanation in very simple everyday words + simple worked example, AND solve every question and sub-part step-by-step using simple everyday words in every step note, as separate items in "problems" with exact "exercise" heading and "questionNumber" labels.`
                 : `Inspect all pages of ${doc.fileName || `document ${idx + 1}`}. Solve EXERCISE-WISE and QUESTION-WISE: extract EVERY theoretical item (definition, theorem, rule, property, formula) as kind: "topic" with an explanation in very simple everyday words + simple worked example, AND solve every question and sub-part step-by-step using simple everyday words in every step note, as separate items in "problems" with exact "exercise" heading and "questionNumber" labels.`;
 
-            const perDocKey = `d:${hashKey(`${docList.length === 1 ? normQuery : ''}|${doc.mimeType}:${hashKey(doc.base64)}`)}`;
-            const cachedDoc = solveCache.get(perDocKey);
-            if (cachedDoc) {
-              return Promise.resolve(cachedDoc.problems as Array<Record<string, unknown>>);
-            }
-
             return runSolveCall([mediaPart, { type: 'text', text: noteText }], true).then(
-              (probs) => {
-                setBoundedCache(solveCache, perDocKey, { problems: probs });
-                return probs as Array<Record<string, unknown>>;
-              },
+              (probs) => probs as Array<Record<string, unknown>>,
             );
           }),
         );
@@ -836,20 +768,11 @@ RULES:
         const merged = relabelBatch(groups);
         const payload: SolvePayload =
           warnings.length > 0 ? { problems: merged, warnings } : { problems: merged };
-        if (warnings.length === 0) {
-          setBoundedCache(solveCache, batchCacheKey, payload);
-        }
         return payload;
       };
 
-      const solvePromise = executeSolve();
-      inFlightSolves.set(batchCacheKey, solvePromise);
-      try {
-        const payload = await solvePromise;
-        res.json(payload);
-      } finally {
-        inFlightSolves.delete(batchCacheKey);
-      }
+      const payload = await executeSolve();
+      res.json(payload);
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to solve problem.';
       res.status(502).json({ error: message });

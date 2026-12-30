@@ -426,6 +426,182 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "UserMyDocument": {
+      "title": "UserMyDocument",
+      "description": "Metadata for an extracted book-style document saved privately under the user's account ID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "docId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "bookName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "subject": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "classLevel": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 12
+        },
+        "curriculum": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "pageCount": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2000
+        },
+        "sourceFiles": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 200
+          }
+        },
+        "usedAi": {
+          "type": "boolean"
+        },
+        "usedOcr": {
+          "type": "boolean"
+        },
+        "extractedAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 400
+          }
+        },
+        "chapterCount": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 60
+        },
+        "exampleCount": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000
+        },
+        "exerciseCount": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 500
+        },
+        "questionCount": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 5000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "docId",
+        "bookName",
+        "subject",
+        "classLevel",
+        "curriculum",
+        "pageCount",
+        "sourceFiles",
+        "usedAi",
+        "usedOcr",
+        "extractedAt",
+        "warnings",
+        "chapterCount",
+        "exampleCount",
+        "exerciseCount",
+        "questionCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserMyDocumentChapter": {
+      "title": "UserMyDocumentChapter",
+      "description": "Individual chapter stored in bookish style under a user's private My Document.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "docId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "chapterId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "order": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "chapterNumber": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "pageRange": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "examples": {
+          "type": "array",
+          "description": "Bounded list of worked examples (max 40 maps) formatted in bookish style."
+        },
+        "exercises": {
+          "type": "array",
+          "description": "Bounded list of exercises (max 40 maps) containing bookish-style questions, parts, and step-by-step solutions."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "docId",
+        "chapterId",
+        "order",
+        "chapterNumber",
+        "title",
+        "pageRange",
+        "examples",
+        "exercises",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -433,37 +609,49 @@
       "schema": {
         "$ref": "#/entities/UserProfile"
       },
-      "description": "Owner-only user profile documents containing name and email (PII). Verified app owner (uae00751@gmail.com) has read-only list/get access for the USERs panel."
+      "description": "Owner-only user profile documents containing name and email (PII). Verified app owner (uae00751@gmail.com) has read-only list/get access for the USERs directory only."
     },
     "/users/{userId}/appState/{stateId}": {
       "schema": {
         "$ref": "#/entities/UserWorkspaceState"
       },
-      "description": "Owner-only writable auto-saved workspace state (stateId = 'workspace'). Verified app owner has read-only get access."
+      "description": "Strictly owner-only auto-saved workspace state (stateId = 'workspace'). No other user can read or write."
     },
     "/users/{userId}/solverHistory/{entryId}": {
       "schema": {
         "$ref": "#/entities/SolverHistoryItem"
       },
-      "description": "Owner-only writable math solver history entries. Verified app owner has read-only get/list access."
+      "description": "Strictly owner-only math solver history entries. No other user can read or write."
     },
     "/users/{userId}/customProblems/{problemId}": {
       "schema": {
         "$ref": "#/entities/CustomPracticeProblem"
       },
-      "description": "Owner-only writable custom practice problems. Verified app owner has read-only get/list access."
+      "description": "Strictly owner-only custom practice problems. No other user can read or write."
     },
     "/users/{userId}/books/{bookId}": {
       "schema": {
         "$ref": "#/entities/UserBook"
       },
-      "description": "Owner-only writable extracted textbook PDF metadata. Verified app owner has read-only get/list access."
+      "description": "Strictly owner-only extracted textbook PDF metadata. No other user can read or write."
     },
     "/users/{userId}/books/{bookId}/exercises/{exerciseId}": {
       "schema": {
         "$ref": "#/entities/UserBookExercise"
       },
-      "description": "Owner-only writable extracted exercise items with related worked examples ordered before each exercise. Verified app owner has read-only get/list access."
+      "description": "Strictly owner-only extracted exercise items. No other user can read or write."
+    },
+    "/users/{userId}/myDocuments/{docId}": {
+      "schema": {
+        "$ref": "#/entities/UserMyDocument"
+      },
+      "description": "Strictly owner-only My Documents metadata saved per user ID. No other user can read or write."
+    },
+    "/users/{userId}/myDocuments/{docId}/chapters/{chapterId}": {
+      "schema": {
+        "$ref": "#/entities/UserMyDocumentChapter"
+      },
+      "description": "Strictly owner-only My Documents chapter records saved in bookish style. No other user can read or write."
     }
   }
 }

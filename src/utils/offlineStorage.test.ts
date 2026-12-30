@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  clearLegacyUnscopedStorage,
   isNetworkOfflineError,
+  LEGACY_UNSCOPED_STORAGE_KEYS,
   loadBoardSession,
   loadClassroomCache,
   lookupCachedSolution,
@@ -9,6 +11,8 @@ import {
   saveBoardSession,
   saveCachedSolution,
   saveClassroomCache,
+  scopedStorageKey,
+  setActiveStorageUserScope,
   STORAGE_BOARD_SESSION_KEY,
   STORAGE_SOLVE_CACHE_KEY,
 } from './offlineStorage';
@@ -42,8 +46,9 @@ test('normalizeOfflineCacheKey collapses case and whitespace', () => {
   assert.equal(normalizeOfflineCacheKey('  Find   Area\n of Triangle '), 'find area of triangle');
 });
 
-test('board session saves, restores, and clamps indices safely', () => {
+test('board session saves, restores, and clamps indices safely within user scope', () => {
   const storage = createMemoryStorage();
+  setActiveStorageUserScope('user_alpha');
   saveBoardSession(
     {
       activeTab: 'solver',
@@ -68,31 +73,45 @@ test('board session saves, restores, and clamps indices safely', () => {
   assert.equal(loaded.boardSourceLabel, 'Homework Set');
   assert.equal(loaded.boardDefaultShowList, true);
   assert.equal(loaded.boardStartUnsolved, false);
+
+  // User B must NEVER see User A's board session
+  assert.equal(loadBoardSession(storage, 'user_beta'), null);
+  // Signed-out user must NEVER see any board session
+  setActiveStorageUserScope(null);
+  assert.equal(loadBoardSession(storage), null);
 });
 
 test('board session recovers cleanly from corrupt JSON', () => {
   const storage = createMemoryStorage();
-  storage.setItem(STORAGE_BOARD_SESSION_KEY, '{broken json');
-  assert.equal(loadBoardSession(storage), null);
+  const key = scopedStorageKey(STORAGE_BOARD_SESSION_KEY, 'user_corrupt')!;
+  storage.setItem(key, '{broken json');
+  assert.equal(loadBoardSession(storage, 'user_corrupt'), null);
 });
 
-test('offline solve cache stores and retrieves matching queries case-insensitively', () => {
+test('offline solve cache isolates entries strictly per user UID', () => {
   const storage = createMemoryStorage();
-  saveCachedSolution('  2x + 4 = 10 ', [sampleSolution], storage);
-  const hit = lookupCachedSolution('2X + 4   = 10', storage);
-  assert.ok(hit);
-  assert.equal(hit.length, 1);
-  assert.equal(hit[0].answer, 'x = 3');
-  assert.equal(lookupCachedSolution('unknown query', storage), null);
+  saveCachedSolution('  2x + 4 = 10 ', [sampleSolution], storage, 'uid_alice');
+  const aliceHit = lookupCachedSolution('2X + 4   = 10', storage, 'uid_alice');
+  assert.ok(aliceHit);
+  assert.equal(aliceHit.length, 1);
+  assert.equal(aliceHit[0].answer, 'x = 3');
+
+  // Bob cannot see Alice's cached solution
+  assert.equal(lookupCachedSolution('2x + 4 = 10', storage, 'uid_bob'), null);
+  // Signed-out cannot read or write solve cache
+  setActiveStorageUserScope(null);
+  assert.equal(lookupCachedSolution('2x + 4 = 10', storage), null);
+  assert.equal(lookupCachedSolution('unknown query', storage, 'uid_alice'), null);
 });
 
 test('offline solve cache ignores malformed entries', () => {
   const storage = createMemoryStorage();
-  storage.setItem(STORAGE_SOLVE_CACHE_KEY, JSON.stringify([{ key: 'bad', problems: [{}] }]));
-  assert.equal(lookupCachedSolution('bad', storage), null);
+  const key = scopedStorageKey(STORAGE_SOLVE_CACHE_KEY, 'uid_test')!;
+  storage.setItem(key, JSON.stringify([{ key: 'bad', problems: [{}] }]));
+  assert.equal(lookupCachedSolution('bad', storage, 'uid_test'), null);
 });
 
-test('classroom cache round-trips saved courses and details', () => {
+test('classroom cache isolates courses and details per user UID', () => {
   const storage = createMemoryStorage();
   saveClassroomCache(
     {
@@ -113,12 +132,23 @@ test('classroom cache round-trips saved courses and details', () => {
       savedAt: '2026-12-22T00:00:00.000Z',
     },
     storage,
+    'uid_teacher_a',
   );
-  const loaded = loadClassroomCache(storage);
+  const loaded = loadClassroomCache(storage, 'uid_teacher_a');
   assert.ok(loaded);
   assert.equal(loaded.courses[0].name, 'Class 8 Maths');
-  assert.equal(loaded.selectedCourseId, 'c1');
-  assert.ok(loaded.detailsByCourseId.c1);
+  assert.equal(loadClassroomCache(storage, 'uid_teacher_b'), null);
+});
+
+test('clearLegacyUnscopedStorage removes all old shared keys', () => {
+  const storage = createMemoryStorage();
+  for (const key of LEGACY_UNSCOPED_STORAGE_KEYS) {
+    storage.setItem(key, 'stale-secret-data');
+  }
+  clearLegacyUnscopedStorage(storage);
+  for (const key of LEGACY_UNSCOPED_STORAGE_KEYS) {
+    assert.equal(storage.getItem(key), null);
+  }
 });
 
 test('isNetworkOfflineError recognizes fetch failures', () => {

@@ -16,7 +16,59 @@ import type {
 export const STORAGE_BOARD_SESSION_KEY = 'mathboard_board_session_v1';
 export const STORAGE_SOLVE_CACHE_KEY = 'mathboard_solve_cache_v1';
 export const STORAGE_CLASSROOM_CACHE_KEY = 'mathboard_classroom_cache_v1';
+
+export const LEGACY_UNSCOPED_STORAGE_KEYS = [
+  'mathboard_board_session_v1',
+  'mathboard_solve_cache_v1',
+  'mathboard_classroom_cache_v1',
+  'mathboard_completed_problems_v1',
+  'mathboard_board_prefs_v1',
+  'mathboard_custom_problems_v1',
+  'mathboard_solver_history_v1',
+  'mathboard_selected_class_v1',
+  'digimbs_book_reader_v1',
+  'digimbs_voice_prefs_v1',
+] as const;
+
 const MAX_SOLVE_CACHE_ENTRIES = 120;
+
+let activeUserScopeUid: string | null = null;
+
+export function sanitizeStorageScope(uid: string | null | undefined): string | null {
+  if (!uid || typeof uid !== 'string') return null;
+  const cleaned = uid.trim().replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+  return cleaned.length > 0 ? cleaned : null;
+}
+
+export function setActiveStorageUserScope(uid: string | null | undefined): void {
+  activeUserScopeUid = sanitizeStorageScope(uid);
+}
+
+export function getActiveStorageUserScope(): string | null {
+  return activeUserScopeUid;
+}
+
+export function scopedStorageKey(
+  baseKey: string,
+  uid: string | null | undefined = activeUserScopeUid,
+): string | null {
+  const safeUid = sanitizeStorageScope(uid);
+  if (!safeUid) return null;
+  return `${baseKey}__u_${safeUid}`;
+}
+
+export function clearLegacyUnscopedStorage(
+  storage: StorageLike | null = getDefaultStorage(),
+): void {
+  if (!storage) return;
+  for (const key of LEGACY_UNSCOPED_STORAGE_KEYS) {
+    try {
+      storage.removeItem(key);
+    } catch {
+      // Ignore storage access errors
+    }
+  }
+}
 
 export interface SavedBoardSession {
   activeTab: WorkspaceTab;
@@ -101,10 +153,13 @@ export function isValidMathSolution(value: unknown): value is MathSolution {
 
 export function loadBoardSession(
   storage: StorageLike | null = getDefaultStorage(),
+  uid: string | null | undefined = activeUserScopeUid,
 ): SavedBoardSession | null {
   if (!storage) return null;
+  const key = scopedStorageKey(STORAGE_BOARD_SESSION_KEY, uid);
+  if (!key) return null;
   try {
-    const raw = storage.getItem(STORAGE_BOARD_SESSION_KEY);
+    const raw = storage.getItem(key);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<SavedBoardSession>;
     if (!parsed || typeof parsed !== 'object') return null;
@@ -148,23 +203,31 @@ export function loadBoardSession(
 export function saveBoardSession(
   session: Omit<SavedBoardSession, 'savedAt'>,
   storage: StorageLike | null = getDefaultStorage(),
+  uid: string | null | undefined = activeUserScopeUid,
 ): void {
   if (!storage) return;
+  const key = scopedStorageKey(STORAGE_BOARD_SESSION_KEY, uid);
+  if (!key) return;
   try {
     const payload: SavedBoardSession = {
       ...session,
       savedAt: new Date().toISOString(),
     };
-    storage.setItem(STORAGE_BOARD_SESSION_KEY, JSON.stringify(payload));
+    storage.setItem(key, JSON.stringify(payload));
   } catch {
     // Ignore quota errors
   }
 }
 
-function readSolveCache(storage: StorageLike | null): SolveCacheEntry[] {
+function readSolveCache(
+  storage: StorageLike | null,
+  uid: string | null | undefined = activeUserScopeUid,
+): SolveCacheEntry[] {
   if (!storage) return [];
+  const storageKey = scopedStorageKey(STORAGE_SOLVE_CACHE_KEY, uid);
+  if (!storageKey) return [];
   try {
-    const raw = storage.getItem(STORAGE_SOLVE_CACHE_KEY);
+    const raw = storage.getItem(storageKey);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
@@ -187,20 +250,23 @@ export function saveCachedSolution(
   query: string,
   problems: MathSolution[],
   storage: StorageLike | null = getDefaultStorage(),
+  uid: string | null | undefined = activeUserScopeUid,
 ): void {
   if (!storage || !Array.isArray(problems) || problems.length === 0) return;
+  const storageKey = scopedStorageKey(STORAGE_SOLVE_CACHE_KEY, uid);
+  if (!storageKey) return;
   const key = normalizeOfflineCacheKey(query);
   if (!key) return;
   const cleanProblems = problems.filter(isValidMathSolution);
   if (cleanProblems.length === 0) return;
 
   try {
-    const existing = readSolveCache(storage).filter((entry) => entry.key !== key);
+    const existing = readSolveCache(storage, uid).filter((entry) => entry.key !== key);
     const updated: SolveCacheEntry[] = [
       { key, problems: cleanProblems, savedAt: Date.now() },
       ...existing,
     ].slice(0, MAX_SOLVE_CACHE_ENTRIES);
-    storage.setItem(STORAGE_SOLVE_CACHE_KEY, JSON.stringify(updated));
+    storage.setItem(storageKey, JSON.stringify(updated));
   } catch {
     // Ignore quota errors
   }
@@ -209,20 +275,24 @@ export function saveCachedSolution(
 export function lookupCachedSolution(
   query: string,
   storage: StorageLike | null = getDefaultStorage(),
+  uid: string | null | undefined = activeUserScopeUid,
 ): MathSolution[] | null {
   const key = normalizeOfflineCacheKey(query);
   if (!key) return null;
-  const entries = readSolveCache(storage);
+  const entries = readSolveCache(storage, uid);
   const found = entries.find((entry) => entry.key === key);
   return found ? found.problems : null;
 }
 
 export function loadClassroomCache(
   storage: StorageLike | null = getDefaultStorage(),
+  uid: string | null | undefined = activeUserScopeUid,
 ): CachedClassroomSnapshot | null {
   if (!storage) return null;
+  const key = scopedStorageKey(STORAGE_CLASSROOM_CACHE_KEY, uid);
+  if (!key) return null;
   try {
-    const raw = storage.getItem(STORAGE_CLASSROOM_CACHE_KEY);
+    const raw = storage.getItem(key);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<CachedClassroomSnapshot>;
     if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.courses)) {
@@ -248,10 +318,13 @@ export function loadClassroomCache(
 export function saveClassroomCache(
   snapshot: CachedClassroomSnapshot,
   storage: StorageLike | null = getDefaultStorage(),
+  uid: string | null | undefined = activeUserScopeUid,
 ): void {
   if (!storage) return;
+  const key = scopedStorageKey(STORAGE_CLASSROOM_CACHE_KEY, uid);
+  if (!key) return;
   try {
-    storage.setItem(STORAGE_CLASSROOM_CACHE_KEY, JSON.stringify(snapshot));
+    storage.setItem(key, JSON.stringify(snapshot));
   } catch {
     // Ignore quota errors
   }
