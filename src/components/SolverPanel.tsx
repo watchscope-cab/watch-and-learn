@@ -34,9 +34,14 @@ import { extractDocxTextOffline } from '../utils/offlineDocx';
 import { extractPdfTextLayerFast, extractPdfTextOffline } from '../utils/offlinePdf';
 import {
   asksForExampleOrDefinition,
+  deduplicateExerciseProblems,
   detectExerciseHeading,
+  explicitlyRequestsDefinitionsOrExamples,
   isExerciseOnlyText,
   isPassiveTheoryOrExampleLine,
+  parseQuestionPartLabel,
+  sortExerciseProblemsByQuestionAndPart,
+  stripUnrequestedExerciseTheory,
 } from '../utils/exerciseHelpers';
 import { looksLikeTheoryLine } from '../utils/localTopicExplainer';
 import { recognizeImageTextOffline } from '../utils/offlineOcr';
@@ -64,6 +69,7 @@ interface AttachmentItem {
   width?: number;
   height?: number;
   fileSize?: number;
+  pdfTextUnreliable?: boolean;
 }
 
 interface SolveOptions {
@@ -79,7 +85,10 @@ interface SolverPanelProps {
     label: string,
     startUnsolved: boolean,
   ) => void;
-  onStartUpload: (fileLabel: string) => void;
+  onStartUpload: (
+    fileLabel: string,
+    options?: { savePrevious?: boolean; previousQuery?: string },
+  ) => void;
   onUploadFailed: () => void;
   history: SolverHistoryEntry[];
   onLoadHistory: (entry: SolverHistoryEntry) => void;
@@ -90,6 +99,10 @@ interface SolverPanelProps {
   onIncomingFilesConsumed?: () => void;
   selectedClass?: number;
   onOpenClassPicker?: () => void;
+  clearInputSignal?: number;
+  hasOutput?: boolean;
+  onDeleteAll?: () => void;
+  onInputPresenceChange?: (hasInput: boolean) => void;
 }
 
 const MAX_BATCH_FILES = 10;
@@ -201,6 +214,10 @@ export function SolverPanel({
   onIncomingFilesConsumed,
   selectedClass = 0,
   onOpenClassPicker,
+  clearInputSignal = 0,
+  hasOutput = false,
+  onDeleteAll,
+  onInputPresenceChange,
 }: SolverPanelProps) {
   const [query, setQuery] = useState('');
   const [extractedFromFile, setExtractedFromFile] = useState(false);
@@ -223,6 +240,7 @@ export function SolverPanel({
   const autoEnhanceRef = useRef(autoEnhanceScan);
   autoEnhanceRef.current = autoEnhanceScan;
   const activeRunIdRef = useRef(0);
+  const lastClearSignalRef = useRef(clearInputSignal);
   const activeAbortRef = useRef<AbortController | null>(null);
   const activeExtractAbortRef = useRef<AbortController | null>(null);
   const processFilesRef = useRef<(fileList: File[] | FileList) => Promise<void>>(async () => {});
@@ -310,7 +328,8 @@ export function SolverPanel({
             .map((f) => f.name || 'file')
             .join(', ')}${acceptedFiles.length > 2 ? '…' : ''}`;
 
-    // Immediately wipe previous file's text, attachments, extracted rows, and board state
+    // Auto-save previous input data to My Documents, then immediately wipe state for the new file only
+    const previousQuerySnapshot = query;
     setQuery('');
     setExtractedFromFile(false);
     setAttachments([]);
@@ -320,12 +339,18 @@ export function SolverPanel({
     setExtracting(false);
     if (fileInputRef.current) fileInputRef.current.value = '';
     if (cameraInputRef.current) cameraInputRef.current.value = '';
-    onStartUpload(incomingLabel);
+    onStartUpload(incomingLabel, {
+      savePrevious: true,
+      previousQuery: previousQuerySnapshot,
+    });
 
     setBanner({
       type: 'info',
-      text:
-        totalAccepted > 1
+      text: previousQuerySnapshot.trim()
+        ? totalAccepted > 1
+          ? `Previous work saved to My Documents. Reading ${totalAccepted} new files...`
+          : `Previous work saved to My Documents. Reading ${acceptedFiles[0].name || 'new file'}...`
+        : totalAccepted > 1
           ? `Reading ${totalAccepted} documents in parallel...`
           : `Reading ${acceptedFiles[0].name || 'document'} fast...`,
     });
@@ -414,17 +439,21 @@ export function SolverPanel({
           | { kind: 'media'; item: AttachmentItem }
         > => {
           const name = f.name || 'document.pdf';
+          let pdfNote = 'scanned PDF · OCR ready';
           try {
             const fast = await extractPdfTextLayerFast(f, (status) => {
               if (uploadRunId === activeRunIdRef.current) {
                 setBanner({ type: 'info', text: status });
               }
             });
-            if (fast.text && fast.text.length >= 12) {
+            if (fast.reliable && fast.text && fast.text.length >= 25) {
               return { kind: 'text', fileName: name, text: fast.text };
             }
+            if (fast.reasons.length > 0) {
+              pdfNote = `${fast.reasons[0]} · exact PDF reader`;
+            }
           } catch {
-            // Fall through to OCR upload if native PDF text layer fails
+            // Fall through to exact visual PDF reader if native PDF text layer fails
           }
           const base64 = await readFileAsBase64(f);
           return {
@@ -436,8 +465,9 @@ export function SolverPanel({
               fileName: name,
               previewUrl: null,
               sourceFile: f,
-              scanNote: 'scanned PDF · OCR ready',
+              scanNote: pdfNote,
               fileSize: f.size,
+              pdfTextUnreliable: true,
             },
           };
         },
@@ -574,7 +604,7 @@ export function SolverPanel({
         return;
       }
 
-      onStartUpload(uploadLabel);
+      onStartUpload(uploadLabel, { savePrevious: false });
 
       // Instant 0ms offline solve + batched hybrid solve for multi-question text/DOCX/PDF uploads
       if (mergedText && newMediaItems.length === 0) {
@@ -735,6 +765,7 @@ export function SolverPanel({
 
     const questionRows = rows.filter((r) => r.kind === 'question');
     const unsolvedItems = parseUnsolvedQuestionList(cleanedText, selectedClassLabel);
+    const displayCount = unsolvedItems.length > 0 ? unsolvedItems.length : questionRows.length || rows.length;
 
     if (opts?.sendToBoard && unsolvedItems.length > 0 && onLoadUnsolvedList) {
       onLoadUnsolvedList(unsolvedItems, sourceLabel, true);
@@ -747,12 +778,12 @@ export function SolverPanel({
     if (reasons.length > 0) {
       setBanner({
         type: 'info',
-        text: `Low-quality scan found — extracted ${questionRows.length || rows.length} ${questionRows.length === 1 ? 'line' : 'lines'} into a Question List first${fallbackPart}${timingPart}. Edit or delete bad lines below, then click Solve All Qs.${warnPart}`,
+        text: `Low-quality scan found — extracted ${displayCount} ${displayCount === 1 ? 'question' : 'questions'} into a Question List first${fallbackPart}${timingPart}. Edit or delete bad lines below, then click Solve All Qs.${warnPart}`,
       });
     } else {
       setBanner({
         type: 'success',
-        text: `Extracted ${questionRows.length || rows.length} ${questionRows.length === 1 ? 'question' : 'questions'} into a Question List${fallbackPart}${timingPart}. Review, edit, or delete lines, then click Solve All Qs.${warnPart}`,
+        text: `Extracted ${displayCount} ${displayCount === 1 ? 'question' : 'questions'} into a Question List${fallbackPart}${timingPart}. Review, edit, or delete lines, then click Solve All Qs.${warnPart}`,
       });
     }
   };
@@ -766,11 +797,33 @@ export function SolverPanel({
     setLoading(false);
     setExtracting(false);
     setQuery('');
+    setAttachments([]);
+    if (fileInputRef.current) fileInputRef.current.value = '';
+    if (cameraInputRef.current) cameraInputRef.current.value = '';
     setExtractedFromFile(false);
     setEditableQuestions([]);
     setLowQualityNotice(null);
     setBanner(null);
   };
+
+  const handleDeleteInputAndOutput = () => {
+    handleClearInputAll();
+    onDeleteAll?.();
+  };
+
+  const hasAnyInput = Boolean(
+    query.trim() || attachments.length > 0 || editableQuestions.length > 0 || loading || extracting,
+  );
+
+  useEffect(() => {
+    onInputPresenceChange?.(hasAnyInput);
+  }, [hasAnyInput, onInputPresenceChange]);
+
+  useEffect(() => {
+    if (clearInputSignal === lastClearSignalRef.current) return;
+    lastClearSignalRef.current = clearInputSignal;
+    handleClearInputAll();
+  }, [clearInputSignal]);
 
   const handleUpdateEditableRow = (id: string, nextText: string) => {
     setEditableQuestions((prev) => {
@@ -857,14 +910,14 @@ export function SolverPanel({
           if (opts.runId !== activeRunIdRef.current || opts.signal?.aborted) {
             throw new DOMException('Aborted', 'AbortError');
           }
-          if (item.mimeType === 'application/pdf' && item.sourceFile) {
+          if (item.mimeType === 'application/pdf' && item.sourceFile && !item.pdfTextUnreliable) {
             try {
               const fast = await extractPdfTextLayerFast(item.sourceFile);
-              if (fast.text && fast.text.length >= 12) {
+              if (fast.reliable && fast.text && fast.text.length >= 25) {
                 return { fileName: item.fileName, text: fast.text, source: 'native' as const };
               }
             } catch {
-              // Fall through to OCR
+              // Fall through to exact visual PDF reader
             }
           }
 
@@ -885,7 +938,7 @@ export function SolverPanel({
                 base64: item.base64,
                 mimeType: item.mimeType,
                 fileName: item.fileName,
-                includeTheory: asksForExampleOrDefinition(query),
+                includeTheory: explicitlyRequestsDefinitionsOrExamples(query),
               }),
             });
             const data = (await res.json()) as {
@@ -1069,11 +1122,11 @@ export function SolverPanel({
         if (extractRunId !== activeRunIdRef.current || extractAbortController.signal.aborted) {
           throw new DOMException('Aborted', 'AbortError');
         }
-        // 1. Instant native PDF text layer check before sending any bytes to server
-        if (item.mimeType === 'application/pdf' && item.sourceFile) {
+        // 1. Instant native PDF text layer check only when reliable (no garbled/image/column issues)
+        if (item.mimeType === 'application/pdf' && item.sourceFile && !item.pdfTextUnreliable) {
           try {
             const fast = await extractPdfTextLayerFast(item.sourceFile);
-            if (fast.text && fast.text.length >= 12) {
+            if (fast.reliable && fast.text && fast.text.length >= 25) {
               completedCount += 1;
               if (totalCount > 1 && extractRunId === activeRunIdRef.current) {
                 setBanner({
@@ -1084,7 +1137,7 @@ export function SolverPanel({
               return { fileName: item.fileName, text: fast.text, source: 'native' as const };
             }
           } catch {
-            // Fall through to fast online OCR
+            // Fall through to exact visual PDF reader
           }
         }
 
@@ -1106,7 +1159,7 @@ export function SolverPanel({
               base64: item.base64,
               mimeType: item.mimeType,
               fileName: item.fileName,
-              includeTheory: asksForExampleOrDefinition(query),
+              includeTheory: explicitlyRequestsDefinitionsOrExamples(query),
             }),
           });
           const data = (await res.json()) as {
@@ -1428,8 +1481,10 @@ export function SolverPanel({
         body: JSON.stringify({
           query: queryText,
           selectedClass,
-          exerciseOnly: queryText ? isExerciseOnlyText(queryText) : false,
-          includeTheory: queryText ? asksForExampleOrDefinition(queryText) : false,
+          exerciseOnly: queryText
+            ? isExerciseOnlyText(queryText)
+            : hasMedia,
+          includeTheory: queryText ? explicitlyRequestsDefinitionsOrExamples(queryText) : false,
           attachments: hasMedia
             ? mediaItems.map((a) => ({
                 base64: a.base64,
@@ -1448,15 +1503,38 @@ export function SolverPanel({
       if (!res.ok || !data.problems?.length) {
         throw new Error(data.error || 'Could not solve this problem.');
       }
+      const userExplicitlyAskedTheory = queryText
+        ? explicitlyRequestsDefinitionsOrExamples(queryText)
+        : false;
+      const sanitizedProblems = deduplicateExerciseProblems(
+        userExplicitlyAskedTheory
+          ? data.problems
+          : stripUnrequestedExerciseTheory(data.problems, {
+              forceExerciseStrict: hasMedia || isExerciseOnlyText(queryText),
+            }),
+      );
       const timingLabel = formatDurationLabel(performance.now() - solveStartedAt);
       const mergedWarnings = [...(opts.extraWarnings || []), ...(data.warnings || [])];
       if (!hasMedia && queryText.trim()) {
-        saveCachedSolution(queryText, data.problems, undefined, undefined, selectedClass);
+        saveCachedSolution(queryText, sanitizedProblems, undefined, undefined, selectedClass);
       }
-      if (!queryText.trim() && hasMedia && data.problems.length > 0) {
+      const orderedProblems = sanitizedProblems.some((p) => Boolean((p.exercise || '').trim()))
+        ? sortExerciseProblemsByQuestionAndPart(
+            sanitizedProblems,
+            (p) => p.exercise,
+            (p) => p.questionNumber,
+          ).map((p, idx) => ({
+            ...p,
+            questionNumber: p.questionNumber
+              ? parseQuestionPartLabel(p.questionNumber, idx).displayLabel
+              : p.questionNumber,
+          }))
+        : sanitizedProblems;
+
+      if (!queryText.trim() && hasMedia && orderedProblems.length > 0) {
         const outLines: string[] = [];
         let lastEx = '';
-        data.problems.forEach((p, idx) => {
+        orderedProblems.forEach((p, idx) => {
           const ex = (p.exercise || '').trim();
           if (ex && ex !== lastEx) {
             if (outLines.length > 0) outLines.push('');
@@ -1465,7 +1543,7 @@ export function SolverPanel({
           }
           const qText = (p.question || '').trim();
           if (!qText) return;
-          const label = (p.questionNumber || `${idx + 1}`).trim();
+          const label = parseQuestionPartLabel(p.questionNumber, idx).displayLabel;
           const prefix = /^Q\d+/i.test(label) ? `${label}:` : `${idx + 1}.`;
           outLines.push(`${prefix} ${qText}`);
         });
@@ -1475,7 +1553,7 @@ export function SolverPanel({
           setExtractedFromFile(true);
         }
       }
-      onSolved(data.problems, opts.sourceLabel, {
+      onSolved(orderedProblems, opts.sourceLabel, {
         replaceHistory: opts.replaceHistory,
         sourceLabel: opts.sourceLabel,
       });
@@ -1599,7 +1677,7 @@ export function SolverPanel({
         attachments.length > 1
           ? `${attachments.length} files: ${attachments.slice(0, 2).map((a) => a.fileName).join(', ')}${attachments.length > 2 ? '…' : ''}`
           : attachments[0].fileName;
-      onStartUpload(sourceLabel);
+      onStartUpload(sourceLabel, { savePrevious: false });
       await solveOfflineWithAttachments(
         query.trim() ? [{ fileName: 'Text', text: query.trim() }] : [],
         attachments,
@@ -1623,7 +1701,7 @@ export function SolverPanel({
           : query.trim().slice(0, 60);
 
     if (hasMedia) {
-      onStartUpload(sourceLabel);
+      onStartUpload(sourceLabel, { savePrevious: false });
     }
 
     await runSolveRequest(query, attachments, {
@@ -1768,7 +1846,7 @@ export function SolverPanel({
               attachments: [],
               selectedClass,
               exerciseOnly: isExerciseOnlyText(clean),
-              includeTheory: asksForExampleOrDefinition(clean),
+              includeTheory: explicitlyRequestsDefinitionsOrExamples(clean),
             }),
           });
           const data = (await res.json()) as {
@@ -1779,14 +1857,19 @@ export function SolverPanel({
           if (!res.ok || !Array.isArray(data.problems) || data.problems.length === 0) {
             throw new Error(data.error || 'Could not solve this batch of questions.');
           }
+          const sanitizedBatch = explicitlyRequestsDefinitionsOrExamples(clean)
+            ? data.problems
+            : stripUnrequestedExerciseTheory(data.problems, {
+                forceExerciseStrict: isExerciseOnlyText(clean),
+              });
 
           const { merged } = mergeSolvedOverrides(
             workingItems,
             batchIndices,
-            data.problems,
+            sanitizedBatch,
           );
           batchIndices.forEach((targetIdx, pos) => {
-            const solvedItem = data.problems?.[pos];
+            const solvedItem = sanitizedBatch[pos];
             if (solvedItem && solvedItem.answer?.trim() && solvedItem.steps?.length > 0) {
               saveCachedSolution(
                 workingItems[targetIdx].question,
@@ -2059,8 +2142,7 @@ export function SolverPanel({
               .split(/\r?\n/)
               .map((line) => line.trim())
               .filter(Boolean);
-            const hideUnrequestedTheoryInPreview =
-              isExerciseOnlyText(query) && !asksForExampleOrDefinition(query);
+            const hideUnrequestedTheoryInPreview = isExerciseOnlyText(query);
             const previewLines = hideUnrequestedTheoryInPreview
               ? rawPreviewLines.filter((l) => !isPassiveTheoryOrExampleLine(l))
               : rawPreviewLines;
@@ -2268,25 +2350,40 @@ export function SolverPanel({
         <span className="text-slate-400">Up to 10 files · {MAX_UPLOAD_MB} MB max</span>
       </div>
 
-      <button
-        type="button"
-        data-testid="extract-question-list-btn"
-        onClick={() => void handleExtractOnly()}
-        disabled={extracting || (attachments.length === 0 && !query.trim())}
-        className="w-full px-3 py-2 rounded-sm bg-amber-50 hover:bg-amber-100 disabled:opacity-45 text-amber-950 border border-amber-300 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
-      >
-        {extracting ? (
-          <>
-            <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-            <span>Extracting Question List...</span>
-          </>
-        ) : (
-          <>
-            <ListChecks className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Extract Question List First</span>
-          </>
-        )}
-      </button>
+      <div className="flex flex-col sm:flex-row items-stretch gap-2">
+        <button
+          type="button"
+          data-testid="extract-question-list-btn"
+          onClick={() => void handleExtractOnly()}
+          disabled={extracting || (attachments.length === 0 && !query.trim())}
+          className="flex-1 px-3 py-2 rounded-sm bg-amber-50 hover:bg-amber-100 disabled:opacity-45 text-amber-950 border border-amber-300 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
+        >
+          {extracting ? (
+            <>
+              <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+              <span>Extracting Question List...</span>
+            </>
+          ) : (
+            <>
+              <ListChecks className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Extract Question List First</span>
+            </>
+          )}
+        </button>
+
+        <button
+          type="button"
+          data-testid="delete-input-output-btn"
+          onClick={handleDeleteInputAndOutput}
+          disabled={!hasAnyInput && !hasOutput}
+          aria-label="Delete input and output data"
+          title="Delete all current input and output data"
+          className="px-3 py-2 rounded-sm bg-rose-50 hover:bg-rose-100 disabled:opacity-40 text-rose-800 border border-rose-300 text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
+        >
+          <Trash2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+          <span>Delete Input &amp; Output</span>
+        </button>
+      </div>
 
       {attachments.length > 0 && (
         <button

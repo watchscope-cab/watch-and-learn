@@ -60,6 +60,7 @@ import {
   type NarrationSegment,
 } from '../utils/mathSpeech';
 import { useSpeechNarration } from '../hooks/useSpeechNarration';
+import { VoiceLangToggle } from './VoiceLangToggle';
 import type {
   BoardFontSize,
   BoardPattern,
@@ -90,6 +91,8 @@ interface WhiteboardStageProps {
   onShowAll: () => void;
   onReplay: () => void;
   onClear: () => void;
+  onDeleteAll?: () => void;
+  canDeleteAll?: boolean;
   onDeleteProblem?: (idx: number) => void;
   onChangeTheme: (theme: BoardTheme) => void;
   onChangePattern: (pattern: BoardPattern) => void;
@@ -129,6 +132,8 @@ export function WhiteboardStage({
   onShowAll,
   onReplay,
   onClear,
+  onDeleteAll,
+  canDeleteAll = false,
   onDeleteProblem,
   onChangeTheme,
   onChangePattern,
@@ -169,6 +174,10 @@ export function WhiteboardStage({
     sig: '',
     stepCount: 0,
   });
+  const [urduCache, setUrduCache] = useState<
+    Record<string, { definitionUr: string; explanationUr: string; loading?: boolean; error?: boolean }>
+  >({});
+  const urduRequestedRef = useRef<Set<string>>(new Set());
 
   const focusQuestion = (idx: number, options?: { revealAll?: boolean }) => {
     if (idx < 0 || idx >= problems.length) return;
@@ -546,6 +555,90 @@ export function WhiteboardStage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showAllQuestions, activeNarrationSig]);
 
+  // Helper to key per-problem Urdu explainer translations locally (no cross-user cache)
+  const getUrduCacheKey = (prob: MathSolution) =>
+    `${prob.topic ?? ''}::${prob.definition ?? ''}::${prob.explanation ?? ''}`;
+
+  const mergeUrduExplainer = (prob: MathSolution): MathSolution => {
+    const key = getUrduCacheKey(prob);
+    const cached = urduCache[key];
+    if (!cached) return prob;
+    const defUr = prob.definitionUr?.trim() || cached.definitionUr;
+    const expUr = prob.explanationUr?.trim() || cached.explanationUr;
+    if (!defUr && !expUr) return prob;
+    return {
+      ...prob,
+      ...(defUr ? { definitionUr: defUr } : {}),
+      ...(expUr ? { explanationUr: expUr } : {}),
+    };
+  };
+
+  // Automatically fetch simple Urdu explainer whenever a topic card has English definition/explanation without Urdu text.
+  // Never fires on exercise-only problems (since their definition/explanation fields are empty).
+  useEffect(() => {
+    if (!current) return;
+    const hasEnglishExplainer = Boolean(current.definition?.trim() || current.explanation?.trim());
+    if (!hasEnglishExplainer) return;
+    const hasUrduAlready = Boolean(
+      (current.definition?.trim() ? current.definitionUr?.trim() : true) &&
+        (current.explanation?.trim() ? current.explanationUr?.trim() : true),
+    );
+    if (hasUrduAlready) return;
+
+    const key = getUrduCacheKey(current);
+    if (urduRequestedRef.current.has(key)) return;
+    urduRequestedRef.current.add(key);
+
+    let cancelled = false;
+    setUrduCache((prev) => ({
+      ...prev,
+      [key]: { definitionUr: prev[key]?.definitionUr || '', explanationUr: prev[key]?.explanationUr || '', loading: true },
+    }));
+
+    fetch('/api/translate-explainer-ur', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        topic: current.topic,
+        definition: current.definition || '',
+        explanation: current.explanation || '',
+        keyFormula: current.keyFormula || '',
+      }),
+    })
+      .then(async (res) => {
+        if (!res.ok) throw new Error('Translation unavailable');
+        return (await res.json()) as { definitionUr?: string; explanationUr?: string };
+      })
+      .then((data) => {
+        if (cancelled) return;
+        setUrduCache((prev) => ({
+          ...prev,
+          [key]: {
+            definitionUr: (data.definitionUr || '').trim(),
+            explanationUr: (data.explanationUr || '').trim(),
+            loading: false,
+            error: false,
+          },
+        }));
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setUrduCache((prev) => ({
+          ...prev,
+          [key]: {
+            definitionUr: '',
+            explanationUr: '',
+            loading: false,
+            error: true,
+          },
+        }));
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [current]);
+
   // Auto-narrate newly revealed steps (and Final Answer when complete) when Auto Voice is enabled
   useEffect(() => {
     const prev = prevNarrateRef.current;
@@ -568,20 +661,22 @@ export function WhiteboardStage({
           id: `step-${stepIdx}`,
           kind: 'step',
           stepIndex: stepIdx,
-          text: formatStepForSpeech(step, stepIdx),
+          lang: narration.voiceLang,
+          text: formatStepForSpeech(step, stepIdx, narration.voiceLang),
         },
       ];
       if (visibleStepCount >= current.steps.length && current.answer?.trim()) {
         segs.push({
           id: 'answer',
           kind: 'answer',
-          text: formatAnswerForSpeech(current),
+          lang: narration.voiceLang,
+          text: formatAnswerForSpeech(current, narration.voiceLang),
         });
       }
       narration.speakSequence(segs);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeNarrationSig, visibleStepCount, narration.autoNarrate, currentIsSolved, showAllQuestions]);
+  }, [activeNarrationSig, visibleStepCount, narration.autoNarrate, narration.voiceLang, currentIsSolved, showAllQuestions]);
 
   const handleToggleReadBoard = () => {
     if (!current) return;
@@ -589,11 +684,13 @@ export function WhiteboardStage({
       narration.stop();
       return;
     }
-    const segs = buildNarrationSegments(current, {
+    const enriched = mergeUrduExplainer(current);
+    const segs = buildNarrationSegments(enriched, {
       includeQuestion: true,
       includeExplanation: true,
       visibleStepCount: currentIsSolved ? current.steps.length : 0,
       includeAnswer: Boolean(currentIsSolved && current.answer?.trim()),
+      voiceLang: narration.voiceLang,
     });
     narration.speakSequence(segs);
   };
@@ -866,6 +963,12 @@ export function WhiteboardStage({
               )}
             </button>
 
+            <VoiceLangToggle
+              voiceLang={narration.voiceLang}
+              onChange={narration.setVoiceLang}
+              testId="voice-lang-selector"
+            />
+
               {narration.isSpeaking && (
                 <button
                   type="button"
@@ -940,6 +1043,20 @@ export function WhiteboardStage({
                   <span className="text-[11px] font-semibold text-[#0f4799] tabular-nums">
                     {narration.rate}×
                   </span>
+                </div>
+
+                <div className="space-y-1">
+                  <span className="text-[11px] font-semibold text-slate-600 block">Voice Language</span>
+                  <VoiceLangToggle
+                    voiceLang={narration.voiceLang}
+                    onChange={narration.setVoiceLang}
+                    testId="voice-settings-lang-selector"
+                  />
+                  {narration.voiceLang === 'ur' && !narration.urduVoiceAvailable && (
+                    <p className="text-[10.5px] text-amber-700 leading-snug pt-0.5">
+                      No Urdu voice is installed on this browser yet; your device may read Urdu using its default voice.
+                    </p>
+                  )}
                 </div>
 
                 <div className="space-y-1">
@@ -1046,14 +1163,18 @@ export function WhiteboardStage({
 
             <button
               type="button"
-              onClick={handleRemoveList}
-              disabled={!current && !isLoading}
-              aria-label="Clear whiteboard"
-              title="Clear document"
-              className="px-2 py-1.5 sm:py-1 rounded-sm bg-white hover:bg-rose-50 text-rose-700 border border-[#c8c6c4] text-xs font-semibold inline-flex items-center gap-1 disabled:opacity-40 whitespace-nowrap transition-colors"
+              data-testid="delete-all-data-btn"
+              onClick={() => {
+                handleRemoveList();
+                onDeleteAll?.();
+              }}
+              disabled={!current && !isLoading && !canDeleteAll}
+              aria-label="Delete input and output data"
+              title="Delete input and output data"
+              className="px-2.5 py-1.5 sm:py-1 rounded-sm bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-300 text-xs font-semibold inline-flex items-center gap-1 disabled:opacity-40 whitespace-nowrap transition-colors"
             >
               <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-              <span className="hidden 2xl:inline">Clear</span>
+              <span>Delete</span>
             </button>
           </div>
           <span className="word-ribbon-label mobile-landscape-ribbon-label hidden sm:block">View</span>
@@ -1598,9 +1719,11 @@ export function WhiteboardStage({
                             >
                               {parsedCur.displayLabel}
                             </span>
-                            <span className="text-xs font-sans font-semibold opacity-75">
-                              {resolveDisplayedTopicLabel(prob.topic, selectedClass)}
-                            </span>
+                            {!(thisExercise && prob.kind !== 'topic') && (
+                              <span className="text-xs font-sans font-semibold opacity-75">
+                                {resolveDisplayedTopicLabel(prob.topic, selectedClass)}
+                              </span>
+                            )}
                             <span
                               className={`text-[11px] font-sans font-bold px-2 py-0.5 rounded border ${
                                 solved
@@ -1649,7 +1772,11 @@ export function WhiteboardStage({
                             </button>
                           )}
                         </div>
-                        {(prob.definition || prob.explanation || prob.keyFormula) && (
+                        {(prob.definition || prob.explanation || prob.definitionUr || prob.explanationUr || prob.keyFormula) && (() => {
+                          const enrichedProb = mergeUrduExplainer(prob);
+                          const probDefUr = enrichedProb.definitionUr?.trim() || '';
+                          const probExpUr = enrichedProb.explanationUr?.trim() || '';
+                          return (
                           <div
                             className={`rounded-sm px-4 py-3 font-sans text-xs sm:text-sm space-y-2 border ${
                               theme === 'chalkboard'
@@ -1658,7 +1785,13 @@ export function WhiteboardStage({
                             }`}
                           >
                             {narration.supported && (
-                              <div className="no-print flex justify-end">
+                              <div className="no-print flex items-center justify-end gap-1.5 flex-wrap">
+                                <VoiceLangToggle
+                                  voiceLang={narration.voiceLang}
+                                  onChange={narration.setVoiceLang}
+                                  compact
+                                  dark={theme === 'chalkboard'}
+                                />
                                 <button
                                   type="button"
                                   onClick={() => {
@@ -1666,7 +1799,11 @@ export function WhiteboardStage({
                                     if (narration.activeTargetKey === key && narration.isSpeaking) {
                                       narration.stop();
                                     } else {
-                                      narration.speakText(formatExplanationForSpeech(prob), key);
+                                      narration.speakText(
+                                        formatExplanationForSpeech(enrichedProb, narration.voiceLang),
+                                        key,
+                                        narration.voiceLang,
+                                      );
                                     }
                                   }}
                                   className="px-2 py-0.5 rounded border border-blue-200 bg-white/90 hover:bg-blue-50 text-[#0f4799] text-[11px] font-semibold inline-flex items-center gap-1"
@@ -1697,6 +1834,34 @@ export function WhiteboardStage({
                                 <MathText text={prob.explanation} />
                               </div>
                             )}
+                            {(probDefUr || probExpUr) && (
+                              <div
+                                dir="rtl"
+                                lang="ur"
+                                className={`font-urdu rounded px-3 py-2 space-y-1.5 border ${
+                                  theme === 'chalkboard'
+                                    ? 'bg-emerald-950/35 border-emerald-400/30 text-emerald-50'
+                                    : 'bg-emerald-50/75 border-emerald-200/80 text-slate-900'
+                                }`}
+                              >
+                                {probDefUr && (
+                                  <div className="text-sm sm:text-[15px]">
+                                    <span className={`font-bold ${theme === 'chalkboard' ? 'text-emerald-200' : 'text-emerald-900'}`}>
+                                      تعریف:{' '}
+                                    </span>
+                                    <span>{probDefUr}</span>
+                                  </div>
+                                )}
+                                {probExpUr && (
+                                  <div className="text-sm sm:text-[15px]">
+                                    <span className={`font-bold ${theme === 'chalkboard' ? 'text-emerald-200' : 'text-emerald-900'}`}>
+                                      آسان وضاحت:{' '}
+                                    </span>
+                                    <span>{probExpUr}</span>
+                                  </div>
+                                )}
+                              </div>
+                            )}
                             {prob.keyFormula && (
                               <div className="pt-1 leading-loose font-math font-semibold">
                                 <span className="font-sans font-bold">Key Formula: </span>
@@ -1704,7 +1869,8 @@ export function WhiteboardStage({
                               </div>
                             )}
                           </div>
-                        )}
+                          );
+                        })()}
                         <button
                           type="button"
                           onClick={() => focusQuestion(pIdx)}
@@ -1864,9 +2030,11 @@ export function WhiteboardStage({
                               {parseQuestionPartLabel(current.questionNumber, activeProblemIndex).displayLabel}
                             </span>
                           )}
-                          <div className="text-xs sm:text-sm font-sans font-semibold opacity-75">
-                            {resolveDisplayedTopicLabel(current.topic, selectedClass)}
-                          </div>
+                          {!(Boolean((current.exercise || '').trim()) && current.kind !== 'topic') && (
+                            <div className="text-xs sm:text-sm font-sans font-semibold opacity-75">
+                              {resolveDisplayedTopicLabel(current.topic, selectedClass)}
+                            </div>
+                          )}
                         </div>
                         {problems.length > 1 && (
                           currentIsSolved ? (
@@ -1972,7 +2140,13 @@ export function WhiteboardStage({
                           </div>
                         );
                       })()}
-                      {(current.definition || current.explanation || current.keyFormula) && (
+                      {(current.definition || current.explanation || current.definitionUr || current.explanationUr || current.keyFormula) && (() => {
+                        const enrichedCurrent = mergeUrduExplainer(current);
+                        const urEntry = urduCache[getUrduCacheKey(current)];
+                        const defUr = enrichedCurrent.definitionUr?.trim() || '';
+                        const expUr = enrichedCurrent.explanationUr?.trim() || '';
+                        const urLoading = Boolean(urEntry?.loading && !defUr && !expUr);
+                        return (
                         <div
                           data-testid="topic-guide-card"
                           className={`my-2.5 rounded-md px-4 py-3.5 font-sans text-xs sm:text-sm space-y-2.5 ${
@@ -1985,40 +2159,70 @@ export function WhiteboardStage({
                               : ''
                           }`}
                         >
-                          {narration.supported && (
-                            <div className="no-print flex justify-end -mt-0.5 -mb-1">
-                              <button
-                                type="button"
-                                data-testid="listen-explanation-btn"
-                                onClick={() => {
-                                  if (narration.activeTargetKey === 'explanation' && narration.isSpeaking) {
-                                    narration.stop();
-                                  } else {
-                                    narration.speakText(formatExplanationForSpeech(current), 'explanation');
-                                  }
-                                }}
-                                className={`px-2 py-0.5 rounded border text-[11px] font-semibold inline-flex items-center gap-1 transition-colors ${
-                                  narration.activeTargetKey === 'explanation' && narration.isSpeaking
-                                    ? 'bg-rose-600 text-white border-rose-700'
-                                    : theme === 'chalkboard'
-                                      ? 'bg-white/15 hover:bg-white/25 text-amber-100 border-white/25'
-                                      : 'bg-white hover:bg-blue-50 text-[#0f4799] border-blue-200'
-                                }`}
-                              >
-                                {narration.activeTargetKey === 'explanation' && narration.isSpeaking ? (
-                                  <>
-                                    <Square className="w-2.5 h-2.5 fill-current" aria-hidden="true" />
-                                    <span>Stop</span>
-                                  </>
-                                ) : (
-                                  <>
-                                    <Volume2 className="w-3 h-3" aria-hidden="true" />
-                                    <span>Listen</span>
-                                  </>
-                                )}
-                              </button>
+                          <div className="no-print flex items-center justify-between gap-2 flex-wrap -mt-0.5 -mb-0.5">
+                            <span
+                              className={`text-[11px] font-bold tracking-wide ${
+                                theme === 'chalkboard' ? 'text-amber-200' : 'text-[#0f4799]'
+                              }`}
+                            >
+                              English &amp;{' '}
+                              <span lang="ur" className="font-urdu-inline">
+                                اردو
+                              </span>{' '}
+                              Explainer
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              <VoiceLangToggle
+                                voiceLang={narration.voiceLang}
+                                onChange={narration.setVoiceLang}
+                                testId="topic-guide-voice-lang-selector"
+                                compact
+                                dark={theme === 'chalkboard'}
+                              />
+                              {narration.supported && (
+                                <button
+                                  type="button"
+                                  data-testid="listen-explanation-btn"
+                                  onClick={() => {
+                                    if (narration.activeTargetKey === 'explanation' && narration.isSpeaking) {
+                                      narration.stop();
+                                    } else {
+                                      narration.speakText(
+                                        formatExplanationForSpeech(enrichedCurrent, narration.voiceLang),
+                                        'explanation',
+                                        narration.voiceLang,
+                                      );
+                                    }
+                                  }}
+                                  className={`px-2 py-0.5 rounded border text-[11px] font-semibold inline-flex items-center gap-1 transition-colors ${
+                                    narration.activeTargetKey === 'explanation' && narration.isSpeaking
+                                      ? 'bg-rose-600 text-white border-rose-700'
+                                      : theme === 'chalkboard'
+                                        ? 'bg-white/15 hover:bg-white/25 text-amber-100 border-white/25'
+                                        : 'bg-white hover:bg-blue-50 text-[#0f4799] border-blue-200'
+                                  }`}
+                                >
+                                  {narration.activeTargetKey === 'explanation' && narration.isSpeaking ? (
+                                    <>
+                                      <Square className="w-2.5 h-2.5 fill-current" aria-hidden="true" />
+                                      <span>Stop</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Volume2 className="w-3 h-3" aria-hidden="true" />
+                                      {narration.voiceLang === 'ur' ? (
+                                        <span lang="ur" className="font-urdu-inline">
+                                          سنیں
+                                        </span>
+                                      ) : (
+                                        <span>Listen</span>
+                                      )}
+                                    </>
+                                  )}
+                                </button>
+                              )}
                             </div>
-                          )}
+                          </div>
                           {current.definition && (
                             <div className="leading-relaxed">
                               <span
@@ -2043,6 +2247,51 @@ export function WhiteboardStage({
                               <MathText text={current.explanation} />
                             </div>
                           )}
+                          {(defUr || expUr || urLoading) && (
+                            <div
+                              data-testid="topic-guide-urdu"
+                              dir="rtl"
+                              lang="ur"
+                              className={`font-urdu rounded-md px-3.5 py-2.5 space-y-1.5 border ${
+                                theme === 'chalkboard'
+                                  ? 'bg-emerald-950/35 border-emerald-400/30 text-emerald-50'
+                                  : 'bg-emerald-50/80 border-emerald-200 text-slate-900'
+                              }`}
+                            >
+                              {urLoading ? (
+                                <p className={`text-xs ${theme === 'chalkboard' ? 'text-emerald-200' : 'text-emerald-800'}`}>
+                                  اردو وضاحت لوڈ ہو رہی ہے…
+                                </p>
+                              ) : (
+                                <>
+                                  {defUr && (
+                                    <div className="text-sm sm:text-[15px]">
+                                      <span
+                                        className={`font-bold ${
+                                          theme === 'chalkboard' ? 'text-emerald-200' : 'text-emerald-900'
+                                        }`}
+                                      >
+                                        تعریف:{' '}
+                                      </span>
+                                      <span>{defUr}</span>
+                                    </div>
+                                  )}
+                                  {expUr && (
+                                    <div className="text-sm sm:text-[15px]">
+                                      <span
+                                        className={`font-bold ${
+                                          theme === 'chalkboard' ? 'text-emerald-200' : 'text-emerald-900'
+                                        }`}
+                                      >
+                                        آسان وضاحت:{' '}
+                                      </span>
+                                      <span>{expUr}</span>
+                                    </div>
+                                  )}
+                                </>
+                              )}
+                            </div>
+                          )}
                           {current.keyFormula && (
                             <div
                               className={`pt-1.5 border-t border-dashed leading-loose font-math font-semibold ${
@@ -2060,7 +2309,8 @@ export function WhiteboardStage({
                             </div>
                           )}
                         </div>
-                      )}
+                        );
+                      })()}
                       <div
                         className={`flex flex-wrap items-baseline gap-2 leading-loose rounded px-1 -mx-1 transition-colors ${
                           narration.activeTargetKey === 'question' && narration.isSpeaking
@@ -2088,7 +2338,11 @@ export function WhiteboardStage({
                               if (narration.activeTargetKey === 'question' && narration.isSpeaking) {
                                 narration.stop();
                               } else {
-                                narration.speakText(formatQuestionForSpeech(current), 'question');
+                                narration.speakText(
+                                  formatQuestionForSpeech(current, narration.voiceLang),
+                                  'question',
+                                  narration.voiceLang,
+                                );
                               }
                             }}
                             aria-label="Listen to question"
@@ -2278,7 +2532,11 @@ export function WhiteboardStage({
                                         if (isStepSpeaking) {
                                           narration.stop();
                                         } else {
-                                          narration.speakText(formatStepForSpeech(step, idx), stepKey);
+                                          narration.speakText(
+                                            formatStepForSpeech(step, idx, narration.voiceLang),
+                                            stepKey,
+                                            narration.voiceLang,
+                                          );
                                         }
                                       }}
                                       aria-label={`Listen to step ${idx + 1}`}
@@ -2328,7 +2586,11 @@ export function WhiteboardStage({
                                   if (narration.activeTargetKey === 'answer' && narration.isSpeaking) {
                                     narration.stop();
                                   } else {
-                                    narration.speakText(formatAnswerForSpeech(current), 'answer');
+                                    narration.speakText(
+                                      formatAnswerForSpeech(current, narration.voiceLang),
+                                      'answer',
+                                      narration.voiceLang,
+                                    );
                                   }
                                 }}
                                 aria-label="Listen to final answer"
@@ -2643,8 +2905,10 @@ export function WhiteboardStage({
                     <div className="text-xs font-bold text-blue-700 uppercase tracking-wide">
                       {[
                         prob.exercise,
-                        prob.questionNumber || `Q${pIdx + 1}`,
-                        resolveDisplayedTopicLabel(prob.topic, selectedClass),
+                        parseQuestionPartLabel(prob.questionNumber, pIdx).displayLabel,
+                        Boolean((prob.exercise || '').trim()) && prob.kind !== 'topic'
+                          ? ''
+                          : resolveDisplayedTopicLabel(prob.topic, selectedClass),
                       ]
                         .filter(Boolean)
                         .join(' · ')}
@@ -2691,7 +2955,7 @@ export function WhiteboardStage({
                         </div>
                       ))}
                     </div>
-                    <div className="pt-2 font-bold text-emerald-800 leading-loose">
+                    <div className="pt-2 font-bold text-[#14532d] leading-loose">
                       Final Answer: <MathText text={prob.answer} />
                     </div>
                   </div>

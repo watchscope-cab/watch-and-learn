@@ -1,4 +1,9 @@
-import { detectExerciseHeading } from './exerciseHelpers.ts';
+import {
+  detectExerciseHeading,
+  isExerciseOnlyText,
+  isNonQuestionNoiseLine,
+  isPassiveTheoryOrExampleLine,
+} from './exerciseHelpers.ts';
 
 export interface InputQualityAssessment {
   isLowQuality: boolean;
@@ -121,13 +126,20 @@ export function parseRawTextIntoEditableRows(rawText: string): EditableQuestionR
     .map((line) => line.trim())
     .filter((line) => line && !FILE_BANNER_LINE_REGEX.test(line));
 
+  const exerciseOnlyStrict = isExerciseOnlyText(rawText);
+  const hasNumberedQuestions = lines.some((l) =>
+    /^(?:Q(?:uestion)?\.?\s*\d+[.):]?\s+|\d+[.):]\s+)/i.test(l),
+  );
+
   let currentExercise: string | undefined;
+  let lastWasQuestion = false;
   const rows: EditableQuestionRow[] = [];
 
   lines.forEach((line, idx) => {
     const heading = detectExerciseHeading(line);
     if (heading) {
       currentExercise = heading;
+      lastWasQuestion = false;
       rows.push({
         id: `eq-ex-${idx}-${Date.now()}`,
         text: heading,
@@ -136,6 +148,47 @@ export function parseRawTextIntoEditableRows(rawText: string): EditableQuestionR
       });
       return;
     }
+    if (isNonQuestionNoiseLine(line)) {
+      return;
+    }
+    if (exerciseOnlyStrict && isPassiveTheoryOrExampleLine(line)) {
+      return;
+    }
+
+    const isNumberedOrSubOrBullet =
+      /^(?:Q(?:uestion)?\.?\s*\d+[.):]?\s*|\d+[.):]\s+|\(?[a-zivxlc]{1,6}[).:]\s+|[-*•]\s+)/i.test(
+        line,
+      );
+    const looksLikeStandaloneMath =
+      /^[−-]?\d/.test(line) || /[=+×÷*/^√<>≤≥]/.test(line);
+
+    if (
+      hasNumberedQuestions &&
+      !isNumberedOrSubOrBullet &&
+      !looksLikeStandaloneMath &&
+      lastWasQuestion &&
+      rows.length > 0 &&
+      rows[rows.length - 1].kind === 'question'
+    ) {
+      const prev = rows[rows.length - 1];
+      if (!/[=+×÷*/^√<>≤≥]/.test(prev.text) || /\?/.test(line) || /^[a-z]/.test(line)) {
+        prev.text = `${prev.text} ${line}`.replace(/\s+/g, ' ').trim();
+        return;
+      }
+    }
+
+    // Skip unnumbered prose intro line before Q1 in a numbered exercise
+    if (
+      hasNumberedQuestions &&
+      !isNumberedOrSubOrBullet &&
+      !looksLikeStandaloneMath &&
+      !/\?/.test(line) &&
+      !rows.some((r) => r.kind === 'question')
+    ) {
+      return;
+    }
+
+    lastWasQuestion = true;
     rows.push({
       id: `eq-q-${idx}-${Date.now()}`,
       text: line,
@@ -144,7 +197,38 @@ export function parseRawTextIntoEditableRows(rawText: string): EditableQuestionR
     });
   });
 
-  return rows;
+  // Deduplicate exact duplicate question rows within the same exercise & parent question
+  const seenQuestionKeys = new Set<string>();
+  const dedupedRows: EditableQuestionRow[] = [];
+  let dedupParentQ = '';
+  for (const row of rows) {
+    if (row.kind === 'exercise') {
+      dedupParentQ = '';
+      dedupedRows.push(row);
+      continue;
+    }
+    const exKey = (row.exerciseLabel || '').trim().toLowerCase();
+    const rawTrimmed = row.text.trim();
+    const parentMatch = rawTrimmed.match(/^(?:q(?:uestion)?\.?\s*(\d+)[.):]?\s+|(\d+)[.):]\s+)/i);
+    if (parentMatch) {
+      dedupParentQ = `q${parentMatch[1] || parentMatch[2]}`;
+    }
+    const isBareSubPart = !parentMatch && /^\(?([a-z]|[ivxlc]{1,6})[).:]\s+/i.test(rawTrimmed);
+    const scopePrefix = isBareSubPart ? `${dedupParentQ}::` : '';
+    const normText = rawTrimmed
+      .toLowerCase()
+      .replace(/^(?:q(?:uestion)?\.?\s*\d+[.):]?\s*|\d+[.):]\s+)/i, '')
+      .replace(/\s+/g, ' ')
+      .replace(/[.,;:]+$/, '');
+    const key = `${exKey}||${scopePrefix}${normText}`;
+    if (normText.length >= 4 && seenQuestionKeys.has(key)) {
+      continue;
+    }
+    seenQuestionKeys.add(key);
+    dedupedRows.push(row);
+  }
+
+  return dedupedRows;
 }
 
 /**

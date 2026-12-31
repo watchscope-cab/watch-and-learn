@@ -101,25 +101,25 @@ test('solveMathLocally and mathEngine exports group multi-exercise files exercis
   assert.match(docHtml, />Exercise 1\.2</);
 });
 
-test('parseQuestionPartLabel normalizes question and sub-part labels into Q1(a) format', async () => {
-  const { parseQuestionPartLabel } = await import('./exerciseHelpers.ts');
+test('parseQuestionPartLabel normalizes question and sub-part labels into Q1 (a) format through Q1 (z)', async () => {
+  const { parseQuestionPartLabel, normalizeQuestionPartLabel } = await import('./exerciseHelpers.ts');
 
   const p1 = parseQuestionPartLabel('Q1 (a)', 0);
   assert.equal(p1.parentLabel, 'Q1');
   assert.equal(p1.partLabel, '(a)');
-  assert.equal(p1.displayLabel, 'Q1(a)');
+  assert.equal(p1.displayLabel, 'Q1 (a)');
   assert.equal(p1.isPart, true);
 
   const p2 = parseQuestionPartLabel('Question 2. (ii)', 1);
   assert.equal(p2.parentLabel, 'Q2');
   assert.equal(p2.partLabel, '(ii)');
-  assert.equal(p2.displayLabel, 'Q2(ii)');
+  assert.equal(p2.displayLabel, 'Q2 (ii)');
   assert.equal(p2.isPart, true);
 
   const p3 = parseQuestionPartLabel('Q3(b)', 2);
   assert.equal(p3.parentLabel, 'Q3');
   assert.equal(p3.partLabel, '(b)');
-  assert.equal(p3.displayLabel, 'Q3(b)');
+  assert.equal(p3.displayLabel, 'Q3 (b)');
   assert.equal(p3.isPart, true);
 
   const p4 = parseQuestionPartLabel('Q4', 3);
@@ -131,10 +131,20 @@ test('parseQuestionPartLabel normalizes question and sub-part labels into Q1(a) 
   const p5 = parseQuestionPartLabel('1(c)', 4);
   assert.equal(p5.parentLabel, 'Q1');
   assert.equal(p5.partLabel, '(c)');
-  assert.equal(p5.displayLabel, 'Q1(c)');
+  assert.equal(p5.displayLabel, 'Q1 (c)');
   assert.equal(p5.isPart, true);
 
-  const p6 = parseQuestionPartLabel('Example 2', 5);
+  const pI = parseQuestionPartLabel('Q1i', 5);
+  assert.equal(pI.displayLabel, 'Q1 (i)');
+  assert.equal(pI.isPart, true);
+
+  const pZ = parseQuestionPartLabel('Q1z', 6);
+  assert.equal(pZ.displayLabel, 'Q1 (z)');
+  assert.equal(pZ.isPart, true);
+
+  assert.equal(normalizeQuestionPartLabel('D1·Q1(a)'), 'D1·Q1 (a)');
+
+  const p6 = parseQuestionPartLabel('Example 2', 7);
   assert.equal(p6.displayLabel, 'Example 2');
   assert.equal(p6.isPart, false);
 });
@@ -145,7 +155,7 @@ test('groupByQuestionParent nests consecutive parts under their parent question 
   const items = [
     { questionNumber: 'Q1 (a)', idx: 0 },
     { questionNumber: 'Q1 (b)', idx: 1 },
-    { questionNumber: 'Q1 (c)', idx: 2 },
+    { questionNumber: 'Q1 (z)', idx: 2 },
     { questionNumber: 'Q2', idx: 3 },
     { questionNumber: 'Q3(i)', idx: 4 },
     { questionNumber: 'Q3(ii)', idx: 5 },
@@ -159,7 +169,7 @@ test('groupByQuestionParent nests consecutive parts under their parent question 
   assert.equal(groups[0].hasParts, true);
   assert.deepEqual(
     groups[0].entries.map((e) => e.parsed.displayLabel),
-    ['Q1(a)', 'Q1(b)', 'Q1(c)'],
+    ['Q1 (a)', 'Q1 (b)', 'Q1 (z)'],
   );
 
   assert.equal(groups[1].parentLabel, 'Q2');
@@ -170,11 +180,52 @@ test('groupByQuestionParent nests consecutive parts under their parent question 
   assert.equal(groups[2].hasParts, true);
   assert.deepEqual(
     groups[2].entries.map((e) => e.parsed.displayLabel),
-    ['Q3(i)', 'Q3(ii)'],
+    ['Q3 (i)', 'Q3 (ii)'],
   );
 
   assert.equal(groups[3].parentLabel, 'Q4');
   assert.equal(groups[3].hasParts, false);
+});
+
+test('sortExerciseProblemsByQuestionAndPart completes Q1 (a)-(z) before Q2 without mixing exercises', async () => {
+  const { sortExerciseProblemsByQuestionAndPart, normalizeQuestionPartLabel } = await import(
+    './exerciseHelpers.ts'
+  );
+
+  const shuffled = [
+    { exercise: 'Exercise 1.1', questionNumber: 'Q2(b)' },
+    { exercise: 'Exercise 1.1', questionNumber: 'Q1(z)' },
+    { exercise: 'Exercise 1.1', questionNumber: 'Q1(a)' },
+    { exercise: 'Exercise 1.1', questionNumber: 'Q1(i)' },
+    { exercise: 'Exercise 1.1', questionNumber: 'Q2(a)' },
+    { exercise: 'Exercise 1.1', questionNumber: 'Q3' },
+    { exercise: 'Exercise 1.2', questionNumber: 'Q1(ii)' },
+    { exercise: 'Exercise 1.2', questionNumber: 'Q1(i)' },
+    { exercise: 'Exercise 1.2', questionNumber: 'Q1(v)' },
+    { exercise: 'Exercise 1.2', questionNumber: 'Q1(iv)' },
+  ];
+
+  const ordered = sortExerciseProblemsByQuestionAndPart(
+    shuffled,
+    (p) => p.exercise,
+    (p) => p.questionNumber,
+  );
+
+  assert.deepEqual(
+    ordered.map((p) => `${p.exercise} :: ${normalizeQuestionPartLabel(p.questionNumber)}`),
+    [
+      'Exercise 1.1 :: Q1 (a)',
+      'Exercise 1.1 :: Q1 (i)',
+      'Exercise 1.1 :: Q1 (z)',
+      'Exercise 1.1 :: Q2 (a)',
+      'Exercise 1.1 :: Q2 (b)',
+      'Exercise 1.1 :: Q3',
+      'Exercise 1.2 :: Q1 (i)',
+      'Exercise 1.2 :: Q1 (ii)',
+      'Exercise 1.2 :: Q1 (iv)',
+      'Exercise 1.2 :: Q1 (v)',
+    ],
+  );
 });
 
 test('isExerciseOnlyText suppresses unrequested definitions and examples in any exercise upload', async () => {
@@ -202,9 +253,14 @@ test('isExerciseOnlyText suppresses unrequested definitions and examples in any 
     isExerciseOnlyText('Exercise 1.1\nWorked Example 1: 2 + 2 = 4\n1. 3 + 5\n2. 6 + 7'),
     true,
   );
-  // Explicit user request for definition/example DOES allow showing them
+  // A single numbered question asking for a definition does NOT unlock definitions/examples for the whole exercise
   assert.equal(
     isExerciseOnlyText('Exercise 1.1\n1. Define prime numbers and give an example\n2. 2x + 4 = 10'),
+    true,
+  );
+  // Explicit user instruction outside numbered questions DOES allow definitions and examples
+  assert.equal(
+    isExerciseOnlyText('Please show definitions and examples\nExercise 1.1\n1. 2x + 4 = 10'),
     false,
   );
   assert.equal(hasExerciseContent('Exercise 1.1\n1. Define prime numbers'), true);
@@ -220,6 +276,82 @@ test('isExerciseOnlyText suppresses unrequested definitions and examples in any 
   assert.equal(isPassiveTheoryOrExampleLine('Q1. Define prime numbers'), false);
   assert.equal(isExerciseOnlyText('Pythagoras Theorem'), false);
   assert.equal(isExerciseOnlyText(''), false);
+});
+
+test('stripUnrequestedExerciseTheory removes extra examples, definitions, Urdu theory, and formulas from exercise solve data', async () => {
+  const {
+    explicitlyRequestsDefinitionsOrExamples,
+    isUnrequestedExampleOrDefLabel,
+    stripUnrequestedExerciseTheory,
+  } = await import('./exerciseHelpers.ts');
+
+  assert.equal(
+    explicitlyRequestsDefinitionsOrExamples('Exercise 2.1\n1. Define set\n2. Solve 2x + 4 = 10'),
+    false,
+  );
+  assert.equal(
+    explicitlyRequestsDefinitionsOrExamples('Also show definitions and examples\nExercise 2.1\n1. 2x + 4 = 10'),
+    true,
+  );
+  assert.equal(isUnrequestedExampleOrDefLabel('Solved Example 1'), true);
+  assert.equal(isUnrequestedExampleOrDefLabel('Illustration 2'), true);
+  assert.equal(isUnrequestedExampleOrDefLabel('Def 1'), true);
+  assert.equal(isUnrequestedExampleOrDefLabel('Note'), true);
+  assert.equal(isUnrequestedExampleOrDefLabel('Q1 (a)'), false);
+
+  const mixed = [
+    {
+      exercise: 'Exercise 2.1',
+      questionNumber: 'Def 1',
+      kind: 'topic' as const,
+      question: 'Prime numbers have two factors.',
+      definition: 'A number > 1 with two factors.',
+      definitionUr: 'ایسا عدد جس کے دو اجزا ہوں۔',
+      explanation: 'Only 1 and itself divide it.',
+      explanationUr: 'صرف 1 اور خود سے تقسیم ہوتا ہے۔',
+      keyFormula: 'factors = 2',
+    },
+    {
+      exercise: 'Exercise 2.1',
+      questionNumber: 'Worked Example 1',
+      kind: 'problem' as const,
+      question: 'Example: Solve x + 1 = 3',
+      definition: 'Add/subtract rule',
+    },
+    {
+      exercise: 'Exercise 2.1',
+      questionNumber: 'Q1 (a)',
+      kind: 'topic' as const,
+      question: 'Solve 2x + 4 = 10',
+      definition: 'Linear equation definition',
+      definitionUr: 'خطی مساوات کی تعریف',
+      explanation: 'Extra explanation',
+      explanationUr: 'اضافی وضاحت',
+      keyFormula: 'ax + b = c',
+    },
+    {
+      exercise: 'Exercise 2.1',
+      questionNumber: 'Q2',
+      kind: 'topic' as const,
+      question: 'Define prime numbers and give an example.',
+      definition: 'A number greater than 1 with exactly two factors.',
+    },
+  ];
+
+  const stripped = stripUnrequestedExerciseTheory(mixed, { forceExerciseStrict: true });
+  assert.deepEqual(
+    stripped.map((p) => p.questionNumber),
+    ['Q1 (a)', 'Q2'],
+  );
+  assert.equal(stripped[0].kind, 'problem');
+  assert.equal(stripped[0].definition, undefined);
+  assert.equal(stripped[0].definitionUr, undefined);
+  assert.equal(stripped[0].explanation, undefined);
+  assert.equal(stripped[0].explanationUr, undefined);
+  assert.equal(stripped[0].keyFormula, undefined);
+  // Question explicitly asking for a definition keeps its answer
+  assert.equal(stripped[1].questionNumber, 'Q2');
+  assert.equal(stripped[1].definition, 'A number greater than 1 with exactly two factors.');
 });
 
 test('solveMathLocally skips passive definitions and examples inside exercise uploads unless asked', async () => {
@@ -242,3 +374,65 @@ test('solveMathLocally skips passive definitions and examples inside exercise up
   assert.equal(solved[1].questionNumber, 'Q2');
   assert.ok(solved.every((item) => item.kind !== 'topic'));
 });
+
+test('Exercise 6B with noise, wrapped lines, passive theory, and duplicate parses to exactly 10 questions', async () => {
+  const { parseUnsolvedQuestionList } = await import('./mathEngine.ts');
+  const { parseRawTextIntoEditableRows } = await import('./inputQuality.ts');
+  const { deduplicateExerciseProblems } = await import('./exerciseHelpers.ts');
+
+  const exercise6B = [
+    'Chapter 6: Linear Equations',
+    '© Oxford University Press. All rights reserved.',
+    'Definition: A linear equation has degree one.',
+    'Example 1: Solve x + 2 = 5',
+    'Exercise 6B',
+    'Solve the following questions:',
+    '1. 2x + 3 = 11',
+    '2. 5x - 4 = 16',
+    '3. Ali bought 4 notebooks and 2 pens for Rs. 180.',
+    'If each pen costs Rs. 15, find the cost of one notebook.',
+    'Page 42',
+    '42',
+    '3. Ali bought 4 notebooks and 2 pens for Rs. 180. If each pen costs Rs. 15, find the cost of one notebook.',
+    '4. 3(x + 2) = 21',
+    '5. x/4 + 2 = 7',
+    '6. 7x - 5 = 2x + 15',
+    '7. The sum of two consecutive integers is 45.',
+    'Find the smaller integer.',
+    '8. 4x + 9 = 25',
+    '9. 12 - 3x = 0',
+    '10. 6x = 54',
+    'Answers:',
+    'Page 43',
+  ].join('\n');
+
+  const unsolved = parseUnsolvedQuestionList(exercise6B);
+  assert.equal(unsolved.length, 10);
+  assert.deepEqual(
+    unsolved.map((u) => u.questionNumber),
+    ['Q1', 'Q2', 'Q3', 'Q4', 'Q5', 'Q6', 'Q7', 'Q8', 'Q9', 'Q10'],
+  );
+  assert.ok(unsolved.every((u) => u.exercise === 'Exercise 6B'));
+  assert.match(unsolved[2].question, /find the cost of one notebook/i);
+  assert.match(unsolved[6].question, /Find the smaller integer/i);
+
+  const editableRows = parseRawTextIntoEditableRows(exercise6B);
+  assert.equal(editableRows.filter((r) => r.kind === 'exercise').length, 1);
+  assert.equal(editableRows.filter((r) => r.kind === 'question').length, 10);
+
+  // Deduplication drops noise rows, instruction-only parent rows with sub-parts, and exact duplicates
+  const withPhantom = [
+    { exercise: 'Exercise 6B', questionNumber: 'Q1', question: 'Page 42' },
+    { exercise: 'Exercise 6B', questionNumber: 'Q2', question: 'Simplify the following:' },
+    { exercise: 'Exercise 6B', questionNumber: 'Q2 (a)', question: '2x + 4 = 10', answer: 'x = 3', steps: ['2x = 6'] },
+    { exercise: 'Exercise 6B', questionNumber: 'Q2 (b)', question: '3x - 6 = 9', answer: 'x = 5', steps: ['3x = 15'] },
+    { exercise: 'Exercise 6B', questionNumber: 'Q2 (a)', question: '2x + 4 = 10' },
+  ];
+  const deduped = deduplicateExerciseProblems(withPhantom);
+  assert.deepEqual(
+    deduped.map((d) => d.questionNumber),
+    ['Q2 (a)', 'Q2 (b)'],
+  );
+  assert.equal(deduped[0].answer, 'x = 3');
+});
+

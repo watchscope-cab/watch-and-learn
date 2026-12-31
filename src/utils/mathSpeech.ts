@@ -1,10 +1,13 @@
 import type { MathSolution, SolutionStep } from '../types/math';
 
+export type VoiceLanguage = 'en' | 'ur';
+
 export interface NarrationSegment {
   id: string;
   kind: 'question' | 'explanation' | 'step' | 'answer';
   stepIndex?: number;
   text: string;
+  lang?: VoiceLanguage | 'en-US' | 'ur-PK';
 }
 
 export interface SpeechVoiceCandidate {
@@ -52,6 +55,50 @@ export function containsUrduSpeechText(text: string): boolean {
 
 export function detectSpeechLang(text: string): string {
   return containsUrduSpeechText(text) ? 'ur-PK' : 'en-US';
+}
+
+export function isUrduVoiceCandidate(voice: SpeechVoiceCandidate): boolean {
+  const langLower = (voice.lang || '').toLowerCase();
+  const nameLower = (voice.name || '').toLowerCase();
+  return (
+    langLower.startsWith('ur') ||
+    /\b(?:urdu|uzma|asad|salman|gul|pakistan)\b/i.test(nameLower)
+  );
+}
+
+export function hasUrduVoice(voices: SpeechVoiceCandidate[]): boolean {
+  return voices.some((v) => isUrduVoiceCandidate(v));
+}
+
+/**
+ * Converts common math symbols into natural spoken Urdu while keeping Urdu prose intact.
+ */
+export function mathTextToSpeechUr(raw: string): string {
+  if (!raw || !raw.trim()) return '';
+  return raw
+    .replace(/\[Text unclear[^\]]*\]/gi, 'تحریر غیر واضح ہے')
+    .replace(/\*\*|__|`/g, '')
+    .replace(/\$/g, '')
+    .replace(/\\times|×|\*/g, ' ضرب ')
+    .replace(/\\div|÷/g, ' تقسیم ')
+    .replace(/\\pm|±/g, ' جمع یا منفی ')
+    .replace(/\\neq|≠/g, ' برابر نہیں ')
+    .replace(/\\leq|≤/g, ' چھوٹا یا برابر ')
+    .replace(/\\geq|≥/g, ' بڑا یا برابر ')
+    .replace(/\\approx|≈/g, ' تقریباً ')
+    .replace(/\\pi|π/g, ' پائی ')
+    .replace(/\\theta|θ/g, ' تھیٹا ')
+    .replace(/∛/g, ' کعب جزر ')
+    .replace(/√/g, ' جذر ')
+    .replace(/²|\^2/g, ' مربع ')
+    .replace(/³|\^3/g, ' مکعب ')
+    .replace(/%/g, ' فیصد ')
+    .replace(/=/g, ' برابر ہے ')
+    .replace(/\+/g, ' جمع ')
+    .replace(/[−–—]/g, ' منفی ')
+    .replace(/(\w|\))\s*-\s*(\w|\()/g, '$1 منفی $2')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 function decodeSuperscriptRun(run: string): string {
@@ -198,7 +245,23 @@ function expandUnit(unit: string): string {
   }
 }
 
-export function formatStepForSpeech(step: SolutionStep, index: number): string {
+export function formatStepForSpeech(
+  step: SolutionStep,
+  index: number,
+  voiceLang: VoiceLanguage = 'en',
+): string {
+  if (voiceLang === 'ur') {
+    const opSpoken = step.op ? mathTextToSpeechUr(step.op) : '';
+    const lhsSpoken = step.lhs ? mathTextToSpeechUr(step.lhs) : '';
+    const rhsSpoken = step.rhs ? mathTextToSpeechUr(step.rhs) : '';
+    const eq = [lhsSpoken, opSpoken, rhsSpoken].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
+    const note = step.note ? mathTextToSpeechUr(step.note) : '';
+    const parts: string[] = [`مرحلہ ${index + 1}۔`];
+    if (eq) parts.push(`${eq}۔`);
+    if (note) parts.push(`${note}۔`);
+    return parts.join(' ').trim();
+  }
+
   const opSpoken = step.op ? mathTextToSpeech(step.op) : '';
   const lhsSpoken = step.lhs ? mathTextToSpeech(step.lhs) : '';
   const rhsSpoken = step.rhs ? mathTextToSpeech(step.rhs) : '';
@@ -211,16 +274,42 @@ export function formatStepForSpeech(step: SolutionStep, index: number): string {
   return parts.join(' ').trim();
 }
 
-export function formatQuestionForSpeech(problem: MathSolution): string {
+export function formatQuestionForSpeech(
+  problem: MathSolution,
+  voiceLang: VoiceLanguage = 'en',
+): string {
   const cleanedQ =
     problem.kind === 'topic'
       ? problem.question.replace(/^(?:for\s+example|example|ex|e\.g\.)\s*[:\-–]?\s*/i, '')
       : problem.question;
+  if (voiceLang === 'ur') {
+    const label = problem.kind === 'topic' ? 'مثال' : 'سوال';
+    return `${label}۔ ${mathTextToSpeechUr(cleanedQ)}۔`.replace(/\s+/g, ' ').trim();
+  }
   const label = problem.kind === 'topic' ? 'Example' : 'Question';
   return `${label}. ${mathTextToSpeech(cleanedQ)}.`.replace(/\s+/g, ' ').trim();
 }
 
-export function formatExplanationForSpeech(problem: MathSolution): string {
+export function formatExplanationForSpeech(
+  problem: MathSolution,
+  voiceLang: VoiceLanguage = 'en',
+): string {
+  if (voiceLang === 'ur') {
+    const chunks: string[] = [];
+    const defText = problem.definitionUr?.trim() || problem.definition?.trim();
+    const expText = problem.explanationUr?.trim() || problem.explanation?.trim();
+    if (defText) {
+      chunks.push(`تعریف۔ ${mathTextToSpeechUr(defText)}۔`);
+    }
+    if (expText) {
+      chunks.push(`آسان وضاحت۔ ${mathTextToSpeechUr(expText)}۔`);
+    }
+    if (problem.keyFormula?.trim()) {
+      chunks.push(`اہم فارمولا۔ ${mathTextToSpeechUr(problem.keyFormula)}۔`);
+    }
+    return chunks.join(' ').replace(/\s+/g, ' ').trim();
+  }
+
   const chunks: string[] = [];
   if (problem.definition?.trim()) {
     chunks.push(`Definition. ${mathTextToSpeech(problem.definition)}.`);
@@ -234,8 +323,14 @@ export function formatExplanationForSpeech(problem: MathSolution): string {
   return chunks.join(' ').replace(/\s+/g, ' ').trim();
 }
 
-export function formatAnswerForSpeech(problem: MathSolution): string {
+export function formatAnswerForSpeech(
+  problem: MathSolution,
+  voiceLang: VoiceLanguage = 'en',
+): string {
   if (!problem.answer?.trim()) return '';
+  if (voiceLang === 'ur') {
+    return `آخری جواب۔ ${mathTextToSpeechUr(problem.answer)}۔`.replace(/\s+/g, ' ').trim();
+  }
   return `Final answer. ${mathTextToSpeech(problem.answer)}.`.replace(/\s+/g, ' ').trim();
 }
 
@@ -246,8 +341,10 @@ export function buildNarrationSegments(
     includeExplanation?: boolean;
     visibleStepCount?: number;
     includeAnswer?: boolean;
+    voiceLang?: VoiceLanguage;
   },
 ): NarrationSegment[] {
+  const voiceLang: VoiceLanguage = options?.voiceLang ?? 'en';
   const includeQuestion = options?.includeQuestion ?? true;
   const includeExplanation = options?.includeExplanation ?? true;
   const maxSteps =
@@ -261,35 +358,36 @@ export function buildNarrationSegments(
   const segments: NarrationSegment[] = [];
 
   if (includeExplanation) {
-    const expText = formatExplanationForSpeech(problem);
+    const expText = formatExplanationForSpeech(problem, voiceLang);
     if (expText) {
-      segments.push({ id: 'explanation', kind: 'explanation', text: expText });
+      segments.push({ id: 'explanation', kind: 'explanation', text: expText, lang: voiceLang });
     }
   }
 
   if (includeQuestion && problem.question?.trim()) {
-    const qText = formatQuestionForSpeech(problem);
+    const qText = formatQuestionForSpeech(problem, voiceLang);
     if (qText) {
-      segments.push({ id: 'question', kind: 'question', text: qText });
+      segments.push({ id: 'question', kind: 'question', text: qText, lang: voiceLang });
     }
   }
 
   for (let i = 0; i < maxSteps; i++) {
-    const stepText = formatStepForSpeech(problem.steps[i], i);
+    const stepText = formatStepForSpeech(problem.steps[i], i, voiceLang);
     if (stepText) {
       segments.push({
         id: `step-${i}`,
         kind: 'step',
         stepIndex: i,
         text: stepText,
+        lang: voiceLang,
       });
     }
   }
 
   if (includeAnswer) {
-    const ansText = formatAnswerForSpeech(problem);
+    const ansText = formatAnswerForSpeech(problem, voiceLang);
     if (ansText) {
-      segments.push({ id: 'answer', kind: 'answer', text: ansText });
+      segments.push({ id: 'answer', kind: 'answer', text: ansText, lang: voiceLang });
     }
   }
 
@@ -318,9 +416,13 @@ export function pickPreferredVoice<T extends SpeechVoiceCandidate>(
   const exactMatch = voices.find((v) => v.lang.toLowerCase() === targetLower);
   if (exactMatch) return exactMatch;
 
-  const sameBase = voices.filter((v) => v.lang.toLowerCase().startsWith(base));
+  const sameBase = voices.filter((v) =>
+    base === 'ur'
+      ? isUrduVoiceCandidate(v)
+      : v.lang.toLowerCase().startsWith(base),
+  );
   if (sameBase.length > 0) {
-    const natural = sameBase.find((v) => /natural|neural|google|samantha|aria|zira/i.test(v.name));
+    const natural = sameBase.find((v) => /natural|neural|google|samantha|aria|zira|uzma|asad|salman/i.test(v.name));
     return natural ?? sameBase.find((v) => v.localService) ?? sameBase[0];
   }
 

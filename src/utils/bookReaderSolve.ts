@@ -6,7 +6,7 @@ import type {
 } from '../types/bookReader';
 import type { MathSolution, SolutionStep } from '../types/math';
 import type { ReaderSolveTargetUpdate } from './bookReaderHelpers';
-import { asksForExampleOrDefinition } from './exerciseHelpers';
+import { asksForExampleOrDefinition, stripUnrequestedExerciseTheory } from './exerciseHelpers';
 import { solveSingleMathLocally } from './localMathSolver';
 import {
   isNetworkOfflineError,
@@ -185,7 +185,7 @@ async function fetchSolveBatch(
         query: numberedInput,
         selectedClass: batch[0]?.classLevel,
         exerciseOnly: true,
-        includeTheory: batch.some((item) => asksForExampleOrDefinition(item.prompt)),
+        includeTheory: false,
       }),
     });
     const data = (await res.json().catch(() => ({}))) as {
@@ -195,9 +195,22 @@ async function fetchSolveBatch(
     if (!res.ok) {
       throw new Error(data.error || `Server error (${res.status})`);
     }
-    return Array.isArray(data.problems)
+    const rawProblems = Array.isArray(data.problems)
       ? (data.problems as Array<Partial<MathSolution>>)
       : [];
+    return stripUnrequestedExerciseTheory(rawProblems, { forceExerciseStrict: true }).map((p) =>
+      asksForExampleOrDefinition(String(p.question || ''))
+        ? p
+        : {
+            ...p,
+            kind: 'problem' as const,
+            definition: undefined,
+            definitionUr: undefined,
+            explanation: undefined,
+            explanationUr: undefined,
+            keyFormula: undefined,
+          },
+    );
   } finally {
     window.clearTimeout(timer);
   }

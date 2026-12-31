@@ -210,12 +210,12 @@ test('parseUnsolvedQuestionList parses numbered, sub-part, and plain lines as un
   ].join('\n');
   const parsed = parseUnsolvedQuestionList(raw, 'Class 7');
   assert.equal(parsed.length, 6);
-  assert.equal(parsed[0].questionNumber, 'Q1(a)');
+  assert.equal(parsed[0].questionNumber, 'Q1 (a)');
   assert.equal(parsed[0].question, '2x + 5 = 15');
   assert.equal(parsed[0].topic, 'Class 7');
   assert.equal(parsed[0].steps.length, 0);
   assert.equal(parsed[0].answer, '');
-  assert.equal(parsed[1].questionNumber, 'Q1(b)');
+  assert.equal(parsed[1].questionNumber, 'Q1 (b)');
   assert.equal(parsed[2].questionNumber, 'Q2');
   assert.equal(parsed[3].question, 'Find the perimeter of a square side 9 cm');
   assert.equal(parsed[4].questionNumber, 'Q5');

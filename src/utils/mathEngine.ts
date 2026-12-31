@@ -3,7 +3,17 @@ import { formatBookishExponentsHtml, parseBookishExponents } from './exponentPar
 import { parseBookishFractions } from './fractionParser';
 import { parseBookishRadicals } from './radicalParser';
 import { parseBookMath, parseBookSubscripts } from './bookMathParser';
-import { detectExerciseHeading, groupByExercise, hasExerciseGroups } from './exerciseHelpers.ts';
+import {
+  deduplicateExerciseProblems,
+  detectExerciseHeading,
+  groupByExercise,
+  hasExerciseContent,
+  hasExerciseGroups,
+  isExerciseOnlyText,
+  isNonQuestionNoiseLine,
+  isParentInstructionOnlyText,
+  isPassiveTheoryOrExampleLine,
+} from './exerciseHelpers.ts';
 import { looksLikeTheoryLine } from './localTopicExplainer.ts';
 
 export function escapeHtml(str: unknown): string {
@@ -512,7 +522,7 @@ export function buildWordDocumentHtml(solutions: MathSolution[]): string {
             Solution:
           </div>
           ${stepsHtml}
-          <div style="margin-top:16px; padding:10px 14px; border:2px solid #0b3a82; background:#eff6ff; color:#0b3a82; border-radius:6px; font-size:12.5pt; font-weight:700;">
+          <div style="margin-top:16px; padding:10px 14px; border:2px solid #14532d; background:#f0fdf4; color:#14532d; border-radius:6px; font-size:12.5pt; font-weight:700;">
             Final Answer: ${fmt(prob.answer)}
           </div>
         </div>
@@ -589,8 +599,14 @@ export function parseUnsolvedQuestionList(
   }
 
   const items: MathSolution[] = [];
+  const exerciseMode = hasExerciseContent(cleaned);
+  const exerciseOnlyStrict = isExerciseOnlyText(cleaned);
+  const hasNumberedQuestions = lines.some((l) =>
+    /^(?:Q(?:uestion)?\.?\s*\d+[.):]?\s+|\d+[.):]\s+)/i.test(l),
+  );
   let currentExercise: string | undefined;
   let currentParentQ = '';
+  let lastWasNumberedOrSub = false;
   let exercisePlainIdx = 1;
   let defIdx = 1;
 
@@ -601,21 +617,45 @@ export function parseUnsolvedQuestionList(
     if (exerciseHeading) {
       currentExercise = exerciseHeading;
       currentParentQ = '';
+      lastWasNumberedOrSub = false;
       exercisePlainIdx = 1;
       defIdx = 1;
       continue;
     }
 
+    // Drop standalone page numbers, running headers/footers, copyright lines, and bare instructions
+    if (isNonQuestionNoiseLine(line)) {
+      continue;
+    }
+
+    // In exercise-only mode, skip passive textbook definitions/examples/notes
+    if (exerciseOnlyStrict && isPassiveTheoryOrExampleLine(line)) {
+      continue;
+    }
+
     // Attach standalone "Example: ..." lines directly onto the preceding definition/theory item
     const followExMatch = line.match(/^(?:example|ex\.?|e\.?\s*g\.?)\s*[:\-–—]\s*(.+)$/i);
-    if (followExMatch && items.length > 0 && items[items.length - 1].kind === 'topic') {
-      const prev = items[items.length - 1];
-      const exText = followExMatch[1].trim();
-      items[items.length - 1] = {
-        ...prev,
-        definition: prev.definition || prev.question,
-        question: `Example: ${exText}`,
-      };
+    if (followExMatch) {
+      if (exerciseOnlyStrict) {
+        continue;
+      }
+      if (items.length > 0 && items[items.length - 1].kind === 'topic') {
+        const prev = items[items.length - 1];
+        const exText = followExMatch[1].trim();
+        items[items.length - 1] = {
+          ...prev,
+          definition: prev.definition || prev.question,
+          question: `Example: ${exText}`,
+        };
+        continue;
+      }
+    }
+
+    // Handle standalone parent heading lines like "Q3." or "Question 3:"
+    const bareParentMatch = line.match(/^(?:Q(?:uestion)?\.?\s*(\d+)[.):]?|(\d+)[.)])\s*$/i);
+    if (bareParentMatch) {
+      currentParentQ = `Q${bareParentMatch[1] || bareParentMatch[2]}`;
+      lastWasNumberedOrSub = false;
       continue;
     }
 
@@ -624,22 +664,19 @@ export function parseUnsolvedQuestionList(
     const parentMatch = line.match(
       /^(?:Q(?:uestion)?\.?\s*(\d+)[.):]?\s+|(\d+)[.):]\s+)(.+)$/i,
     );
-    const subMatch = line.match(/^\(?([a-h]|[ivx]{1,4})[).:]\s+(.+)$/i);
+    const subMatch = line.match(/^\(?([a-z]|[ivxlc]{1,6})[).:]\s+(.+)$/i);
     const bulletMatch = line.match(/^[-*•]\s+(.+)$/);
 
     if (parentMatch) {
       const qNum = parentMatch[1] || parentMatch[2];
       const body = parentMatch[3].trim();
-      if (
-        /:\s*$/.test(body) &&
-        lines.length > 1 &&
-        /(solve|find|evaluate|simplify|calculate|draw|answer|classify|convert)/i.test(body) &&
-        !/\d/.test(body)
-      ) {
+      if (isParentInstructionOnlyText(body) && lines.length > 1) {
         currentParentQ = `Q${qNum}`;
+        lastWasNumberedOrSub = false;
         continue;
       }
       currentParentQ = `Q${qNum}`;
+      lastWasNumberedOrSub = true;
       items.push({
         ...(currentExercise ? { exercise: currentExercise } : {}),
         questionNumber: `Q${qNum}`,
@@ -654,7 +691,8 @@ export function parseUnsolvedQuestionList(
     if (subMatch) {
       const subLabel = subMatch[1].toLowerCase();
       const body = subMatch[2].trim();
-      const numLabel = currentParentQ ? `${currentParentQ}(${subLabel})` : `(${subLabel})`;
+      const numLabel = currentParentQ ? `${currentParentQ} (${subLabel})` : `(${subLabel})`;
+      lastWasNumberedOrSub = true;
       items.push({
         ...(currentExercise ? { exercise: currentExercise } : {}),
         questionNumber: numLabel,
@@ -666,10 +704,30 @@ export function parseUnsolvedQuestionList(
       continue;
     }
 
-    const text = bulletMatch ? bulletMatch[1].trim() : line;
+    if (bulletMatch) {
+      const text = bulletMatch[1].trim();
+      if (!text || isNonQuestionNoiseLine(text)) continue;
+      lastWasNumberedOrSub = false;
+      items.push({
+        ...(currentExercise ? { exercise: currentExercise } : {}),
+        questionNumber: `Q${currentExercise ? exercisePlainIdx : items.length + 1}`,
+        topic: fallbackTopic,
+        question: text,
+        steps: [],
+        answer: '',
+      });
+      exercisePlainIdx++;
+      continue;
+    }
+
+    const text = line;
     if (!text) continue;
 
     if (looksLikeTheoryLine(text)) {
+      if (exerciseOnlyStrict) {
+        continue;
+      }
+      lastWasNumberedOrSub = false;
       items.push({
         ...(currentExercise ? { exercise: currentExercise } : {}),
         kind: 'topic',
@@ -683,6 +741,38 @@ export function parseUnsolvedQuestionList(
       continue;
     }
 
+    // In a numbered exercise, merge wrapped prose continuation lines back onto the preceding
+    // question instead of counting them as phantom extra questions.
+    // Keep standalone math expressions (e.g. "24 + 12 ÷ 3 × 2 - 4") as separate questions.
+    const looksLikeStandaloneMath =
+      /^[−-]?\d/.test(text) ||
+      /[=+×÷*/^√<>≤≥]/.test(text) ||
+      /^\(?[−-]?[\d(]/.test(text);
+    if (
+      (exerciseMode || hasNumberedQuestions) &&
+      hasNumberedQuestions &&
+      lastWasNumberedOrSub &&
+      items.length > 0 &&
+      !looksLikeStandaloneMath
+    ) {
+      const prev = items[items.length - 1];
+      if (!/[=+×÷*/^√<>≤≥]/.test(prev.question) || /\?/.test(text) || /^[a-z]/.test(text)) {
+        prev.question = `${prev.question} ${text}`.replace(/\s+/g, ' ').trim();
+        continue;
+      }
+    }
+
+    // Skip unnumbered prose intro line that appears before Q1 in a numbered exercise
+    if (
+      hasNumberedQuestions &&
+      items.length === 0 &&
+      !looksLikeStandaloneMath &&
+      !/\?/.test(text)
+    ) {
+      continue;
+    }
+
+    lastWasNumberedOrSub = false;
     items.push({
       ...(currentExercise ? { exercise: currentExercise } : {}),
       questionNumber: `Q${currentExercise ? exercisePlainIdx : items.length + 1}`,
@@ -694,6 +784,6 @@ export function parseUnsolvedQuestionList(
     exercisePlainIdx++;
   }
 
-  return items;
+  return deduplicateExerciseProblems(items);
 }
 

@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   detectSpeechLang,
+  hasUrduVoice,
   pickPreferredVoice,
   type NarrationSegment,
+  type VoiceLanguage,
 } from '../utils/mathSpeech';
 import { getActiveStorageUserScope, scopedStorageKey } from '../utils/offlineStorage';
 
 export const STORAGE_VOICE_PREFS_KEY = 'digimbs_voice_prefs_v1';
+const VOICE_LANG_EVENT = 'digimbs:voice-lang-change';
 
 function getVoicePrefsKey(): string | null {
   return scopedStorageKey(STORAGE_VOICE_PREFS_KEY, getActiveStorageUserScope());
@@ -16,12 +19,14 @@ interface VoicePrefs {
   autoNarrate: boolean;
   rate: number;
   voiceURI: string | null;
+  voiceLang: VoiceLanguage;
 }
 
 const DEFAULT_PREFS: VoicePrefs = {
   autoNarrate: false,
   rate: 0.95,
   voiceURI: null,
+  voiceLang: 'en',
 };
 
 function loadVoicePrefs(): VoicePrefs {
@@ -41,6 +46,7 @@ function loadVoicePrefs(): VoicePrefs {
       autoNarrate: false,
       rate,
       voiceURI: typeof parsed.voiceURI === 'string' && parsed.voiceURI.trim() ? parsed.voiceURI : null,
+      voiceLang: parsed.voiceLang === 'ur' ? 'ur' : 'en',
     };
   } catch {
     return DEFAULT_PREFS;
@@ -58,6 +64,7 @@ function saveVoicePrefs(prefs: VoicePrefs): void {
           autoNarrate: false,
           rate: prefs.rate,
           voiceURI: prefs.voiceURI,
+          voiceLang: prefs.voiceLang,
         }),
       );
     }
@@ -164,6 +171,28 @@ export function useSpeechNarration() {
     [updatePrefs],
   );
 
+  const setVoiceLang = useCallback(
+    (voiceLang: VoiceLanguage) => {
+      const normalized: VoiceLanguage = voiceLang === 'ur' ? 'ur' : 'en';
+      updatePrefs({ voiceLang: normalized, voiceURI: null });
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent<VoiceLanguage>(VOICE_LANG_EVENT, { detail: normalized }));
+      }
+    },
+    [updatePrefs],
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onLangEvent = (evt: Event) => {
+      const next = (evt as CustomEvent<VoiceLanguage>).detail;
+      if (next !== 'en' && next !== 'ur') return;
+      setPrefs((prev) => (prev.voiceLang === next ? prev : { ...prev, voiceLang: next, voiceURI: null }));
+    };
+    window.addEventListener(VOICE_LANG_EVENT, onLangEvent);
+    return () => window.removeEventListener(VOICE_LANG_EVENT, onLangEvent);
+  }, []);
+
   const clearError = useCallback(() => setError(null), []);
 
   const speakSequence = useCallback(
@@ -210,7 +239,14 @@ export function useSpeechNarration() {
         }
 
         const seg = valid[idx];
-        const lang = detectSpeechLang(seg.text);
+        const explicitLang = seg.lang === 'ur' || seg.lang === 'ur-PK'
+          ? 'ur-PK'
+          : seg.lang === 'en' || seg.lang === 'en-US'
+            ? 'en-US'
+            : null;
+        const lang =
+          explicitLang ||
+          (prefsRef.current.voiceLang === 'ur' ? 'ur-PK' : detectSpeechLang(seg.text));
         const liveVoices = voicesRef.current.length > 0 ? voicesRef.current : synth.getVoices() || [];
         const voice = pickPreferredVoice(liveVoices, lang, prefsRef.current.voiceURI);
 
@@ -276,13 +312,13 @@ export function useSpeechNarration() {
   );
 
   const speakText = useCallback(
-    (text: string, targetKey = 'single') => {
+    (text: string, targetKey = 'single', langOverride?: VoiceLanguage) => {
       if (!supported) {
         setError('Voice narration is not supported in this browser.');
         return;
       }
       if (!text.trim()) return;
-      speakSequence([{ id: targetKey, kind: 'step', text }]);
+      speakSequence([{ id: targetKey, kind: 'step', text, lang: langOverride }]);
     },
     [supported, speakSequence],
   );
@@ -307,20 +343,25 @@ export function useSpeechNarration() {
     }
   }, [supported, isSpeaking]);
 
+  const urduVoiceAvailable = hasUrduVoice(voices);
+
   return {
     supported,
     voices,
+    urduVoiceAvailable,
     error,
     clearError,
     autoNarrate: prefs.autoNarrate,
     rate: prefs.rate,
     voiceURI: prefs.voiceURI,
+    voiceLang: prefs.voiceLang,
     isSpeaking,
     isPaused,
     activeTargetKey,
     setAutoNarrate,
     setRate,
     setVoiceURI,
+    setVoiceLang,
     speakText,
     speakSequence,
     pause,

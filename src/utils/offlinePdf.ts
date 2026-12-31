@@ -4,6 +4,7 @@ import {
   toSubscriptIfPossible,
   toSuperscriptIfPossible,
 } from './bookStyleFormat.ts';
+import { enhanceCanvasForOcr, isGarbledPdfText } from './imageEnhance.ts';
 
 export interface PositionedPdfTextItem {
   str: string;
@@ -11,6 +12,7 @@ export interface PositionedPdfTextItem {
   y: number;
   width?: number;
   height?: number;
+  hasEOL?: boolean;
 }
 
 function median(values: number[]): number {
@@ -98,24 +100,31 @@ function joinRowItems(
   );
 }
 
-/**
- * Reconstructs natural top-to-bottom, left-to-right text lines from PDF.js text items.
- */
-export function groupPdfTextItemsIntoLines(items: PositionedPdfTextItem[]): string {
-  const valid = items.filter((item) => item && item.str && item.str.trim().length > 0);
-  if (valid.length === 0) return '';
+export interface PdfTextLayerQuality {
+  reliable: boolean;
+  reasons: string[];
+}
 
-  const heights = valid
-    .map((it) => (typeof it.height === 'number' && it.height > 0 ? it.height : 0))
-    .filter((h) => h > 0);
-  const medHeight = median(heights);
-  // Dynamic baseline tolerance keeps superscripts/shifted math tokens on the same line
-  // without merging tightly spaced textbook lines together.
-  const yTolerance = medHeight > 0 ? Math.min(6, Math.max(2.5, medHeight * 0.42)) : 4;
+function normalizeNativePdfText(raw: string): string {
+  if (!raw || typeof raw !== 'string') return '';
+  return raw
+    .replace(/\r\n/g, '\n')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .split('\n')
+    .map((line) => line.replace(/[ \t]{2,}/g, ' ').trim())
+    .filter((line) => line.length > 0)
+    .join('\n')
+    .trim();
+}
 
-  // Group items that share roughly the same baseline Y coordinate
+function buildRowsFromItems(
+  items: PositionedPdfTextItem[],
+  medHeight: number,
+  yTolerance: number,
+): string {
   const rows: Array<{ y: number; items: PositionedPdfTextItem[] }> = [];
-  for (const item of valid) {
+  for (const item of items) {
     const existing = rows.find((row) => Math.abs(row.y - item.y) <= yTolerance);
     if (existing) {
       existing.items.push(item);
@@ -145,22 +154,206 @@ export function groupPdfTextItemsIntoLines(items: PositionedPdfTextItem[]): stri
     .trim();
 }
 
+/**
+ * Detects a clean two-column worksheet/textbook gutter so left column is read
+ * top-to-bottom before the right column instead of mashing two questions on one line.
+ */
+function detectTwoColumnSplitX(
+  items: PositionedPdfTextItem[],
+  yTolerance: number,
+): number | null {
+  if (items.length < 6) return null;
+  const minX = Math.min(...items.map((it) => it.x));
+  const maxX = Math.max(
+    ...items.map((it) => it.x + (typeof it.width === 'number' && it.width > 0 ? it.width : 10)),
+  );
+  const pageSpan = maxX - minX;
+  if (pageSpan < 260) return null;
+
+  const rows: Array<{ y: number; items: PositionedPdfTextItem[] }> = [];
+  for (const item of items) {
+    const existing = rows.find((row) => Math.abs(row.y - item.y) <= yTolerance);
+    if (existing) {
+      existing.items.push(item);
+      existing.y = (existing.y * (existing.items.length - 1) + item.y) / existing.items.length;
+    } else {
+      rows.push({ y: item.y, items: [item] });
+    }
+  }
+  if (rows.length < 3) return null;
+
+  const minGutter = Math.max(48, pageSpan * 0.11);
+  const gapMidpoints: number[] = [];
+  const searchMin = minX + pageSpan * 0.30;
+  const searchMax = minX + pageSpan * 0.70;
+
+  for (const row of rows) {
+    if (row.items.length < 2) continue;
+    const sorted = [...row.items].sort((a, b) => a.x - b.x);
+    let bestGap = 0;
+    let bestMid = -1;
+    for (let i = 0; i < sorted.length - 1; i++) {
+      const left = sorted[i];
+      const right = sorted[i + 1];
+      const leftEnd = left.x + (typeof left.width === 'number' && left.width > 0 ? left.width : 0);
+      const gap = right.x - leftEnd;
+      const mid = (leftEnd + right.x) / 2;
+      if (gap >= minGutter && mid >= searchMin && mid <= searchMax && gap > bestGap) {
+        bestGap = gap;
+        bestMid = mid;
+      }
+    }
+    if (bestMid >= 0) {
+      gapMidpoints.push(bestMid);
+    }
+  }
+
+  if (gapMidpoints.length < 3) return null;
+  const splitX = median(gapMidpoints);
+  // Require the column gutter to be consistent across rows and avoid splitting wide full-width equations
+  const alignedGaps = gapMidpoints.filter((m) => Math.abs(m - splitX) <= pageSpan * 0.08).length;
+  if (alignedGaps < 3 || alignedGaps / rows.length < 0.45) return null;
+
+  // Ensure very few items span straight across the column divider
+  const crossing = items.filter((it) => {
+    const end = it.x + (typeof it.width === 'number' && it.width > 0 ? it.width : 0);
+    return it.x < splitX - 10 && end > splitX + 10;
+  }).length;
+  if (crossing > 1) return null;
+
+  return splitX;
+}
+
+/**
+ * Checks whether an extracted PDF text layer is accurate enough to use directly,
+ * or whether the PDF should be read visually (OCR / AI vision) to capture scanned
+ * text, embedded formula images, custom math fonts, or stacked fractions as-is.
+ */
+export function assessPdfTextLayerQuality(
+  text: string,
+  pageCount = 1,
+): PdfTextLayerQuality {
+  const clean = String(text || '').trim();
+  const reasons: string[] = [];
+
+  if (!clean || clean.length < 25) {
+    reasons.push('Sparse or empty PDF text layer');
+    return { reliable: false, reasons };
+  }
+
+  if (isGarbledPdfText(clean)) {
+    reasons.push('Garbled or custom font encoding in PDF text layer');
+  }
+
+  const nonWsLen = clean.replace(/\s+/g, '').length;
+  if (pageCount >= 1 && nonWsLen / pageCount < 25) {
+    reasons.push('Very little selectable text per PDF page');
+  }
+
+  // Flag suspicious broken stacked fractions or vertical character fragments (e.g. "3\n4\n+\n1\n2")
+  const lines = clean.split('\n').map((l) => l.trim()).filter(Boolean);
+  const tinyMathLines = lines.filter((l) => l.length <= 2 && /^[0-9a-zA-Z+\-−×÷=_/().]$/.test(l));
+  if (tinyMathLines.length >= 4 || (lines.length >= 5 && tinyMathLines.length / lines.length >= 0.25)) {
+    reasons.push('Broken vertical math or stacked fractions in PDF text layer');
+  }
+
+  // Flag repeated missing-glyph/placeholder symbols common in broken math PDFs
+  const placeholderMatches = clean.match(/[\uFFFD\uE000-\uF8FF□■◊▪]/g) || [];
+  if (placeholderMatches.length >= 2) {
+    reasons.push('Missing math glyphs or placeholder symbols in PDF text layer');
+  }
+
+  // Flag multiple question labels mashed onto the same line (unsplit multi-column PDF)
+  const collidedRows = lines.filter((l) => {
+    const matches = l.match(/(?:^|\s{2,})(?:Q(?:uestion)?\.?\s*\d+|\d+[.)])\s+/gi);
+    return matches !== null && matches.length >= 2;
+  });
+  if (collidedRows.length >= 2) {
+    reasons.push('Multiple columns or questions merged on the same line');
+  }
+
+  return {
+    reliable: reasons.length === 0,
+    reasons,
+  };
+}
+
+/**
+ * Reconstructs natural top-to-bottom, left-to-right text lines from PDF.js text items,
+ * including automatic two-column reading order for textbook worksheets.
+ */
+export function groupPdfTextItemsIntoLines(items: PositionedPdfTextItem[]): string {
+  const valid = items.filter((item) => item && item.str && item.str.trim().length > 0);
+  if (valid.length === 0) return '';
+
+  const heights = valid
+    .map((it) => (typeof it.height === 'number' && it.height > 0 ? it.height : 0))
+    .filter((h) => h > 0);
+  const medHeight = median(heights);
+  // Dynamic baseline tolerance keeps superscripts/shifted math tokens on the same line
+  // without merging tightly spaced textbook lines together.
+  const yTolerance = medHeight > 0 ? Math.min(6, Math.max(2.5, medHeight * 0.42)) : 4;
+
+  const splitX = detectTwoColumnSplitX(valid, yTolerance);
+  if (splitX !== null) {
+    const leftItems = valid.filter((it) => it.x < splitX);
+    const rightItems = valid.filter((it) => it.x >= splitX);
+    const leftText = buildRowsFromItems(leftItems, medHeight, yTolerance);
+    const rightText = buildRowsFromItems(rightItems, medHeight, yTolerance);
+    return [leftText, rightText].filter(Boolean).join('\n').trim();
+  }
+
+  return buildRowsFromItems(valid, medHeight, yTolerance);
+}
+
 export interface OfflinePdfResult {
   text: string;
   pageCount: number;
   usedOcr: boolean;
 }
 
-const MAX_OFFLINE_OCR_PDF_PAGES = 6;
+const MAX_OFFLINE_OCR_PDF_PAGES = 10;
+
+async function countPageEmbeddedImages(
+  page: import('pdfjs-dist').PDFPageProxy,
+  pdfjs: typeof import('pdfjs-dist'),
+): Promise<number> {
+  try {
+    const ops = await page.getOperatorList();
+    if (!ops || !Array.isArray(ops.fnArray)) return 0;
+    const opsMap = (pdfjs.OPS || {}) as Record<string, unknown>;
+    const imgCodes = new Set<number>(
+      [
+        opsMap.paintImageXObject,
+        opsMap.paintInlineImageXObject,
+        opsMap.paintImageMaskXObject,
+        opsMap.paintJpegXObject,
+      ].filter((code): code is number => typeof code === 'number'),
+    );
+    let count = 0;
+    for (const fn of ops.fnArray) {
+      if (imgCodes.has(fn)) count++;
+    }
+    return count;
+  } catch {
+    return 0;
+  }
+}
 
 /**
- * Reads only the embedded selectable text layer from a PDF using PDF.js.
- * Runs in milliseconds with no OCR or server upload.
+ * Reads the embedded selectable text layer from a PDF using PDF.js and checks
+ * whether the extracted text is genuinely reliable or requires visual PDF OCR.
  */
 export async function extractPdfTextLayerFast(
   file: File,
   onProgress?: (status: string) => void,
-): Promise<{ text: string; pageCount: number; pdf: import('pdfjs-dist').PDFDocumentProxy }> {
+): Promise<{
+  text: string;
+  pageCount: number;
+  pdf: import('pdfjs-dist').PDFDocumentProxy;
+  reliable: boolean;
+  reasons: string[];
+}> {
   const pdfjs = await import('pdfjs-dist');
   pdfjs.GlobalWorkerOptions.workerSrc = '/offline-ocr/pdf.worker.min.mjs';
 
@@ -170,6 +363,7 @@ export async function extractPdfTextLayerFast(
   const pageCount = pdf.numPages;
 
   const pageTexts: string[] = [];
+  const allReasons: string[] = [];
   for (let p = 1; p <= pageCount; p++) {
     if (pageCount > 1 && (p === 1 || p % 3 === 0 || p === pageCount)) {
       onProgress?.(`Reading PDF page ${p}/${pageCount}...`);
@@ -191,55 +385,80 @@ export async function extractPdfTextLayerFast(
           y: Number(transform[5]) || 0,
           ...(Number.isFinite(rawWidth) && rawWidth > 0 ? { width: rawWidth } : {}),
           ...(Number.isFinite(rawHeight) && rawHeight > 0 ? { height: rawHeight } : {}),
+          ...('hasEOL' in rawItem && rawItem.hasEOL ? { hasEOL: true } : {}),
         });
       }
     }
     const lineText = groupPdfTextItemsIntoLines(items);
     if (lineText) pageTexts.push(lineText);
+
+    const pageQuality = assessPdfTextLayerQuality(lineText, 1);
+    if (!pageQuality.reliable) {
+      allReasons.push(...pageQuality.reasons);
+    } else {
+      const imageCount = await countPageEmbeddedImages(page, pdfjs);
+      // Flag pages with embedded equation/formula images or scanned pages containing sparse text
+      if (imageCount >= 3 || (imageCount >= 1 && lineText.replace(/\s+/g, '').length < 350)) {
+        allReasons.push(`PDF page ${p} contains embedded images or scanned math`);
+      }
+    }
   }
 
+  const combinedText = normalizeNativePdfText(pageTexts.join('\n\n'));
+  const overallQuality = assessPdfTextLayerQuality(combinedText, pageCount);
+  const uniqueReasons = Array.from(new Set([...overallQuality.reasons, ...allReasons]));
+
   return {
-    text: cleanOfflineOcrText(pageTexts.join('\n\n')),
+    text: combinedText,
     pageCount,
     pdf,
+    reliable: uniqueReasons.length === 0,
+    reasons: uniqueReasons,
   };
 }
 
 /**
  * Extracts text from a PDF file 100% offline using bundled PDF.js.
- * - Text-based PDFs extract cleanly and instantly across all pages.
- * - Scanned image-only PDFs automatically fall back to local offline OCR per page.
+ * - Clean native text PDFs extract faithfully and instantly across all pages.
+ * - Scanned, image-only, or garbled PDFs automatically fall back to crisp 2.4x local OCR per page.
  */
 export async function extractPdfTextOffline(
   file: File,
   onProgress?: (status: string) => void,
 ): Promise<OfflinePdfResult> {
-  // 1. Try fast native text-layer extraction across all pages
-  const { text: combinedText, pageCount, pdf } = await extractPdfTextLayerFast(file, onProgress);
-  if (combinedText.length >= 12) {
+  // 1. Try fast native text-layer extraction only when the text layer is reliable
+  const { text: combinedText, pageCount, pdf, reliable } = await extractPdfTextLayerFast(
+    file,
+    onProgress,
+  );
+  if (reliable && combinedText.length >= 25) {
     return { text: combinedText, pageCount, usedOcr: false };
   }
 
-  // 2. Scanned/image-only PDF: render pages to canvas and run local offline OCR
+  // 2. Scanned/image-only/garbled PDF: render pages at crisp 2.4x scale and run local offline OCR
   const ocrPages = Math.min(pageCount, MAX_OFFLINE_OCR_PDF_PAGES);
   const ocrTexts: string[] = [];
   for (let p = 1; p <= ocrPages; p++) {
     onProgress?.(`Scanning PDF page ${p}/${ocrPages} offline (OCR)...`);
     const page = await pdf.getPage(p);
-    const viewport = page.getViewport({ scale: 1.8 });
+    const viewport = page.getViewport({ scale: 2.4 });
     const canvas = document.createElement('canvas');
     canvas.width = Math.max(1, Math.floor(viewport.width));
     canvas.height = Math.max(1, Math.floor(viewport.height));
-    const ctx = canvas.getContext('2d');
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
     if (!ctx) continue;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
     await page.render({ canvas, canvasContext: ctx, viewport }).promise;
+    enhanceCanvasForOcr(canvas, true);
     const pageOcr = await recognizeImageTextOffline(canvas);
     if (pageOcr) ocrTexts.push(pageOcr);
   }
 
+  const ocrCombined = cleanOfflineOcrText(ocrTexts.join('\n\n'));
   return {
-    text: cleanOfflineOcrText(ocrTexts.join('\n\n')),
+    text: ocrCombined || combinedText,
     pageCount,
-    usedOcr: true,
+    usedOcr: ocrCombined.length > 0,
   };
 }

@@ -147,9 +147,10 @@ export interface QuestionParentGroup<T> {
 }
 
 /**
- * Normalizes textbook question and sub-part labels into a compact, consistent form:
- * - "Q1 (a)", "Q1(a)", "Question 1 (a)", "Q1. (a)", "1(a)" -> parentLabel: "Q1", partLabel: "(a)", displayLabel: "Q1(a)"
- * - "Q2 (ii)", "Q2(ii)" -> parentLabel: "Q2", partLabel: "(ii)", displayLabel: "Q2(ii)"
+ * Normalizes textbook question and sub-part labels into a clean, consistent form:
+ * - "Q1 (a)", "Q1(a)", "Question 1 (a)", "Q1. (a)", "1(a)", "Q1a" -> parentLabel: "Q1", partLabel: "(a)", displayLabel: "Q1 (a)"
+ * - "Q1z", "Q1 (z)" -> parentLabel: "Q1", partLabel: "(z)", displayLabel: "Q1 (z)"
+ * - "Q2 (ii)", "Q2(ii)" -> parentLabel: "Q2", partLabel: "(ii)", displayLabel: "Q2 (ii)"
  * - "Q3", "Question 3", "3" -> parentLabel: "Q3", partLabel: null, displayLabel: "Q3"
  * - "Example 1", "Def 1", "MCQ 1" -> kept cleanly as standalone labels
  */
@@ -172,9 +173,23 @@ export function parseQuestionPartLabel(
     };
   }
 
-  // Match "Q1 (a)", "Q1(a)", "Question 1.(b)", "Q2 (ii)", "1(a)", "Q1a"
+  // Preserve batch document prefixes like "D1·Q1(a)" while normalizing the inner label
+  const docPrefixMatch = clean.match(/^(D\d+\s*[·•]\s*)(.+)$/i);
+  if (docPrefixMatch) {
+    const docPrefix = docPrefixMatch[1].replace(/\s+/g, '');
+    const inner = parseQuestionPartLabel(docPrefixMatch[2], fallbackIndex);
+    return {
+      parentKey: `${docPrefix.toLowerCase()}${inner.parentKey}`,
+      parentLabel: `${docPrefix}${inner.parentLabel}`,
+      partLabel: inner.partLabel,
+      displayLabel: `${docPrefix}${inner.displayLabel}`,
+      isPart: inner.isPart,
+    };
+  }
+
+  // Match "Q1 (a)", "Q1(a)", "Question 1.(b)", "Q2 (ii)", "1(a)", "Q1a" through "Q1z"
   const qPartMatch = clean.match(
-    /^(?:Q(?:uestion)?\.?\s*)?(\d+)[.:]?\s*(?:\(\s*([a-z]|[ivx]{1,5}|\d+)\s*\)|([a-h])\s*$)/i,
+    /^(?:Q(?:uestion)?\.?\s*)?(\d+)[.:]?\s*(?:\(\s*([a-z]|[ivxlc]{1,6}|\d+)\s*\)|([a-z])\s*)$/i,
   );
   if (qPartMatch) {
     const num = qPartMatch[1];
@@ -185,7 +200,7 @@ export function parseQuestionPartLabel(
       parentKey: parentLabel,
       parentLabel,
       partLabel,
-      displayLabel: `${parentLabel}${partLabel}`,
+      displayLabel: `${parentLabel} ${partLabel}`,
       isPart: true,
     };
   }
@@ -203,11 +218,10 @@ export function parseQuestionPartLabel(
     };
   }
 
-  // Match standalone part like "(a)" or "(ii)"
-  const partOnlyMatch = clean.match(/^\(\s*([a-z]|[ivx]{1,5})\s*\)$/i);
+  // Match standalone part like "(a)" .. "(z)" or "(ii)"
+  const partOnlyMatch = clean.match(/^\(\s*([a-z]|[ivxlc]{1,6}|\d+)\s*\)$/i);
   if (partOnlyMatch) {
     const partLabel = `(${partOnlyMatch[1].toLowerCase()})`;
-    const parentLabel = `Q${fallbackIndex + 1}`;
     return {
       parentKey: partLabel,
       parentLabel: partLabel,
@@ -219,7 +233,7 @@ export function parseQuestionPartLabel(
 
   // Match "Example 1 (a)" or "MCQ 1 (b)"
   const namedPartMatch = clean.match(
-    /^([A-Za-z][A-Za-z\s]*?\s*\d+)[.:]?\s*\(\s*([a-z]|[ivx]{1,5}|\d+)\s*\)$/i,
+    /^([A-Za-z][A-Za-z\s]*?\s*\d+)[.:]?\s*\(\s*([a-z]|[ivxlc]{1,6}|\d+)\s*\)$/i,
   );
   if (namedPartMatch) {
     const parentLabel = namedPartMatch[1].trim().replace(/\s+/g, ' ');
@@ -228,7 +242,7 @@ export function parseQuestionPartLabel(
       parentKey: parentLabel.toLowerCase(),
       parentLabel,
       partLabel,
-      displayLabel: `${parentLabel}${partLabel}`,
+      displayLabel: `${parentLabel} ${partLabel}`,
       isPart: true,
     };
   }
@@ -243,7 +257,152 @@ export function parseQuestionPartLabel(
 }
 
 /**
- * Groups consecutive items belonging to the same parent question (e.g., Q1(a), Q1(b), Q1(c))
+ * Returns the normalized question/sub-part label string (e.g. "Q1 (a)", "Q1 (z)", "Q2").
+ */
+export function normalizeQuestionPartLabel(
+  rawLabel: string | undefined | null,
+  fallbackIndex = 0,
+): string {
+  return parseQuestionPartLabel(rawLabel, fallbackIndex).displayLabel;
+}
+
+const ROMAN_VALUES: Record<string, number> = {
+  i: 1,
+  v: 5,
+  x: 10,
+  l: 50,
+  c: 100,
+};
+
+function romanToNumber(token: string): number | null {
+  const s = token.toLowerCase();
+  if (!/^[ivxlc]+$/.test(s)) return null;
+  let total = 0;
+  for (let i = 0; i < s.length; i++) {
+    const cur = ROMAN_VALUES[s[i]] || 0;
+    const next = ROMAN_VALUES[s[i + 1]] || 0;
+    total += cur < next ? -cur : cur;
+  }
+  return total > 0 ? total : null;
+}
+
+function getSubPartSortRank(partLabel: string | null): { kind: number; num: number; text: string } {
+  if (!partLabel) return { kind: 0, num: 0, text: '' };
+  const token = partLabel.replace(/[()]/g, '').trim().toLowerCase();
+  if (/^\d+$/.test(token)) {
+    return { kind: 1, num: Number(token), text: token };
+  }
+  if (/^[a-z]$/.test(token)) {
+    return { kind: 2, num: token.charCodeAt(0) - 96, text: token };
+  }
+  const roman = romanToNumber(token);
+  if (roman !== null) {
+    return { kind: 3, num: roman, text: token };
+  }
+  return { kind: 4, num: 0, text: token };
+}
+
+function getParentSortNumber(parentKey: string): number | null {
+  const m = parentKey.match(/^(?:d\d+[·•])?q(\d+)$/i);
+  return m ? Number(m[1]) : null;
+}
+
+/**
+ * Orders items strictly within each exercise group so ALL sub-parts of a parent question
+ * stay together in ascending order (e.g., Q1 (a), Q1 (b), ..., Q1 (z)) before moving to Q2.
+ * Never mixes items across different exercises.
+ */
+export function sortExerciseProblemsByQuestionAndPart<T>(
+  items: ReadonlyArray<T>,
+  getExercise: (item: T) => string | undefined | null,
+  getLabel: (item: T) => string | undefined | null,
+): T[] {
+  if (items.length <= 1) return [...items];
+
+  const exOrder: string[] = [];
+  const exBuckets = new Map<string, Array<{ item: T; originalIdx: number; parsed: ParsedQuestionLabel }>>();
+
+  items.forEach((item, originalIdx) => {
+    const exKey = (getExercise(item) || '').trim().toLowerCase();
+    if (!exBuckets.has(exKey)) {
+      exOrder.push(exKey);
+      exBuckets.set(exKey, []);
+    }
+    const parsed = parseQuestionPartLabel(getLabel(item), originalIdx);
+    exBuckets.get(exKey)!.push({ item, originalIdx, parsed });
+  });
+
+  const result: T[] = [];
+
+  for (const exKey of exOrder) {
+    const bucket = exBuckets.get(exKey)!;
+    const parentFirstPos = new Map<string, number>();
+    const parentHasNumber = new Map<string, number | null>();
+
+    const parentUsesRoman = new Map<string, boolean>();
+
+    for (const entry of bucket) {
+      if (!parentFirstPos.has(entry.parsed.parentKey)) {
+        parentFirstPos.set(entry.parsed.parentKey, entry.originalIdx);
+        parentHasNumber.set(entry.parsed.parentKey, getParentSortNumber(entry.parsed.parentKey));
+      }
+      const token = (entry.parsed.partLabel || '').replace(/[()]/g, '').trim().toLowerCase();
+      if (token.length >= 2 && romanToNumber(token) !== null) {
+        parentUsesRoman.set(entry.parsed.parentKey, true);
+      }
+    }
+
+    // Group entries by parent key so e.g. Q1 (a) .. Q1 (z) always stay together before Q2
+    const hasInterleavedSameParent = bucket.some((entry, idx) => {
+      if (idx === 0) return false;
+      const prevKey = bucket[idx - 1].parsed.parentKey;
+      if (prevKey === entry.parsed.parentKey) return false;
+      return bucket.slice(0, idx - 1).some((b) => b.parsed.parentKey === entry.parsed.parentKey);
+    });
+
+    const sorted = [...bucket].sort((a, b) => {
+      const aNum = parentHasNumber.get(a.parsed.parentKey) ?? null;
+      const bNum = parentHasNumber.get(b.parsed.parentKey) ?? null;
+
+      if (a.parsed.parentKey !== b.parsed.parentKey) {
+        if (aNum !== null && bNum !== null && hasInterleavedSameParent) {
+          return aNum - bNum;
+        }
+        if (aNum !== null && bNum !== null) {
+          if (aNum !== bNum) return aNum - bNum;
+        }
+        const firstA = parentFirstPos.get(a.parsed.parentKey) ?? a.originalIdx;
+        const firstB = parentFirstPos.get(b.parsed.parentKey) ?? b.originalIdx;
+        return firstA - firstB;
+      }
+
+      if (parentUsesRoman.get(a.parsed.parentKey)) {
+        const aRoman = a.parsed.partLabel ? romanToNumber(a.parsed.partLabel.replace(/[()]/g, '')) : null;
+        const bRoman = b.parsed.partLabel ? romanToNumber(b.parsed.partLabel.replace(/[()]/g, '')) : null;
+        if (aRoman !== null && bRoman !== null) {
+          return aRoman - bRoman;
+        }
+      }
+
+      const rankA = getSubPartSortRank(a.parsed.partLabel);
+      const rankB = getSubPartSortRank(b.parsed.partLabel);
+      if (rankA.kind !== rankB.kind) {
+        return rankA.kind - rankB.kind;
+      }
+      if (rankA.num !== rankB.num) return rankA.num - rankB.num;
+      return a.originalIdx - b.originalIdx;
+    });
+
+    for (const entry of sorted) {
+      result.push(entry.item);
+    }
+  }
+
+  return result;
+}
+
+/**
+ * Groups consecutive items belonging to the same parent question (e.g., Q1 (a), Q1 (b), Q1 (c))
  * while preserving exact original order. Standalone questions remain single-entry groups.
  */
 export function groupByQuestionParent<T>(
@@ -347,10 +506,266 @@ export function hasExerciseContent(rawText: string): boolean {
 
 /**
  * Detects when uploaded or pasted text is an exercise where unrequested definitions
- * and examples should NOT be added. Returns false when no exercise is present or when
- * the user explicitly asks for definitions/examples.
+ * and examples should NOT be added. Returns false only when no exercise is present
+ * or when the user explicitly requests definitions/examples for the whole task.
  */
 export function isExerciseOnlyText(rawText: string): boolean {
   if (!hasExerciseContent(rawText)) return false;
-  return !asksForExampleOrDefinition(rawText);
+  return !explicitlyRequestsDefinitionsOrExamples(rawText);
+}
+
+/**
+ * Returns true ONLY when the user explicitly asked for definitions or examples
+ * for the request as a whole — NOT merely because a numbered question inside an
+ * uploaded/pasted exercise happens to ask "Define X".
+ */
+export function explicitlyRequestsDefinitionsOrExamples(rawText: string): boolean {
+  const text = String(rawText ?? '').trim();
+  if (!text) return false;
+  if (!hasExerciseContent(text)) {
+    return asksForExampleOrDefinition(text);
+  }
+  const lines = text
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const instructionLines = lines.filter(
+    (l) =>
+      !detectExerciseHeading(l) &&
+      !/^(?:q(?:uestion)?\.?\s*\d+|\d+\s*[.)]|\([a-zivx]{1,4}\)\s+)/i.test(l),
+  );
+  return instructionLines.some((l) => asksForExampleOrDefinition(l));
+}
+
+/**
+ * Detects textbook labels for passive/unrequested examples, definitions, notes, or theory boxes.
+ */
+export function isUnrequestedExampleOrDefLabel(label: string): boolean {
+  return /^(?:(?:solved|worked|practice|illustrative|extra|sample|additional)\s+)?(?:example|ex\.?|illustration|def\.?|definition|theorem|corollary|lemma|property|concept|rule|note|remark|tip|summary|key\s+points?|remember|try\s+these|formula)\b/i.test(
+    String(label || '').trim(),
+  );
+}
+
+/**
+ * Strictly removes passive/unrequested definitions, explanations, Urdu theory,
+ * key formulas, and worked examples from exercise solve data unless the user
+ * explicitly asked for definitions/examples (or a specific question literally asks
+ * for a definition or example).
+ */
+export function stripUnrequestedExerciseTheory<
+  T extends {
+    exercise?: string;
+    questionNumber?: string;
+    kind?: 'problem' | 'topic';
+    question?: string;
+    definition?: string;
+    definitionUr?: string;
+    explanation?: string;
+    explanationUr?: string;
+    keyFormula?: string;
+  },
+>(
+  problems: T[],
+  opts?: { forceExerciseStrict?: boolean; allowAllTheory?: boolean },
+): T[] {
+  if (!Array.isArray(problems) || problems.length === 0) return [];
+  if (opts?.allowAllTheory) return problems;
+
+  const hasExerciseItems = problems.some(
+    (p) =>
+      Boolean(String(p.exercise || '').trim()) ||
+      /^q(?:uestion)?\s*\d/i.test(String(p.questionNumber || '').trim()),
+  );
+  if (!opts?.forceExerciseStrict && !hasExerciseItems) {
+    return problems;
+  }
+
+  const filtered = problems.filter((p) => {
+    const qText = String(p.question || '');
+    const qLabel = String(p.questionNumber || '').trim();
+    if (asksForExampleOrDefinition(qText)) return true;
+    if (isUnrequestedExampleOrDefLabel(qLabel)) return false;
+    // Keep numbered exercise questions (e.g. Q1, Q1 (a)) even if the model mistakenly tagged kind: 'topic' —
+    // their extra definition/explanation/keyFormula fields will be stripped right below.
+    if (/^q(?:uestion)?\.?\s*\d/i.test(qLabel)) return true;
+    if (p.kind === 'topic') return false;
+    return true;
+  });
+
+  const target = filtered.length > 0 ? filtered : problems;
+  return target.map((p) => {
+    if (asksForExampleOrDefinition(String(p.question || ''))) {
+      return p;
+    }
+    const cleaned = { ...p, kind: 'problem' as const };
+    delete cleaned.definition;
+    delete cleaned.definitionUr;
+    delete cleaned.explanation;
+    delete cleaned.explanationUr;
+    delete cleaned.keyFormula;
+    return cleaned;
+  });
+}
+
+/**
+ * Returns true for non-question textbook clutter that OCR/PDF extraction often emits
+ * on separate lines: page numbers, running headers/footers, copyright lines, marks/time
+ * metadata, chapter banners, answer-key headings, or bare instruction headings.
+ */
+export function isNonQuestionNoiseLine(rawLine: string): boolean {
+  const line = String(rawLine ?? '').trim().replace(/\s+/g, ' ');
+  if (!line) return true;
+  // Bare page numbers or "Page 12" / "p. 12" / "- 12 -" / "Page 2 of 4"
+  if (/^(?:[-–—•*·]\s*)?\d{1,4}(?:\s*[-–—•*·])?$/.test(line)) return true;
+  if (/^(?:page|pg\.?|p\.?)\s*\d+(?:\s*(?:of|\/)\s*\d+)?$/i.test(line)) return true;
+  // Pure punctuation / divider lines
+  if (/^[\s\-–—_=*~•·.|:;/\\()[\]{}]+$/.test(line)) return true;
+  // Copyright / publisher footers / metadata rows
+  if (/^(?:©|\(c\)|copyright\b|all rights reserved\b|printed\s+(?:in|at|by)\b|isbn\b|oxford\b|cambridge\b|punjab\s+textbook\b|sindh\s+textbook\b|national\s+book\s+foundation\b)/i.test(line)) {
+    return true;
+  }
+  if (/^(?:name|date|roll\s*no\.?|class|section|subject|time(?:\s+allowed)?|max\.?\s*marks|total\s+marks|marks|teacher'?s?\s+sign(?:ature)?|student'?s?\s+name)\s*[:_]/i.test(line)) {
+    return true;
+  }
+  // Bare chapter/unit/answer/hint headers (without an actual question body)
+  if (/^(?:chapter|unit|lesson|module|topic)\s*\d*(?:\.\d+)?(?:\s*[:\-–—]\s*[^=?+×÷*/^√]{0,60})?$/i.test(line)) {
+    return true;
+  }
+  if (/^(?:answers?|answer\s+key|solutions?|hints?|instructions?|directions?|general\s+instructions?|level\s+\d+|basic\s+level|intermediate\s+level|advanced\s+level|challenge|mental\s+math(?:s)?|self[\s-]check|warm[\s-]up|quick\s+check)\s*[:\-–—]?$/i.test(line)) {
+    return true;
+  }
+  // Bare unnumbered instruction headings (ending in ":" or referencing "following"/"below")
+  // Never drop real word-problem sentences like "Find the smaller integer."
+  if (
+    !/\d/.test(line) &&
+    !/[=+×÷*/^√<>≤≥]/.test(line) &&
+    /^(?:please\s+)?(?:solve|answer|find|evaluate|simplify|calculate|compute|factor(?:ize|ise)?|expand|express|convert|write|state|show|prove|verify|determine|complete|match|fill\s+in|choose|select|tick|circle|underline|identify|classify|list|give|work\s+out|use\s+the|read\s+the|refer\s+to|study\s+the|look\s+at)\b/i.test(
+      line,
+    ) &&
+    (/:\s*$/.test(line) && line.length <= 100 ||
+      (/\b(?:following|below|these\s+questions|given\s+below|each\s+of\s+the\s+following)\b/i.test(
+        line,
+      ) &&
+        line.length <= 100 &&
+        /[:.]$/.test(line)))
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Returns true when a numbered parent row (e.g. "Q3") holds only an introductory
+ * instruction like "Simplify the following:" while actual sub-parts Q3 (a), Q3 (b) exist.
+ */
+export function isParentInstructionOnlyText(rawQuestion: string): boolean {
+  const text = String(rawQuestion ?? '').trim().replace(/\s+/g, ' ');
+  if (!text) return true;
+  if (/[=+×÷*/^√<>≤≥]/.test(text) || /\d/.test(text)) return false;
+  if (/:\s*$/.test(text) && text.length <= 120) return true;
+  return /^(?:solve|answer|find|evaluate|simplify|calculate|compute|factor(?:ize|ise)?|expand|express|convert|write|state|draw|classify|determine|work\s+out|do|attempt|reduce|change|round)\b.{0,80}\b(?:following|below|each|these|given)\b\.?$/i.test(
+    text,
+  );
+}
+
+/**
+ * Removes duplicate questions (e.g. from overlapping multi-page scans), drops bare
+ * noise/heading rows, and removes instruction-only parent rows when their sub-parts
+ * (e.g. Q3 (a), Q3 (b)) are already present.
+ */
+export function deduplicateExerciseProblems<
+  T extends {
+    exercise?: string;
+    questionNumber?: string;
+    question?: string;
+    answer?: string;
+    steps?: unknown[];
+  },
+>(problems: T[]): T[] {
+  if (!Array.isArray(problems) || problems.length <= 1) return problems ? [...problems] : [];
+
+  // 1. Collect parent keys that have at least one real sub-part in the same exercise
+  const parentsWithParts = new Set<string>();
+  for (let i = 0; i < problems.length; i++) {
+    const p = problems[i];
+    const exKey = String(p.exercise || '').trim().toLowerCase();
+    const parsed = parseQuestionPartLabel(p.questionNumber, i);
+    if (parsed.isPart && parsed.partLabel && parsed.parentKey !== parsed.partLabel) {
+      parentsWithParts.add(`${exKey}||${parsed.parentKey}`);
+    }
+  }
+
+  // 2. Drop noise rows and instruction-only parent rows that already have sub-parts
+  const cleaned: Array<{ item: T; exKey: string; displayLabel: string; normQ: string; hasSolution: boolean }> = [];
+  for (let i = 0; i < problems.length; i++) {
+    const p = problems[i];
+    const qRaw = String(p.question || '').trim();
+    const exKey = String(p.exercise || '').trim().toLowerCase();
+    const parsed = parseQuestionPartLabel(p.questionNumber, i);
+    const hasSolution = Boolean(
+      String(p.answer || '').trim() && Array.isArray(p.steps) && p.steps.length > 0,
+    );
+
+    if (!hasSolution && (!qRaw || isNonQuestionNoiseLine(qRaw) || Boolean(detectExerciseHeading(qRaw)))) {
+      continue;
+    }
+
+    if (
+      !parsed.isPart &&
+      parentsWithParts.has(`${exKey}||${parsed.parentKey}`) &&
+      (!hasSolution || isParentInstructionOnlyText(qRaw)) &&
+      isParentInstructionOnlyText(qRaw)
+    ) {
+      continue;
+    }
+
+    const normQ = qRaw.toLowerCase().replace(/\s+/g, ' ').replace(/[.,;:]+$/, '');
+    cleaned.push({
+      item: p,
+      exKey,
+      displayLabel: parsed.displayLabel.toLowerCase(),
+      normQ,
+      hasSolution,
+    });
+  }
+
+  if (cleaned.length === 0) return [...problems];
+
+  // 3. Deduplicate exact duplicate entries within the same exercise
+  const seenByLabelAndText = new Map<string, number>();
+  const seenByText = new Map<string, number>();
+  const deduped: typeof cleaned = [];
+
+  for (const entry of cleaned) {
+    const exactKey = `${entry.exKey}||${entry.displayLabel}||${entry.normQ}`;
+    const existingExactIdx = seenByLabelAndText.get(exactKey);
+    if (existingExactIdx !== undefined) {
+      if (entry.hasSolution && !deduped[existingExactIdx].hasSolution) {
+        deduped[existingExactIdx] = entry;
+      }
+      continue;
+    }
+
+    // Also drop duplicate identical question text inside the same exercise when one is already solved or shares the same label
+    if (entry.normQ.length >= 4) {
+      const textKey = `${entry.exKey}||${entry.normQ}`;
+      const existingTextIdx = seenByText.get(textKey);
+      if (existingTextIdx !== undefined) {
+        const prev = deduped[existingTextIdx];
+        if (prev.displayLabel === entry.displayLabel || !entry.displayLabel) {
+          if (entry.hasSolution && !prev.hasSolution) {
+            deduped[existingTextIdx] = entry;
+          }
+          continue;
+        }
+      } else {
+        seenByText.set(textKey, deduped.length);
+      }
+    }
+
+    seenByLabelAndText.set(exactKey, deduped.length);
+    deduped.push(entry);
+  }
+
+  return deduped.map((e) => e.item);
 }

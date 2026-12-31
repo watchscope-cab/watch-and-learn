@@ -7,6 +7,8 @@ import {
   detectExerciseHeading,
   hasExerciseContent,
   isPassiveTheoryOrExampleLine,
+  normalizeQuestionPartLabel,
+  sortExerciseProblemsByQuestionAndPart,
 } from './exerciseHelpers.ts';
 
 function gcd(a: number, b: number): number {
@@ -888,7 +890,8 @@ function extractQuestionPrefix(rawLine: string): {
       if (!cleanedLabel.includes('(')) {
         cleanedLabel = cleanedLabel.replace(/\)+$/, '');
       }
-      questionNumber = /^\d/.test(cleanedLabel) ? `Q${cleanedLabel}` : cleanedLabel.trim();
+      const rawLabel = /^\d/.test(cleanedLabel) ? `Q${cleanedLabel}` : cleanedLabel.trim();
+      questionNumber = normalizeQuestionPartLabel(rawLabel);
       body = candidate;
     }
   } else if (/^challenge[!:\s]/i.test(trimmed)) {
@@ -1025,14 +1028,16 @@ export function solveMathLocally(query: string): MathSolution[] | null {
               ...res,
               kind: 'problem' as const,
               definition: undefined,
+              definitionUr: undefined,
               explanation: undefined,
+              explanationUr: undefined,
               keyFormula: undefined,
             }
           : res;
       solved.push({
         ...sanitizedRes,
         ...(activeExercise ? { exercise: activeExercise } : {}),
-        questionNumber: `${activeParent}(${sub.subLabel})`,
+        questionNumber: `${activeParent} (${sub.subLabel})`,
       });
       continue;
     }
@@ -1050,7 +1055,9 @@ export function solveMathLocally(query: string): MathSolution[] | null {
             ...res,
             kind: 'problem' as const,
             definition: undefined,
+            definitionUr: undefined,
             explanation: undefined,
+            explanationUr: undefined,
             keyFormula: undefined,
           }
         : res;
@@ -1072,5 +1079,13 @@ export function solveMathLocally(query: string): MathSolution[] | null {
     plainIndex++;
   }
 
-  return solved.length > 0 ? solved : null;
+  if (solved.length === 0) return null;
+  if (exerciseOnlyMode) {
+    return sortExerciseProblemsByQuestionAndPart(
+      solved,
+      (p) => p.exercise,
+      (p) => p.questionNumber,
+    );
+  }
+  return solved;
 }

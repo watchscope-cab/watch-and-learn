@@ -7,8 +7,16 @@ import type {
   ReaderQuestion,
   ReaderQuestionPart,
 } from '../types/bookReader.ts';
-import type { SolutionStep } from '../types/math.ts';
+import type { MathSolution, SolutionStep } from '../types/math.ts';
 import { formatBookStyleWriting } from './bookStyleFormat.ts';
+import {
+  asksForExampleOrDefinition,
+  detectExerciseHeading,
+  explicitlyRequestsDefinitionsOrExamples,
+  hasExerciseContent,
+  isPassiveTheoryOrExampleLine,
+  isUnrequestedExampleOrDefLabel,
+} from './exerciseHelpers.ts';
 
 // Synchronized verbatim with firebase-blueprint.json & firestore.rules
 export const MY_DOC_MAX_DOCS = 30;
@@ -318,4 +326,152 @@ export function buildMyDocumentPayloads(
   };
 
   return { meta, chapters };
+}
+
+export interface AutoSavePreviousWorkInput {
+  previousLabel?: string | null;
+  previousQuery?: string | null;
+  previousProblems?: ReadonlyArray<MathSolution> | null;
+  classLevel?: number;
+  now?: Date;
+}
+
+/**
+ * Builds a properly formatted My Documents record from the user's previous
+ * active input text and/or solved board problems so it can be auto-saved
+ * before a new file upload replaces the workspace.
+ * Returns null when there is no meaningful previous work to save.
+ * When the previous work is an exercise, passive definitions and examples are omitted.
+ */
+export function buildAutoSavedMyDocumentFromWork(
+  input: AutoSavePreviousWorkInput,
+): ExtractedReaderBook | null {
+  const now = input.now ?? new Date();
+  const stampMs = now.getTime();
+  const rawQuery = String(input.previousQuery ?? '').trim();
+  const rawProblems = Array.isArray(input.previousProblems)
+    ? input.previousProblems.filter((p) => Boolean(p && (p.question?.trim() || p.answer?.trim())))
+    : [];
+
+  if (rawProblems.length === 0 && rawQuery.length === 0) {
+    return null;
+  }
+
+  const classLevel = clampInt(input.classLevel ?? 0, 0, 12);
+  const rawLabel = String(input.previousLabel ?? '').trim();
+  const queryAskedTheory = rawQuery ? explicitlyRequestsDefinitionsOrExamples(rawQuery) : false;
+  const queryHasExercise = rawQuery ? hasExerciseContent(rawQuery) : false;
+
+  const exerciseBuckets: Array<{ title: string; questions: ReaderQuestion[] }> = [];
+  const pushQuestion = (exTitle: string, q: ReaderQuestion) => {
+    const cleanTitle = exTitle.trim() || 'Saved Exercise';
+    const existing = exerciseBuckets.find((b) => b.title === cleanTitle);
+    if (existing) {
+      if (existing.questions.length < MY_DOC_MAX_QUESTIONS_PER_EXERCISE) {
+        existing.questions.push(q);
+      }
+    } else if (exerciseBuckets.length < MY_DOC_MAX_EXERCISES_PER_CHAPTER) {
+      exerciseBuckets.push({ title: cleanTitle, questions: [q] });
+    }
+  };
+
+  if (rawProblems.length > 0) {
+    const hasExerciseProblems = rawProblems.some(
+      (p) => Boolean(p.exercise?.trim()) || /^q(?:uestion)?\s*\d/i.test(p.questionNumber || ''),
+    );
+    rawProblems.forEach((p, idx) => {
+      // Skip passive unrequested theory/example cards when archiving an exercise
+      if (
+        hasExerciseProblems &&
+        !queryAskedTheory &&
+        !asksForExampleOrDefinition(p.question || '') &&
+        (p.kind === 'topic' || isUnrequestedExampleOrDefLabel(p.questionNumber || ''))
+      ) {
+        return;
+      }
+      const exTitle = p.exercise?.trim() || (rawLabel || 'Saved Questions');
+      pushQuestion(exTitle, {
+        id: sanitizeFirestoreDocId(`auto_${stampMs}_q${idx + 1}`, 'q'),
+        number: (p.questionNumber || `Q${idx + 1}`).trim(),
+        type: 'exercise',
+        statement: (p.question || '').trim(),
+        parts: [],
+        ...(Array.isArray(p.steps) && p.steps.length > 0 ? { steps: p.steps } : {}),
+        ...(p.answer?.trim() ? { answer: p.answer.trim() } : {}),
+      });
+    });
+  } else if (rawQuery) {
+    const lines = rawQuery
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l && !/^---\s+.+?\s+---$/.test(l));
+    let activeEx = rawLabel || 'Saved Input';
+    let qIdx = 0;
+    for (const line of lines) {
+      const heading = detectExerciseHeading(line);
+      if (heading) {
+        activeEx = heading;
+        continue;
+      }
+      if (queryHasExercise && !queryAskedTheory && isPassiveTheoryOrExampleLine(line)) {
+        continue;
+      }
+      qIdx += 1;
+      const numMatch = line.match(/^(?:q(?:uestion)?\.?\s*\d+(?:\s*\([a-zivx]+\))?|\d+[.)])/i);
+      const qLabel = numMatch
+        ? numMatch[0].replace(/[.:)\s]+$/, '')
+        : `Q${qIdx}`;
+      const qBody = numMatch
+        ? line.slice(numMatch[0].length).replace(/^[:.\-\s]+/, '').trim() || line
+        : line;
+      pushQuestion(activeEx, {
+        id: sanitizeFirestoreDocId(`auto_${stampMs}_q${qIdx}`, 'q'),
+        number: /^q/i.test(qLabel) ? qLabel : `Q${qLabel}`,
+        type: 'exercise',
+        statement: qBody,
+        parts: [],
+      });
+    }
+  }
+
+  if (exerciseBuckets.length === 0) {
+    return null;
+  }
+
+  const exercises: ReaderExercise[] = exerciseBuckets.map((bucket, idx) => ({
+    id: sanitizeFirestoreDocId(`auto_${stampMs}_ex${idx + 1}`, 'ex'),
+    title: bucket.title,
+    number: String(idx + 1),
+    questions: bucket.questions,
+  }));
+
+  const firstExerciseTitle = exerciseBuckets[0]?.title || '';
+  const fallbackTitle = `Saved Work · ${now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+  const bookName = rawLabel || firstExerciseTitle || fallbackTitle;
+  const sourceLabel = rawLabel || firstExerciseTitle || 'Previous Input';
+
+  const doc: ExtractedReaderBook = {
+    id: sanitizeFirestoreDocId(`auto_${stampMs}_${Math.random().toString(36).slice(2, 7)}`, 'auto'),
+    bookName,
+    subject: 'Mathematics',
+    classLevel,
+    curriculum: 'Auto-saved before new upload',
+    pageCount: 1,
+    sourceFiles: [sourceLabel],
+    usedAi: false,
+    usedOcr: false,
+    extractedAt: now.toISOString(),
+    warnings: [],
+    chapters: [
+      {
+        id: sanitizeFirestoreDocId(`auto_${stampMs}_ch1`, 'ch'),
+        chapterNumber: '1',
+        title: bookName,
+        examples: [],
+        exercises,
+      },
+    ],
+  };
+
+  return formatExtractedBookAsBookish(doc);
 }

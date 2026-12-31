@@ -91,11 +91,18 @@ test('looksLikeTheoryLine and parseTheoryLineLocally extract definitions, formul
     'Example: 2, 3, 5, 7, 11',
     '1. Solve 2x + 5 = 17',
   ].join('\n'));
-  assert.ok(mixed && mixed.length === 2);
-  assert.equal(mixed[0].kind, 'topic');
+  assert.ok(mixed && mixed.length === 1);
+  assert.equal(mixed[0].kind, 'problem');
   assert.equal(mixed[0].exercise, 'Exercise 1.1');
-  assert.match(mixed[0].question, /2, 3, 5, 7, 11/);
-  assert.equal(mixed[1].exercise, 'Exercise 1.1');
-  assert.equal(mixed[1].questionNumber, 'Q1');
-  assert.equal(mixed[1].answer, 'x = 6');
+  assert.equal(mixed[0].questionNumber, 'Q1');
+  assert.equal(mixed[0].answer, 'x = 6');
+  assert.equal(mixed[0].definition, undefined);
+  assert.equal(mixed[0].explanation, undefined);
+
+  const standaloneTheory = solveMathLocally(
+    'Definition: A prime number is a number greater than 1 divisible only by 1 and itself.\nExample: 2, 3, 5, 7, 11',
+  );
+  assert.ok(standaloneTheory && standaloneTheory.length === 1);
+  assert.equal(standaloneTheory[0].kind, 'topic');
+  assert.match(standaloneTheory[0].question, /2, 3, 5, 7, 11/);
 });

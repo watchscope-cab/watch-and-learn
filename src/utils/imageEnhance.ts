@@ -96,11 +96,19 @@ export function stretchImageContrastRgba(
   if (span < 12) return false;
 
   const scale = 255 / span;
+  const medianLow = low > 45;
+  const isVeryDim = high < 185;
   for (let i = 0; i < data.length; i += 4) {
-    // Gently push slightly grey backgrounds toward clean white while preserving faint ink
-    const r = (data[i] - low) * scale;
-    const g = (data[i + 1] - low) * scale;
-    const b = (data[i + 2] - low) * scale;
+    // Gently push slightly grey/yellowed backgrounds toward clean white while preserving faint ink
+    let r = (data[i] - low) * scale;
+    let g = (data[i + 1] - low) * scale;
+    let b = (data[i + 2] - low) * scale;
+    if (isVeryDim || medianLow) {
+      // Mild gamma brightening lifts shadowed paper without washing out thin pencil strokes
+      r = r > 0 ? Math.pow(Math.min(255, r) / 255, 0.92) * 255 : 0;
+      g = g > 0 ? Math.pow(Math.min(255, g) / 255, 0.92) * 255 : 0;
+      b = b > 0 ? Math.pow(Math.min(255, b) / 255, 0.92) * 255 : 0;
+    }
     data[i] = r < 0 ? 0 : r > 255 ? 255 : Math.round(r);
     data[i + 1] = g < 0 ? 0 : g > 255 ? 255 : Math.round(g);
     data[i + 2] = b < 0 ? 0 : b > 255 ? 255 : Math.round(b);
@@ -219,11 +227,11 @@ export async function prepareImageAttachment(
 
     let scale = 1;
     let wasUpscaled = false;
-    if (maxDim < 1400) {
-      scale = Math.min(2.2, 1600 / maxDim);
+    if (maxDim < 1800) {
+      scale = Math.min(2.5, 1900 / maxDim);
       wasUpscaled = scale > 1.05;
-    } else if (maxDim > 2200) {
-      scale = 2200 / maxDim;
+    } else if (maxDim > 2400) {
+      scale = 2400 / maxDim;
     }
 
     const targetW = Math.max(1, Math.round(srcW * scale));
@@ -246,16 +254,17 @@ export async function prepareImageAttachment(
     let enhanced = false;
     if (autoEnhance) {
       const imageData = ctx.getImageData(0, 0, targetW, targetH);
-      const stretched = stretchImageContrastRgba(imageData.data);
+      const stretched = stretchImageContrastRgba(imageData.data, 0.015, 0.985);
+      // Sharpen softly on low-contrast or upscaled scans so tiny exponents, signs & fractions stay crisp
       if (stretched || wasUpscaled) {
-        sharpenImageRgba(imageData.data, targetW, targetH, wasUpscaled ? 0.55 : 0.4);
+        sharpenImageRgba(imageData.data, targetW, targetH, wasUpscaled ? 0.65 : 0.45);
         ctx.putImageData(imageData, 0, 0);
         enhanced = true;
       }
     }
 
     const mimeType = 'image/jpeg';
-    const dataUrl = canvas.toDataURL(mimeType, 0.92);
+    const dataUrl = canvas.toDataURL(mimeType, 0.95);
     const base64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
 
     const tags: string[] = [];

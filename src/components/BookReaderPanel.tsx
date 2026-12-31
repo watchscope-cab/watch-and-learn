@@ -39,6 +39,7 @@ import {
   getReaderBookStats,
   readerExampleToBoardSolution,
 } from '../utils/bookReaderHelpers';
+import { explicitlyRequestsDefinitionsOrExamples } from '../utils/exerciseHelpers';
 import {
   downloadExtractedBookText,
   exportExtractedBookToPdf,
@@ -185,6 +186,10 @@ export function BookReaderPanel({
 
   const addFilesToQueue = (list: FileList | null) => {
     if (!list || list.length === 0) return;
+    // Auto-save the previous active document into My Documents before replacing with the new upload
+    if (activeBook) {
+      onSaveBook(activeBook);
+    }
     // Cancel any previous in-flight extraction and auto-remove previous upload file & view
     extractRunIdRef.current += 1;
     const incoming = Array.from(list);
@@ -276,11 +281,28 @@ export function BookReaderPanel({
         );
         return;
       }
-      onSaveBook(result);
+      const userAskedTheory =
+        hasPaste &&
+        filesSnapshot.length === 0 &&
+        explicitlyRequestsDefinitionsOrExamples(pastedText);
+      const hasAnyExercise = result.chapters.some((ch) =>
+        ch.exercises.some((ex) => ex.questions.length > 0),
+      );
+      const cleanedResult =
+        hasAnyExercise && !userAskedTheory
+          ? {
+              ...result,
+              chapters: result.chapters.map((ch) => ({
+                ...ch,
+                examples: [],
+              })),
+            }
+          : result;
+      onSaveBook(cleanedResult);
       setUploadClearedView(false);
-      setActiveBookId(result.id);
-      setOpenChapterIds(new Set(result.chapters.slice(0, 2).map((ch) => ch.id)));
-      setSelectedNavChapterId(result.chapters[0]?.id ?? null);
+      setActiveBookId(cleanedResult.id);
+      setOpenChapterIds(new Set(cleanedResult.chapters.slice(0, 2).map((ch) => ch.id)));
+      setSelectedNavChapterId(cleanedResult.chapters[0]?.id ?? null);
       setSelectedNavSection(null);
       setQueuedFiles([]);
       setPageFrom('');
@@ -412,14 +434,15 @@ export function BookReaderPanel({
 
   const openChapterAllOnBoard = (ch: ReaderChapter) => {
     if (!activeBook) return;
-    const items: MathSolution[] = [
-      ...ch.examples.map((eg) => readerExampleToBoardSolution(eg, ch, activeBook.classLevel)),
-      ...ch.exercises.flatMap((ex) =>
-        ex.questions.flatMap((q) =>
-          expandReaderQuestionToBoardSolutions(q, ch, ex.title, activeBook.classLevel),
-        ),
+    const exerciseItems: MathSolution[] = ch.exercises.flatMap((ex) =>
+      ex.questions.flatMap((q) =>
+        expandReaderQuestionToBoardSolutions(q, ch, ex.title, activeBook.classLevel),
       ),
-    ];
+    );
+    const items: MathSolution[] =
+      exerciseItems.length > 0
+        ? exerciseItems
+        : ch.examples.map((eg) => readerExampleToBoardSolution(eg, ch, activeBook.classLevel));
     if (items.length === 0) return;
     onOpenOnBoard(items, `Chapter ${ch.chapterNumber}: ${ch.title}`, true);
   };

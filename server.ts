@@ -71,15 +71,176 @@ function hasExerciseContent(rawText: string): boolean {
   return hasExerciseHeading || (hasQuestionLines && lines.length >= 2);
 }
 
+function explicitlyRequestsDefinitionsOrExamples(rawText: string): boolean {
+  const text = String(rawText || '').trim();
+  if (!text) return false;
+  if (!hasExerciseContent(text)) {
+    return asksForExampleOrDefinition(text);
+  }
+  const lines = text
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const instructionLines = lines.filter(
+    (l) =>
+      !/^(?:(?:chapter|unit)\s+(?:no\.?\s*)?\d+(?:\.\d+)?\s*[-:·,]?\s*)?(?:exercise|ex\.?|practice\s+set|practice\s+exercise|review\s+exercise|revision\s+exercise|miscellaneous\s+exercise|chapter\s+test|worksheet|try\s+these|try\s+this)\b/i.test(
+        l,
+      ) && !/^(?:q(?:uestion)?\.?\s*\d+|\d+\s*[.)]|\([a-zivx]{1,4}\)\s+)/i.test(l),
+  );
+  return instructionLines.some((l) => asksForExampleOrDefinition(l));
+}
+
 function detectExerciseOnlyText(rawText: string): boolean {
   if (!hasExerciseContent(rawText)) return false;
-  return !asksForExampleOrDefinition(rawText);
+  return !explicitlyRequestsDefinitionsOrExamples(rawText);
 }
 
 function isUnrequestedExampleOrDefLabel(label: string): boolean {
-  return /^(?:(?:solved|worked|practice|illustrative)\s+)?(?:example|ex\.?|def\.?|definition|theorem|property|concept|note|summary)\b/i.test(
+  return /^(?:(?:solved|worked|practice|illustrative|extra|sample|additional)\s+)?(?:example|ex\.?|illustration|def\.?|definition|theorem|corollary|lemma|property|concept|rule|note|remark|tip|summary|key\s+points?|remember|try\s+these|formula)\b/i.test(
     String(label || '').trim(),
   );
+}
+
+const SERVER_ROMAN_MAP: Record<string, number> = { i: 1, v: 5, x: 10, l: 50, c: 100 };
+
+function serverRomanToNumber(token: string): number | null {
+  const s = token.toLowerCase();
+  if (!/^[ivxlc]+$/.test(s)) return null;
+  let total = 0;
+  for (let i = 0; i < s.length; i++) {
+    const cur = SERVER_ROMAN_MAP[s[i]] || 0;
+    const next = SERVER_ROMAN_MAP[s[i + 1]] || 0;
+    total += cur < next ? -cur : cur;
+  }
+  return total > 0 ? total : null;
+}
+
+function parseQuestionPartServer(rawLabel: string | undefined | null, fallbackIndex = 0): {
+  parentKey: string;
+  parentLabel: string;
+  partLabel: string | null;
+  displayLabel: string;
+} {
+  const clean = String(rawLabel ?? '').trim().replace(/\s+/g, ' ');
+  if (!clean) {
+    const label = `Q${fallbackIndex + 1}`;
+    return { parentKey: label, parentLabel: label, partLabel: null, displayLabel: label };
+  }
+  const docPrefixMatch = clean.match(/^(D\d+\s*[·•]\s*)(.+)$/i);
+  if (docPrefixMatch) {
+    const docPrefix = docPrefixMatch[1].replace(/\s+/g, '');
+    const inner = parseQuestionPartServer(docPrefixMatch[2], fallbackIndex);
+    return {
+      parentKey: `${docPrefix.toLowerCase()}${inner.parentKey}`,
+      parentLabel: `${docPrefix}${inner.parentLabel}`,
+      partLabel: inner.partLabel,
+      displayLabel: `${docPrefix}${inner.displayLabel}`,
+    };
+  }
+  const qPartMatch = clean.match(
+    /^(?:Q(?:uestion)?\.?\s*)?(\d+)[.:]?\s*(?:\(\s*([a-z]|[ivxlc]{1,6}|\d+)\s*\)|([a-z])\s*)$/i,
+  );
+  if (qPartMatch) {
+    const parentLabel = `Q${qPartMatch[1]}`;
+    const partLabel = `(${(qPartMatch[2] || qPartMatch[3] || '').toLowerCase()})`;
+    return { parentKey: parentLabel, parentLabel, partLabel, displayLabel: `${parentLabel} ${partLabel}` };
+  }
+  const qOnlyMatch = clean.match(/^(?:Q(?:uestion)?\.?\s*)(\d+)[.:]?$/i);
+  if (qOnlyMatch) {
+    const parentLabel = `Q${qOnlyMatch[1]}`;
+    return { parentKey: parentLabel, parentLabel, partLabel: null, displayLabel: parentLabel };
+  }
+  const partOnlyMatch = clean.match(/^\(\s*([a-z]|[ivxlc]{1,6}|\d+)\s*\)$/i);
+  if (partOnlyMatch) {
+    const partLabel = `(${partOnlyMatch[1].toLowerCase()})`;
+    return { parentKey: partLabel, parentLabel: partLabel, partLabel, displayLabel: partLabel };
+  }
+  const namedPartMatch = clean.match(
+    /^([A-Za-z][A-Za-z\s]*?\s*\d+)[.:]?\s*\(\s*([a-z]|[ivxlc]{1,6}|\d+)\s*\)$/i,
+  );
+  if (namedPartMatch) {
+    const parentLabel = namedPartMatch[1].trim().replace(/\s+/g, ' ');
+    const partLabel = `(${namedPartMatch[2].toLowerCase()})`;
+    return {
+      parentKey: parentLabel.toLowerCase(),
+      parentLabel,
+      partLabel,
+      displayLabel: `${parentLabel} ${partLabel}`,
+    };
+  }
+  return { parentKey: clean.toLowerCase(), parentLabel: clean, partLabel: null, displayLabel: clean };
+}
+
+function orderProblemsByQuestionAndPartServer<
+  T extends { exercise?: string; questionNumber?: string },
+>(items: T[]): T[] {
+  if (items.length <= 1) return items;
+  const exOrder: string[] = [];
+  const exBuckets = new Map<
+    string,
+    Array<{ item: T; originalIdx: number; parsed: ReturnType<typeof parseQuestionPartServer> }>
+  >();
+  items.forEach((item, originalIdx) => {
+    const exKey = (item.exercise || '').trim().toLowerCase();
+    if (!exBuckets.has(exKey)) {
+      exOrder.push(exKey);
+      exBuckets.set(exKey, []);
+    }
+    exBuckets.get(exKey)!.push({
+      item,
+      originalIdx,
+      parsed: parseQuestionPartServer(item.questionNumber, originalIdx),
+    });
+  });
+
+  const getRank = (partLabel: string | null) => {
+    if (!partLabel) return { kind: 0, num: 0 };
+    const t = partLabel.replace(/[()]/g, '').trim().toLowerCase();
+    if (/^\d+$/.test(t)) return { kind: 1, num: Number(t) };
+    if (/^[a-z]$/.test(t)) return { kind: 2, num: t.charCodeAt(0) - 96 };
+    const r = serverRomanToNumber(t);
+    if (r !== null) return { kind: 3, num: r };
+    return { kind: 4, num: 0 };
+  };
+
+  const out: T[] = [];
+  for (const exKey of exOrder) {
+    const bucket = exBuckets.get(exKey)!;
+    const firstPos = new Map<string, number>();
+    const parentNum = new Map<string, number | null>();
+    const parentRoman = new Map<string, boolean>();
+    for (const entry of bucket) {
+      if (!firstPos.has(entry.parsed.parentKey)) {
+        firstPos.set(entry.parsed.parentKey, entry.originalIdx);
+        const nm = entry.parsed.parentKey.match(/^(?:d\d+[·•])?q(\d+)$/i);
+        parentNum.set(entry.parsed.parentKey, nm ? Number(nm[1]) : null);
+      }
+      const tok = (entry.parsed.partLabel || '').replace(/[()]/g, '').trim().toLowerCase();
+      if (tok.length >= 2 && serverRomanToNumber(tok) !== null) {
+        parentRoman.set(entry.parsed.parentKey, true);
+      }
+    }
+    const sorted = [...bucket].sort((a, b) => {
+      if (a.parsed.parentKey !== b.parsed.parentKey) {
+        const an = parentNum.get(a.parsed.parentKey) ?? null;
+        const bn = parentNum.get(b.parsed.parentKey) ?? null;
+        if (an !== null && bn !== null && an !== bn) return an - bn;
+        return (firstPos.get(a.parsed.parentKey) ?? a.originalIdx) - (firstPos.get(b.parsed.parentKey) ?? b.originalIdx);
+      }
+      if (parentRoman.get(a.parsed.parentKey)) {
+        const ar = a.parsed.partLabel ? serverRomanToNumber(a.parsed.partLabel.replace(/[()]/g, '')) : null;
+        const br = b.parsed.partLabel ? serverRomanToNumber(b.parsed.partLabel.replace(/[()]/g, '')) : null;
+        if (ar !== null && br !== null) return ar - br;
+      }
+      const ra = getRank(a.parsed.partLabel);
+      const rb = getRank(b.parsed.partLabel);
+      if (ra.kind !== rb.kind) return ra.kind - rb.kind;
+      if (ra.num !== rb.num) return ra.num - rb.num;
+      return a.originalIdx - b.originalIdx;
+    });
+    for (const entry of sorted) out.push(entry.item);
+  }
+  return out;
 }
 
 dotenv.config();
@@ -189,7 +350,7 @@ const SOLUTION_SCHEMA = {
           questionNumber: {
             type: 'string',
             description:
-              'Exact question and sub-part label, e.g. "Q1", "Q1(a)", "Q1(b)", "Q2", "Q3(i)".',
+              'Exact question and sub-part label with space before parentheses, e.g. "Q1", "Q1 (a)", "Q1 (b)", ..., "Q1 (z)", "Q2", "Q3 (i)".',
           },
           kind: {
             type: 'string',
@@ -198,11 +359,19 @@ const SOLUTION_SCHEMA = {
           topic: { type: 'string' },
           definition: {
             type: 'string',
-            description: 'Short, very simple 1-2 sentence meaning in easy everyday words when kind is "topic". Empty string for normal problems.',
+            description: 'Short, very simple 1-2 sentence meaning in easy everyday English words when kind is "topic". Empty string for normal problems.',
+          },
+          definitionUr: {
+            type: 'string',
+            description: 'Short, very simple 1-2 sentence meaning in natural everyday Urdu script (اردو) when kind is "topic". Empty string for normal/exercise problems.',
           },
           explanation: {
             type: 'string',
-            description: 'Very easy explanation using simple everyday words and short sentences (like explaining to a beginner) when kind is "topic". Empty string for normal problems.',
+            description: 'Very easy English explanation using simple everyday words and short sentences (like explaining to a beginner) when kind is "topic". Empty string for normal problems.',
+          },
+          explanationUr: {
+            type: 'string',
+            description: 'Very easy Urdu script (اردو) explanation using simple everyday words and short sentences (like explaining to a student in Pakistan/India) when kind is "topic". Empty string for normal/exercise problems.',
           },
           keyFormula: {
             type: 'string',
@@ -431,7 +600,9 @@ function sanitizeSolvedProblems(
       };
     });
     const definition = cleanBoardText(p.definition);
+    const definitionUr = cleanBoardText(p.definitionUr);
     const explanation = cleanBoardText(p.explanation);
+    const explanationUr = cleanBoardText(p.explanationUr);
     const keyFormula = cleanBoardText(p.keyFormula);
     const rawDiagramType = cleanBoardText(p.diagramType).toLowerCase();
     const diagram =
@@ -441,15 +612,20 @@ function sanitizeSolvedProblems(
         ? { type: rawDiagramType }
         : undefined;
     const kind =
-      p.kind === 'topic' || Boolean(definition || explanation) ? 'topic' : 'problem';
+      p.kind === 'topic' || Boolean(definition || explanation || definitionUr || explanationUr)
+        ? 'topic'
+        : 'problem';
     const exercise = cleanBoardText(p.exercise);
+    const rawQNum = cleanBoardText(p.questionNumber);
     return {
       ...(exercise ? { exercise } : {}),
-      questionNumber: cleanBoardText(p.questionNumber) || undefined,
+      questionNumber: rawQNum ? parseQuestionPartServer(rawQNum).displayLabel : undefined,
       kind,
       topic: cleanBoardText(p.topic) || 'Mathematics',
       ...(definition ? { definition } : {}),
+      ...(definitionUr ? { definitionUr } : {}),
       ...(explanation ? { explanation } : {}),
+      ...(explanationUr ? { explanationUr } : {}),
       ...(keyFormula ? { keyFormula } : {}),
       ...(diagram ? { diagram } : {}),
       question: cleanBoardText(p.question),
@@ -470,21 +646,75 @@ function sanitizeSolvedProblems(
   }
 
   const filtered = cleaned.filter((p) => {
+    const qLabel = String(p.questionNumber || '').trim();
     if (asksForExampleOrDefinition(p.question)) return true;
+    if (isUnrequestedExampleOrDefLabel(qLabel)) return false;
+    if (/^q(?:uestion)?\.?\s*\d/i.test(qLabel)) return true;
     if (p.kind === 'topic') return false;
-    if (isUnrequestedExampleOrDefLabel(p.questionNumber || '')) return false;
     return true;
   });
 
   const target = filtered.length > 0 ? filtered : cleaned;
-  return target.map((p) => {
+  const stripped = target.map((p) => {
     if (asksForExampleOrDefinition(p.question)) return p;
-    const { definition: _d, explanation: _e, keyFormula: _k, ...rest } = p;
+    const { definition: _d, definitionUr: _du, explanation: _e, explanationUr: _eu, keyFormula: _k, ...rest } = p;
     return {
       ...rest,
       kind: 'problem' as const,
     };
   });
+
+  // Drop noise/header/footer rows, instruction-only parent rows when sub-parts exist, and exact duplicates
+  const parentsWithParts = new Set<string>();
+  for (let i = 0; i < stripped.length; i++) {
+    const p = stripped[i];
+    const exKey = String(p.exercise || '').trim().toLowerCase();
+    const parsed = parseQuestionPartServer(p.questionNumber, i);
+    if (parsed.partLabel && parsed.parentKey !== parsed.partLabel) {
+      parentsWithParts.add(`${exKey}||${parsed.parentKey}`);
+    }
+  }
+  const deduped: typeof stripped = [];
+  const seenKeys = new Set<string>();
+  const seenTexts = new Set<string>();
+  for (let i = 0; i < stripped.length; i++) {
+    const p = stripped[i];
+    const qRaw = String(p.question || '').trim();
+    const exKey = String(p.exercise || '').trim().toLowerCase();
+    const parsed = parseQuestionPartServer(p.questionNumber, i);
+    if (!qRaw || /^(?:page|pg\.?|p\.?)\s*\d+/i.test(qRaw) || /^\d{1,4}$/.test(qRaw)) {
+      continue;
+    }
+    const isInstrOnly =
+      !/[=+×÷*/^√<>≤≥]/.test(qRaw) &&
+      !/\d/.test(qRaw) &&
+      (/:\s*$/.test(qRaw) ||
+        /^(?:solve|answer|find|evaluate|simplify|calculate|compute|factor(?:ize|ise)?|expand|express|convert|write|state|draw|classify|determine|work\s+out)\b.{0,80}\b(?:following|below|each|these|given)\b\.?$/i.test(
+          qRaw,
+        ));
+    if (!parsed.partLabel && parentsWithParts.has(`${exKey}||${parsed.parentKey}`) && isInstrOnly) {
+      continue;
+    }
+    const normQ = qRaw.toLowerCase().replace(/\s+/g, ' ').replace(/[.,;:]+$/, '');
+    const exactKey = `${exKey}||${parsed.displayLabel.toLowerCase()}||${normQ}`;
+    if (seenKeys.has(exactKey)) continue;
+    const textKey = `${exKey}||${normQ}`;
+    if (normQ.length >= 4 && seenTexts.has(textKey)) {
+      const dupMatch = deduped.find(
+        (d, di) =>
+          String(d.exercise || '').trim().toLowerCase() === exKey &&
+          String(d.question || '').trim().toLowerCase().replace(/\s+/g, ' ').replace(/[.,;:]+$/, '') === normQ &&
+          parseQuestionPartServer(d.questionNumber, di).displayLabel.toLowerCase() ===
+            parsed.displayLabel.toLowerCase(),
+      );
+      if (dupMatch) continue;
+    }
+    seenKeys.add(exactKey);
+    if (normQ.length >= 4) seenTexts.add(textKey);
+    deduped.push(p);
+  }
+
+  return orderProblemsByQuestionAndPartServer(deduped.length > 0 ? deduped : stripped);
 }
 
 async function createServer() {
@@ -515,6 +745,14 @@ async function createServer() {
       next(err);
     },
   );
+
+  // Never cache or share user input/output data across requests or users
+  app.use('/api', (_req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
+    next();
+  });
 
   // Parse one or multiple .docx files in parallel with content-hash caching
   app.post('/api/parse-docx', async (req, res) => {
@@ -610,28 +848,30 @@ async function createServer() {
 
         const extractRules = includeTheory
           ? `RULES:
-1. Read EVERY page and line. Preserve exercise/section headings on their own line (e.g. "Exercise 1.1", "Exercise 2.3", "Practice Set 1.2", "Review Exercise", "Worksheet 1", "Section A").
-2. ALSO transcribe theoretical content verbatim on its own line with clear labels (e.g. "Definition: ...", "Theorem: ...", "Rule: ...", "Property: ...", "Formula: ...", "Example: ..."). Do NOT skip definitions or theory!
-3. Put each question or sub-part on its own line starting with its label (e.g. "Q1(a): ...", "Q2: ...").
-4. Carefully check signs, decimals, fractions "(a)/(b)", exponents "x^2", "×" vs "x", and "+" vs "÷".
-5. Output ONLY the clean transcribed headings, definitions/theory, examples, and math problems—no solving or commentary.`
+1. Read EVERY page in order (if a page has 2 columns, read the FULL left column top-to-bottom first, then the FULL right column top-to-bottom), including blurry, faint, low-resolution, shadowed, tilted, or handwritten text. Double-check easily confused characters: 0/8/6/9, 1/7/l, 3/5, 2/z, +/÷/t, −/–, ×/x, decimals, fraction bars "(a)/(b)", exponents "x^2", roots "√(...)", and subscripts.
+2. Copy EVERY word, digit, operator, unit, bracket, Urdu/English sentence, and math expression VERBATIM exactly as printed in the uploaded file — NEVER paraphrase, rewrite, simplify, guess, alter numbers, or invent missing text.
+3. Preserve exercise/section headings on their own line (e.g. "Exercise 1.1", "Exercise 2.3", "Practice Set 1.2", "Review Exercise", "Worksheet 1", "Section A").
+4. ALSO transcribe theoretical content verbatim on its own line with clear labels (e.g. "Definition: ...", "Theorem: ...", "Rule: ...", "Property: ...", "Formula: ...", "Example: ..."). Do NOT skip definitions or theory!
+5. Put EVERY question and sub-part on its own line starting with its exact label: "Q1 (a): ...", "Q1 (b): ...", ..., "Q1 (z): ...", then "Q2: ...". Finish ALL sub-parts of one question before moving to the next question. NEVER drop a single part.
+6. Output ONLY the clean verbatim transcribed headings, definitions/theory, examples, and math problems—no solving or commentary.`
           : `RULES:
-1. Read EVERY page and line. Preserve exercise/section headings on their own line (e.g. "Exercise 1.1", "Exercise 2.3", "Practice Set 1.2", "Review Exercise", "Worksheet 1", "Section A").
-2. If the page contains an exercise (exercise headings or numbered questions/sub-parts), transcribe ONLY the exercise headings, questions, and sub-parts — SKIP surrounding definitions, theorems, rules, properties, formulas, notes, and solved/worked examples! Only transcribe definitions/theory/examples if the page has NO exercise questions at all.
-3. Put each question or sub-part on its own line starting with its label (e.g. "Q1(a): ...", "Q2: ...").
-4. Carefully check signs, decimals, fractions "(a)/(b)", exponents "x^2", "×" vs "x", and "+" vs "÷".
-5. Output ONLY the clean transcribed headings and exercise questions (or definitions only if there are no exercise questions)—no solving or commentary.`;
+1. Read EVERY page in order (if a page has 2 columns, read the FULL left column top-to-bottom first, then the FULL right column top-to-bottom), including blurry, faint, low-resolution, shadowed, tilted, or handwritten text. Double-check easily confused characters: 0/8/6/9, 1/7/l, 3/5, 2/z, +/÷/t, −/–, ×/x, decimals, fraction bars "(a)/(b)", exponents "x^2", roots "√(...)", and subscripts.
+2. Copy EVERY heading, question, sub-part, word, digit, operator, fraction, exponent, root, decimal, unit, and bracket VERBATIM EXACTLY as printed in the uploaded PDF/file ("as it is") — NEVER paraphrase, rewrite, simplify, alter wording, change numbers, drop conditions, or invent anything.
+3. Preserve exercise/section headings on their own line (e.g. "Exercise 1.1", "Exercise 6B", "Practice Set 1.2", "Review Exercise", "Worksheet 1", "Section A").
+4. STRICTLY SKIP ONLY non-question clutter: page numbers, running headers/footers, copyright lines, marks/time metadata, answer keys, hints, definitions, theorems, rules, properties, formulas, notes, tips, remarks, summaries, and solved/worked/illustrative examples — transcribe EVERY exercise heading, actual question, and sub-part verbatim.
+5. Put EACH complete question or sub-part on ONE single line starting with its exact label: "Q1: ...", "Q2: ...", or "Q1 (a): ...", "Q1 (b): ...", ..., "Q1 (z): ...". If a single word problem wraps across 2-3 printed lines in the PDF/photo, JOIN those lines onto ONE line verbatim under the same Q label — NEVER split one question into multiple Q lines, and NEVER output duplicates across pages. Match the EXACT number of questions in the exercise (e.g., if the exercise has 10 questions Q1–Q10, output EXACTLY 10 question lines).
+6. Output ONLY the clean verbatim transcribed headings and exercise questions—no page numbers, no instructions, no definitions, no examples, no solving, and no commentary.`;
 
         const extractPromptText = includeTheory
-          ? 'Transcribe every exercise heading, definition/theorem/rule/formula, example, math question, and sub-part across all pages in exact order—one per line with labels.'
-          : 'If this file contains an exercise, transcribe ONLY the exercise headings, questions, and sub-parts in exact order—skip definitions, theory boxes, and solved/worked examples. Only transcribe definitions/examples if there are no exercise questions on the page.';
+          ? 'Read this uploaded file EXACTLY AS IT IS. Verbatim transcribe every exercise heading, definition/theorem/rule/formula, example, math question, and EVERY sub-part (a through z) across all pages in exact order without changing any words, numbers, or symbols—one complete question per line with labels like "Q1 (a): ...".'
+          : 'Read this uploaded file EXACTLY AS IT IS. Verbatim transcribe ONLY the exercise headings and the EXACT numbered questions and sub-parts without changing any words, numbers, fractions, signs, or units (join multi-line wrapped questions onto ONE line each; e.g. if there are 10 questions Q1–Q10, output exactly 10 lines). Strictly skip page numbers, headers/footers, instructions, definitions, theory boxes, notes, remarks, formulas, and solved/worked examples.';
 
         const interaction = await callWithFastFallback(
           (model, thinkingLevel, reqOptions) =>
             ai.interactions.create(
               {
                 model,
-                system_instruction: `You are a fast, accurate mathematical OCR specialist reading PDFs, typed sheets, textbooks, and blurry/dim/handwritten photos.
+                system_instruction: `You are an exact, high-accuracy mathematical OCR specialist reading PDFs, typed sheets, textbooks, and low-quality/blurry/dim/tilted/handwritten photos. Transcribe the uploaded PDF data verbatim as it is printed—never paraphrase, rewrite, or guess carelessly. Verify every digit, operator, fraction, exponent, root, unit, decimal, and sub-part label against the page.
 ${extractRules}`,
                 input: [
                   contentBlock,
@@ -645,7 +885,7 @@ ${extractRules}`,
               },
               reqOptions,
             ),
-          false,
+          true,
         );
 
         const extracted = interaction.output_text?.trim();
@@ -722,13 +962,14 @@ ${extractRules}`,
       }
 
       const userAskedTheory =
-        Boolean(includeTheory) || (trimmed ? asksForExampleOrDefinition(trimmed) : false);
+        Boolean(includeTheory) ||
+        (trimmed ? explicitlyRequestsDefinitionsOrExamples(trimmed) : false);
       const textHasExercise = trimmed ? hasExerciseContent(trimmed) : false;
       const isExerciseOnly =
-        (Boolean(exerciseOnly) || textHasExercise) && !userAskedTheory;
+        (Boolean(exerciseOnly) || textHasExercise || docList.length > 0) && !userAskedTheory;
       const strictNoExtraTheory =
         isExerciseOnly ||
-        (textHasExercise && !Boolean(includeTheory)) ||
+        (textHasExercise && !userAskedTheory) ||
         (docList.length > 0 && !userAskedTheory);
 
       // Always process requests directly with no cross-user server caching.
@@ -736,22 +977,29 @@ ${extractRules}`,
       const ai = getGeminiClient();
       const classInstruction = buildClassSolveInstruction(validClass);
       const exerciseRule = strictNoExtraTheory
-        ? `\nEXERCISE-ONLY STRICT MODE (NO UNREQUESTED EXAMPLES OR DEFINITIONS):\n- Solve ONLY the exact questions and sub-parts actually given in the exercise.\n- Do NOT add, transcribe, invent, or generate definitions, explanations, theory cards (kind: "topic"), keyFormula boxes, or solved/worked/extra examples — UNLESS the user explicitly asked for them OR a specific question inside the exercise literally asks to define something or give an example. In that case ONLY, include the requested definition/example for that specific question only.\n- Follow the EXACT method requested by the exercise heading or question instruction (e.g., factorization, quadratic formula, completing the square, Cramer's rule, matrix inversion, substitution, elimination, unitary method, prime factorization, long division).\n- Present complete, proper, textbook-grade downward steps for every given question and sub-part with exact labels (exercise heading + questionNumber).\n`
+        ? `\nEXERCISE-ONLY STRICT MODE (EXACT QUESTION COUNT & NO EXTRAS):
+- Solve ONLY the exact questions and sub-parts actually given in the exercise. Match the exact question count (e.g., if the exercise has 10 questions Q1–Q10, return EXACTLY 10 problems — NEVER split a multi-line question into extra items, NEVER duplicate questions across pages, and NEVER output page numbers, headers, footers, copyright lines, hints, answer keys, or standalone instruction headings as separate problems).
+- Do NOT add, transcribe, invent, or generate ANY definitions, explanations, theory cards (kind: "topic"), keyFormula boxes, extra tips, notes, remarks, summaries, or solved/worked/extra examples — UNLESS the user explicitly asked for them OR a specific question inside the exercise literally asks to define something or give an example.
+- Follow the EXACT method requested by the exercise heading or question instruction (e.g., factorization, quadratic formula, completing the square, Cramer's rule, matrix inversion, substitution, elimination, unitary method, prime factorization, long division).
+- If a question has sub-parts, solve and show EVERY sub-part sequentially using a space before the part letter: "Q1 (a)", "Q1 (b)", ..., "Q1 (z)" (or "Q1 (i)", "Q1 (ii)", ...) and finish ALL sub-parts of that question BEFORE moving to "Q2", "Q3", etc.
+- Double-check every digit, sign, fraction, exponent, and final arithmetic answer so EVERY question and sub-part is 100% accurate.\n`
         : '';
       const rule7Block = strictNoExtraTheory
-        ? `7. NO EXAMPLES OR DEFINITIONS UNLESS ASKED: For exercise uploads, DO NOT include definitions, theory notes, keyFormula summaries, or solved/worked/extra examples anywhere in your output. Leave "definition", "explanation", and "keyFormula" empty and set kind: "problem" on every exercise question. ONLY include a definition or example if a specific question explicitly asks to define something or give an example (or the user explicitly requested definitions/examples).`
-        : `7. THEORY, DEFINITIONS & CONCEPTS (FROM TEXT OR UPLOADED FILES): Whenever the input or uploaded PDF/image/Word file contains theoretical content (definitions, theorems, rules, properties, formulas, types, concepts, notes) OR the user enters a topic name / asks to define or explain a topic (e.g. "Binomial Theorem", "define probability", "what is a rational number"), extract EACH theoretical item as its own entry in "problems" with:
+        ? `7. NO EXTRA CONTENT IN EXERCISES: DO NOT include definitions, theory notes, keyFormula summaries, tips, remarks, or solved/worked/extra examples anywhere in your output. Leave "definition", "definitionUr", "explanation", "explanationUr", and "keyFormula" as empty string "" and set kind: "problem" on every exercise question. ONLY include a definition or example if a specific question explicitly asks to define something or give an example (or the user explicitly requested definitions/examples).`
+        : `7. THEORY, DEFINITIONS & CONCEPTS (FROM TEXT OR UPLOADED FILES — BOTH ENGLISH & URDU): Whenever the input or uploaded PDF/image/Word file contains theoretical content (definitions, theorems, rules, properties, formulas, types, concepts, notes) OR the user enters a topic name / asks to define or explain a topic (e.g. "Binomial Theorem", "define probability", "what is a rational number"), extract EACH theoretical item as its own entry in "problems" with:
    - kind: "topic"
    - exercise: matching section/exercise heading if present (e.g. "Exercise 1.1", "Section A", "" if none)
    - questionNumber: short label (e.g. "Def 1", "Theorem 1", "Q1" as written in the file)
    - topic: clean textbook title of the concept (e.g. "Prime Numbers", "Pythagoras Theorem")
-   - definition: short, simple 1-2 sentence meaning in very easy words
-   - explanation: very easy explanation using simple everyday words and 2-3 short sentences showing how to remember and use it
+   - definition: short, simple 1-2 sentence meaning in very easy English words
+   - definitionUr: the SAME simple 1-2 sentence meaning written clearly in everyday Urdu script (اردو)
+   - explanation: very easy English explanation using simple everyday words and 2-3 short sentences showing how to remember and use it
+   - explanationUr: the SAME easy explanation written clearly in everyday Urdu script (اردو) like a friendly teacher explaining in Urdu
    - keyFormula: main formula or rule using clean symbols (e.g. "(a + b)² = a² + 2ab + b²", "SI = (P × R × T) / 100")
    - question: an EASY, concrete worked example illustrating the definition (use the file's example if given, otherwise create a very simple example)
    - steps: complete downward easy step-by-step walkthrough of that example with simple-word notes
    - answer: exact final answer of that example.`;
-      const systemInstruction = `You are a clear, accurate math teacher solving equations, word problems of EVERY type of mathematics, photos, and PDFs step-by-step on a whiteboard.
+      const systemInstruction = `You are a clear, high-accuracy math teacher solving equations, word problems of EVERY type of mathematics, low-quality photos, and PDFs step-by-step on a whiteboard.
 ${classInstruction}${exerciseRule}
 COVER ALL WORD PROBLEM TYPES:
 - Arithmetic, fractions, decimals, ratios & proportions, unitary method, percentages
@@ -762,9 +1010,9 @@ COVER ALL WORD PROBLEM TYPES:
 - Statistics, probability, permutations & combinations, sets/Venn diagrams, AP/GP sequences & series
 - Calculus & advanced math: optimization (max/min), related rates, kinematics, growth/decay, area under curves, matrices/vectors
 RULES:
-1. For blurry, faint, shadowed, or tilted scans/PDFs, carefully verify digits, signs, decimals, fractions, exponents, and units before solving. Put the full question in "question".
-2. NEVER skip, omit, merge, or abbreviate any exercise, question, or sub-part. Solve EXERCISE-WISE and QUESTION-WISE in exact file order: set "exercise" to the exact heading above each group (e.g. "Exercise 1.1", "Exercise 2.3", "Section A", "Review Exercise"; "" if no heading exists) and set "questionNumber" to the exact label (e.g. "Q1", "Q1(a)", "Q1(b)", "Q2", "Q3(i)"). Keep every question and sub-part as a separate item in "problems".
-3. For word problems, ALWAYS start by defining variables / listing Given values, then state the Formula or Equation, then solve step-by-step downward, then verify and state the final answer WITH exact units (e.g. "60 km/h", "$24", "Sam = 10 years, Maria = 24 years", "24 cm²").
+1. LOW-QUALITY READING & ACCURACY: For blurry, faint, low-resolution, shadowed, tilted, or handwritten scans/PDFs, carefully verify EVERY character (0/8/6/9, 1/7/l, 3/5, 2/z, +/÷, −, ×/x), decimal point, fraction bar, exponent, bracket, sign, and unit BEFORE solving, and verify your final answer by plugging back or re-checking arithmetic. Put the exact full question in "question".
+2. COMPLETE SUB-PART ORDER (a THROUGH z): NEVER skip, omit, merge, truncate, or abbreviate ANY exercise, question, or sub-part. Solve EXERCISE-WISE and QUESTION-WISE: set "exercise" to the exact heading above each group (e.g. "Exercise 1.1", "Exercise 2.3", "Section A", "Review Exercise"; "" if no heading exists). When a question has sub-parts, label EVERY sub-part with a space before the parentheses: "Q1 (a)", "Q1 (b)", ..., "Q1 (z)" (or "Q1 (i)", "Q1 (ii)", ...) and solve ALL sub-parts of Q1 completely BEFORE moving on to Q2, Q3, etc.
+3. For word problems, start by defining variables / listing Given values, then state the Formula or Equation, then solve step-by-step downward, then verify and state the final answer WITH exact units (e.g. "60 km/h", "$24", "Sam = 10 years, Maria = 24 years", "24 cm²").
 4. Write steps downward one line each:
 - lhs: left side ("" when simplifying an expression)
 - op: "=" for equations/equalities; "" only when lhs is ""
@@ -841,20 +1089,24 @@ ${rule7Block}
         }
 
         return sanitizeSolvedProblems(parsed.problems, {
-          suppressUnrequestedTheory: isExerciseOnly,
-          allowAllTheory: Boolean(includeTheory) || (docList.length === 0 && isTopicRequest && !textHasExercise),
+          suppressUnrequestedTheory: strictNoExtraTheory,
+          allowAllTheory:
+            docList.length === 0 &&
+            !textHasExercise &&
+            !Boolean(exerciseOnly) &&
+            (Boolean(includeTheory) || isTopicRequest),
         });
       };
 
       const executeSolve = async (): Promise<SolvePayload> => {
         if (docList.length === 0) {
           const promptText = isTopicRequest && !textHasExercise
-            ? `The Class ${validClass} student entered a mathematics topic name or asked for a concept explanation:\n"${trimmed}"\n\nReturn ONE item tailored to Class ${validClass} with kind: "topic" including a simple "definition", an easy "explanation" written in simple everyday words, "keyFormula", a simple worked example in "question", complete step-by-step downward "steps" with simple-word notes, and final "answer".`
+            ? `The Class ${validClass} student entered a mathematics topic name or asked for a concept explanation:\n"${trimmed}"\n\nReturn ONE item tailored to Class ${validClass} with kind: "topic" including a simple English "definition", a natural simple Urdu script "definitionUr", an easy English "explanation", a natural simple Urdu script "explanationUr", "keyFormula", a simple worked example in "question", complete step-by-step downward "steps" with simple-word notes, and final "answer".`
             : isExerciseOnly
-              ? `EXERCISE-ONLY UPLOAD for Class ${validClass}. ONLY solve the exact given exercise questions and sub-parts below strictly according to the exercise heading and instructions. SKIP any passive definition/theory boxes and any solved/worked examples. Do NOT add extra definitions, explanations, keyFormula notes, or invented example questions. Use the exact method required by the exercise with complete proper textbook steps, exact "exercise" heading, and exact "questionNumber" for every question/part:\n${trimmed}`
+              ? `EXERCISE-ONLY UPLOAD for Class ${validClass}. ONLY solve the exact given exercise questions and sub-parts below strictly according to the exercise heading and instructions. SKIP any passive definition/theory boxes and any solved/worked examples. Do NOT add ANY extra definitions, explanations, Urdu theory, keyFormula notes, tips, or invented example questions. Label sub-parts strictly as "Q1 (a)", "Q1 (b)", ..., "Q1 (z)" and finish ALL sub-parts of one question before moving to the next question. Verify every answer accurately:\n${trimmed}`
               : textHasExercise
-                ? `Solve ALL given exercise questions and sub-parts below strictly for a Class ${validClass} student. Do NOT add definitions or extra examples for questions that did not ask for them; ONLY show a definition/example on a specific question that explicitly asks for one. Use exact "exercise" heading and "questionNumber" labels:\n${trimmed}`
-                : `Solve ALL math problem(s), word problems, and sub-parts below step-by-step strictly for a Class ${validClass} student without skipping a single one. Use clear, easy words suited to Class ${validClass} in every step note. List every question with Given values, formula/equation setup, downward steps, and exact units. One item per question/part in "problems" with exact "questionNumber":\n${trimmed}`;
+                ? `Solve ALL given exercise questions and sub-parts below strictly for a Class ${validClass} student. Do NOT add definitions, extra notes, or extra examples for questions that did not ask for them. Label sub-parts strictly as "Q1 (a)" through "Q1 (z)" before moving to the next question. Verify every answer accurately:\n${trimmed}`
+                : `Solve ALL math problem(s), word problems, and sub-parts below step-by-step strictly for a Class ${validClass} student without skipping a single one. Label sub-parts as "Q1 (a)" through "Q1 (z)" before moving to Q2. Use clear, easy words suited to Class ${validClass} in every step note. Double-check every arithmetic step and final unit:\n${trimmed}`;
           const problems = await runSolveCall(
             [
               {
@@ -862,7 +1114,7 @@ ${rule7Block}
                 text: promptText,
               },
             ],
-            isWordProblem,
+            isWordProblem || isExerciseOnly || textHasExercise,
           );
           const payload: SolvePayload = { problems };
           return payload;
@@ -878,12 +1130,12 @@ ${rule7Block}
 
             const mediaRule = userAskedTheory
               ? `Include definitions, theorems, formulas, and examples as requested by the user.`
-              : `If this file contains an exercise (exercise headings or numbered questions/parts), ONLY solve the exact given exercise questions and sub-parts strictly using the exact method instructed by the exercise. Do NOT include or add any definitions, theory boxes, notes, keyFormula summaries, or solved/worked/extra examples — unless a specific exercise question literally asks to define something or give an example.`;
+              : `If this file contains an exercise (exercise headings or numbered questions/parts), ONLY solve the exact given exercise questions and sub-parts strictly using the exact method instructed by the exercise. Do NOT include or add ANY definitions, theory boxes, notes, tips, remarks, keyFormula summaries, or solved/worked/extra examples — unless a specific exercise question literally asks to define something or give an example.`;
 
             const noteText =
               docList.length === 1 && trimmed
-                ? `Inspect all pages of this math photo/PDF (note: ${trimmed}). Solve strictly at Class ${validClass} level, EXERCISE-WISE and QUESTION-WISE. ${mediaRule} Present complete proper textbook downward steps with exact "exercise" heading and "questionNumber" labels.`
-                : `Inspect all pages of ${doc.fileName || `document ${idx + 1}`}. Solve strictly at Class ${validClass} level, EXERCISE-WISE and QUESTION-WISE. ${mediaRule} Present complete proper textbook downward steps with exact "exercise" heading and "questionNumber" labels.`;
+                ? `Carefully read ALL pages of this math photo/PDF including any low-quality, dim, blurry, or handwritten text (note: ${trimmed}). Double-check every digit, sign, fraction, exponent, and unit. Solve strictly at Class ${validClass} level, EXERCISE-WISE and QUESTION-WISE. When a question has sub-parts, label them "Q1 (a)", "Q1 (b)", ..., "Q1 (z)" and finish ALL sub-parts of one question before moving to the next question. ${mediaRule} Present complete accurate downward textbook steps.`
+                : `Carefully read ALL pages of ${doc.fileName || `document ${idx + 1}`} including any low-quality, dim, blurry, or handwritten text. Double-check every digit, sign, fraction, exponent, and unit. Solve strictly at Class ${validClass} level, EXERCISE-WISE and QUESTION-WISE. When a question has sub-parts, label them "Q1 (a)", "Q1 (b)", ..., "Q1 (z)" and finish ALL sub-parts of one question before moving to the next question. ${mediaRule} Present complete accurate downward textbook steps.`;
 
             return runSolveCall([mediaPart, { type: 'text', text: noteText }], true).then(
               (probs) => probs as Array<Record<string, unknown>>,
@@ -913,11 +1165,11 @@ ${rule7Block}
                 {
                   type: 'text',
                   text: isExerciseOnly
-                    ? `EXERCISE-ONLY UPLOAD for Class ${validClass}. ONLY solve the given exercise questions and sub-parts below without definitions or examples:\n${trimmed}`
-                    : `Solve ALL math problem(s) and sub-parts below step-by-step strictly for a Class ${validClass} student, one item per question/part in "problems" with "questionNumber":\n${trimmed}`,
+                    ? `EXERCISE-ONLY UPLOAD for Class ${validClass}. ONLY solve the given exercise questions and sub-parts below strictly without ANY extra definitions, notes, tips, or examples. Label sub-parts "Q1 (a)" through "Q1 (z)" before moving to Q2:\n${trimmed}`
+                    : `Solve ALL math problem(s) and sub-parts below step-by-step strictly for a Class ${validClass} student. Label sub-parts "Q1 (a)" through "Q1 (z)" before moving to Q2:\n${trimmed}`,
                 },
               ],
-              false,
+              true,
             );
             groups.unshift({ problems: textProbs as Array<Record<string, unknown>> });
           } catch (textErr) {
@@ -999,6 +1251,100 @@ Each problem must have:
       res.json({ problems: parsed.problems });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Unable to generate practice set.';
+      res.status(502).json({ error: message });
+    }
+  });
+
+  // Translate an English explainer (definition / explanation) into simple everyday Urdu script (no cross-user cache)
+  app.post('/api/translate-explainer-ur', async (req, res) => {
+    try {
+      const { topic, definition, explanation, keyFormula } = req.body as {
+        topic?: string;
+        definition?: string;
+        explanation?: string;
+        keyFormula?: string;
+      };
+      const cleanDef = typeof definition === 'string' ? definition.trim().slice(0, 1500) : '';
+      const cleanExp = typeof explanation === 'string' ? explanation.trim().slice(0, 2500) : '';
+      const cleanTopic = typeof topic === 'string' ? topic.trim().slice(0, 200) : '';
+      const cleanFormula = typeof keyFormula === 'string' ? keyFormula.trim().slice(0, 400) : '';
+
+      if (!cleanDef && !cleanExp) {
+        res.status(400).json({ error: 'Definition or explanation text is required.' });
+        return;
+      }
+
+      const ai = getGeminiClient();
+      const inputLines = [
+        cleanTopic ? `Topic: ${cleanTopic}` : '',
+        cleanDef ? `Definition (English): ${cleanDef}` : '',
+        cleanExp ? `Explanation (English): ${cleanExp}` : '',
+        cleanFormula ? `Key Formula: ${cleanFormula}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      const interaction = await callWithFastFallback(
+        (model, thinkingLevel, reqOptions) =>
+          ai.interactions.create(
+            {
+              model,
+              system_instruction: `You are a friendly mathematics teacher translating English math explainers into very simple, natural everyday Urdu script (اردو) for school students.
+Rules:
+- Keep mathematical symbols, numbers, variables (x, y, a, b), and formulas readable (do not translate algebraic letters).
+- Use clear, short, easy-to-read Urdu sentences that match the English meaning accurately.
+- If Definition (English) is missing or empty, return "" for definitionUr.
+- If Explanation (English) is missing or empty, return "" for explanationUr.
+- Return ONLY JSON with keys "definitionUr" and "explanationUr".`,
+              input: inputLines,
+              generation_config: { thinking_level: thinkingLevel },
+              store: false,
+              response_format: {
+                type: 'text',
+                mime_type: 'application/json',
+                schema: {
+                  type: 'object',
+                  properties: {
+                    definitionUr: { type: 'string' },
+                    explanationUr: { type: 'string' },
+                  },
+                  required: ['definitionUr', 'explanationUr'],
+                },
+              },
+            },
+            reqOptions,
+          ),
+        false,
+      );
+
+      const raw = interaction.output_text?.trim();
+      if (!raw) {
+        res.status(502).json({ error: 'Empty Urdu translation response.' });
+        return;
+      }
+
+      const cleanedRaw = raw
+        .replace(/^```(?:json)?\s*/i, '')
+        .replace(/\s*```$/i, '')
+        .trim();
+      let jsonText = cleanedRaw;
+      if (!jsonText.startsWith('{')) {
+        const firstBrace = jsonText.indexOf('{');
+        const lastBrace = jsonText.lastIndexOf('}');
+        if (firstBrace >= 0 && lastBrace > firstBrace) {
+          jsonText = jsonText.slice(firstBrace, lastBrace + 1);
+        }
+      }
+      const parsed = JSON.parse(jsonText) as {
+        definitionUr?: string;
+        explanationUr?: string;
+      };
+      res.json({
+        definitionUr: cleanBoardText(parsed.definitionUr),
+        explanationUr: cleanBoardText(parsed.explanationUr),
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Unable to translate explainer to Urdu.';
       res.status(502).json({ error: message });
     }
   });
@@ -1146,7 +1492,7 @@ Each problem must have:
 TASK: Read the provided textbook text or scanned/photographed page images and extract ONLY:
 1. Solved Examples, Worked Examples, and Practice Examples (into chapters[].examples)
 2. Exercises & ALL Exercise Questions (into chapters[].exercises) including:
-   - Sub-questions / parts (a), (b), (c), (d), (i), (ii), etc. KEPT TOGETHER inside their parent question's "parts" array
+   - Sub-questions / parts (a), (b), (c), ..., up to (z), as well as (i), (ii), ... KEPT TOGETHER inside their parent question's "parts" array in exact sequence before moving to the next question
    - Multiple-choice questions (MCQs) with type "mcq" and choices inside "options"
    - Fill in the blanks with type "fill_blank"
    - True/False questions with type "true_false"
@@ -1157,9 +1503,10 @@ TASK: Read the provided textbook text or scanned/photographed page images and ex
    - Practical exercises with type "practical"
 
 STRICT ACCURACY RULES:
+- For low-quality, blurry, dim, shadowed, tilted, or handwritten pages, carefully verify every digit (0/8/6/9, 1/7, 3/5), sign (+, −, ×, ÷, =), decimal, fraction, exponent, root, and unit.
 - Do NOT include general textbook prose, chapter introductions, summaries, objectives, notes, or activities unless they are a solved example or an exercise question.
-- Preserve exact question numbering (e.g. "Question 1", "Question 2"), sub-part labels ("(a)", "(b)", "(i)"), equations, scientific notation, mathematical symbols (use clean Unicode like ×, ÷, ±, ≤, ≥, ≠, √, ², ³, π, θ rather than raw LaTeX), and original wording.
-- Keep all parts of a question together under its parent question. Do NOT merge separate questions. Do NOT invent imaginary questions.
+- Preserve exact question numbering (e.g. "Q1", "Q2"), sub-part labels ("(a)", "(b)", ..., "(z)", "(i)", "(ii)"), equations, scientific notation, mathematical symbols (use clean Unicode like ×, ÷, ±, ≤, ≥, ≠, √, ², ³, π, θ rather than raw LaTeX), and original wording.
+- Keep ALL parts (a through z) of a question together under its parent question before moving to the next question. Do NOT merge separate questions. Do NOT invent imaginary questions.
 - Support both English and Urdu text faithfully without translating Urdu into English or vice versa.
 - If a question has a diagram, figure, graph, or table, describe it briefly in "diagramNote".
 - Keep accurate "pageRef" integers using [[PAGE:N]] markers or visible page numbers.
@@ -1175,12 +1522,14 @@ STRICT ACCURACY RULES:
         fileName,
         classHint,
         subjectHint,
+        includeExamples,
       } = req.body as {
         textChunk?: string;
         files?: Array<{ base64?: string; mimeType?: string; fileName?: string; pageNumber?: number }>;
         fileName?: string;
         classHint?: number;
         subjectHint?: string;
+        includeExamples?: boolean;
       };
 
       const validFiles = Array.isArray(files)
@@ -1195,6 +1544,10 @@ STRICT ACCURACY RULES:
         res.status(400).json({ error: 'Please provide textbook text or page images to extract.' });
         return;
       }
+
+      const allowExamples =
+        Boolean(includeExamples) ||
+        (cleanText ? explicitlyRequestsDefinitionsOrExamples(cleanText) : false);
 
       const ai = getGeminiClient();
       const inputBlocks: Array<Record<string, unknown>> = [];
@@ -1224,11 +1577,15 @@ STRICT ACCURACY RULES:
         }
       }
 
+      const extractInstruction = allowExamples
+        ? 'Extract ALL chapters, solved/worked/practice examples, exercises, questions, sub-parts, MCQs, fill in the blanks, true/false, short/long/word/numerical/practical questions in original order with page references.'
+        : 'If the uploaded content contains an exercise, extract ONLY the exercise headings, questions, sub-parts, MCQs, fill in the blanks, true/false, short/long/word/numerical/practical questions in original order with page references — leave chapters[].examples EMPTY and do NOT include definitions or worked/solved examples unless the user explicitly asked for them.';
+
       inputBlocks.push({
         type: 'text',
         text: [
           hintLines,
-          'Extract ALL chapters, solved/worked/practice examples, exercises, questions, sub-parts, MCQs, fill in the blanks, true/false, short/long/word/numerical/practical questions in original order with page references.',
+          extractInstruction,
           cleanText ? `\nTEXTBOOK CONTENT:\n${cleanText}` : '',
         ]
           .filter(Boolean)
@@ -1312,6 +1669,20 @@ STRICT ACCURACY RULES:
         }
       }
 
+      const rawChapters = Array.isArray(parsed.chapters) ? parsed.chapters : [];
+      const anyChapterHasExercises = rawChapters.some((ch) => {
+        if (!ch || typeof ch !== 'object') return false;
+        const c = ch as { exercises?: unknown[] };
+        return Array.isArray(c.exercises) && c.exercises.length > 0;
+      });
+      const cleanedChapters = allowExamples
+        ? rawChapters
+        : rawChapters.map((ch) => {
+            if (!ch || typeof ch !== 'object') return ch;
+            const c = ch as { exercises?: unknown[]; examples?: unknown[] };
+            return anyChapterHasExercises ? { ...c, examples: [] } : c;
+          });
+
       res.json({
         bookName: typeof parsed.bookName === 'string' ? parsed.bookName.trim() : fileName || 'Textbook',
         subject: typeof parsed.subject === 'string' ? parsed.subject.trim() : subjectHint || 'Mathematics',
@@ -1324,7 +1695,7 @@ STRICT ACCURACY RULES:
         warnings: Array.isArray(parsed.warnings)
           ? parsed.warnings.filter((w): w is string => typeof w === 'string' && w.trim().length > 0)
           : [],
-        chapters: Array.isArray(parsed.chapters) ? parsed.chapters : [],
+        chapters: cleanedChapters,
       });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to extract educational book content.';

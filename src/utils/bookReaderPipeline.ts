@@ -15,7 +15,11 @@ import {
 import { formatBookStyleWriting } from './bookStyleFormat';
 import { extractDocxTextOffline } from './offlineDocx';
 import { recognizeImageTextOffline } from './offlineOcr';
-import { groupPdfTextItemsIntoLines, type PositionedPdfTextItem } from './offlinePdf';
+import {
+  assessPdfTextLayerQuality,
+  groupPdfTextItemsIntoLines,
+  type PositionedPdfTextItem,
+} from './offlinePdf';
 import {
   enhanceCanvasForOcr,
   isGarbledPdfText,
@@ -253,8 +257,9 @@ async function readPdfFile(
     }
     const lineText = groupPdfTextItemsIntoLines(items);
     page.cleanup?.();
-    // Per-page check: only trust text layer when it's dense AND not garbled
-    if (lineText && !isGarbledPdfText(lineText)) {
+    // Per-page check: only trust text layer when it's dense, ungarbled, and free of broken math/column collisions
+    const pageQuality = lineText ? assessPdfTextLayerQuality(lineText, 1) : { reliable: false };
+    if (lineText && !isGarbledPdfText(lineText) && pageQuality.reliable) {
       pageBlocks.push(`${READER_PAGE_PREFIX}${p}]]\n${lineText}`);
     } else {
       scannedPageNums.push(p);

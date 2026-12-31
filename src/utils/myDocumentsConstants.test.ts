@@ -96,3 +96,61 @@ test('buildMyDocumentPayloads binds uid and computes accurate counts', () => {
   assert.equal(chapters[0].docId, 'my_book_2026_1');
   assert.equal(chapters[0].order, 0);
 });
+
+test('buildAutoSavedMyDocumentFromWork archives previous work cleanly and skips empty or passive exercise theory', async () => {
+  const { buildAutoSavedMyDocumentFromWork } = await import('./myDocumentsConstants.ts');
+
+  assert.equal(
+    buildAutoSavedMyDocumentFromWork({ previousQuery: '   ', previousProblems: [] }),
+    null,
+  );
+
+  const fromSolved = buildAutoSavedMyDocumentFromWork({
+    previousLabel: 'exercise_1.1.pdf',
+    previousProblems: [
+      {
+        exercise: 'Exercise 1.1',
+        questionNumber: 'Q1',
+        kind: 'problem',
+        topic: 'Algebra',
+        question: '2x + 4 = 10',
+        steps: [{ lhs: '2x', op: '=', rhs: '6', note: 'Subtract 4' }],
+        answer: 'x = 3',
+      },
+      {
+        exercise: 'Exercise 1.1',
+        questionNumber: 'Def 1',
+        kind: 'topic',
+        topic: 'Linear Equation',
+        definition: 'Highest power is 1',
+        question: 'Example: x + 1 = 2',
+        steps: [{ lhs: 'x', op: '=', rhs: '1', note: 'Subtract 1' }],
+        answer: 'x = 1',
+      },
+    ],
+    classLevel: 9,
+    now: new Date('2026-12-31T08:00:00.000Z'),
+  });
+  assert.ok(fromSolved);
+  assert.equal(fromSolved.bookName, 'exercise_1.1.pdf');
+  assert.equal(fromSolved.classLevel, 9);
+  assert.equal(fromSolved.chapters[0].examples.length, 0);
+  assert.equal(fromSolved.chapters[0].exercises[0].questions.length, 1);
+  assert.equal(fromSolved.chapters[0].exercises[0].questions[0].answer, 'x = 3');
+
+  const fromText = buildAutoSavedMyDocumentFromWork({
+    previousQuery: [
+      'Exercise 2.1',
+      'Definition: Prime numbers have 2 factors.',
+      'Example 1: 2 + 2 = 4',
+      '1. Solve 3x = 12',
+    ].join('\n'),
+    classLevel: 7,
+    now: new Date('2026-12-31T08:05:00.000Z'),
+  });
+  assert.ok(fromText);
+  assert.equal(fromText.chapters[0].examples.length, 0);
+  assert.equal(fromText.chapters[0].exercises[0].title, 'Exercise 2.1');
+  assert.equal(fromText.chapters[0].exercises[0].questions.length, 1);
+  assert.equal(fromText.chapters[0].exercises[0].questions[0].statement, 'Solve 3x = 12');
+});

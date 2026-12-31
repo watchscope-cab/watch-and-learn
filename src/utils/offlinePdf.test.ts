@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { groupPdfTextItemsIntoLines } from './offlinePdf';
+import { assessPdfTextLayerQuality, groupPdfTextItemsIntoLines } from './offlinePdf';
 
 test('groupPdfTextItemsIntoLines sorts top-to-bottom and left-to-right', () => {
   const text = groupPdfTextItemsIntoLines([
@@ -38,4 +38,48 @@ test('groupPdfTextItemsIntoLines reconstructs raised superscripts and lowered su
   ]);
   assert.equal(text, 'x² + a₁');
 });
+
+test('groupPdfTextItemsIntoLines reads full left column before right column on two-column worksheets', () => {
+  const text = groupPdfTextItemsIntoLines([
+    { str: '1. 2x + 3 = 11', x: 40, y: 720, width: 90, height: 10 },
+    { str: '4. 5x - 1 = 19', x: 320, y: 720, width: 90, height: 10 },
+    { str: '2. 3x + 2 = 14', x: 40, y: 690, width: 90, height: 10 },
+    { str: '5. 7x + 4 = 25', x: 320, y: 690, width: 90, height: 10 },
+    { str: '3. 4x - 5 = 11', x: 40, y: 660, width: 90, height: 10 },
+    { str: '6. 8x - 2 = 30', x: 320, y: 660, width: 90, height: 10 },
+  ]);
+  assert.equal(
+    text,
+    [
+      '1. 2x + 3 = 11',
+      '2. 3x + 2 = 14',
+      '3. 4x - 5 = 11',
+      '4. 5x - 1 = 19',
+      '5. 7x + 4 = 25',
+      '6. 8x - 2 = 30',
+    ].join('\n'),
+  );
+});
+
+test('assessPdfTextLayerQuality accepts clean PDFs and flags sparse, garbled, or broken-fraction layers', () => {
+  const clean = assessPdfTextLayerQuality(
+    'Exercise 6B\n1. Solve 2x + 3 = 11\n2. Solve 5x - 4 = 16\n3. Find the value of x if 3x = 18',
+    1,
+  );
+  assert.equal(clean.reliable, true);
+  assert.equal(clean.reasons.length, 0);
+
+  const sparse = assessPdfTextLayerQuality('Exercise 6B', 1);
+  assert.equal(sparse.reliable, false);
+
+  const brokenFractions = assessPdfTextLayerQuality('1.\n3\n4\n+\n1\n2\n=\n?\n', 1);
+  assert.equal(brokenFractions.reliable, false);
+
+  const missingGlyphs = assessPdfTextLayerQuality(
+    'Exercise 6B\n1. 2x □ 3 = 11\n2. 5x □ 4 = 16\n3. 7x + 1 = 15',
+    1,
+  );
+  assert.equal(missingGlyphs.reliable, false);
+});
+
 

@@ -71,7 +71,10 @@ import {
   scopedStorageKey,
   setActiveStorageUserScope,
 } from './utils/offlineStorage';
-import { formatExtractedBookAsBookish } from './utils/myDocumentsConstants';
+import {
+  buildAutoSavedMyDocumentFromWork,
+  formatExtractedBookAsBookish,
+} from './utils/myDocumentsConstants';
 import {
   deleteMyDocumentCloud,
   loadMyDocumentsCloud,
@@ -323,6 +326,8 @@ export default function App() {
     id: number;
     files: File[];
   } | null>(null);
+  const [clearInputSignal, setClearInputSignal] = useState<number>(0);
+  const [hasSolverInput, setHasSolverInput] = useState<boolean>(false);
   const { isInstallable, isInstalled, platform, install } = usePWAInstall();
   const canManageUsers = isOwnerAdmin(currentUser);
 
@@ -397,6 +402,7 @@ export default function App() {
     setVisibleStepCount(0);
     setMyDocumentsOpen(false);
     setOwnerUsersOpen(false);
+    setIncomingSolverFiles(null);
     clearLegacyUnscopedStorage();
     if (uidToClear) {
       clearUserScopedLocalStorage(uidToClear);
@@ -786,30 +792,77 @@ export default function App() {
     setCompletedProblemIds((prev) => prev.filter((id) => !removeSet.has(id)));
   };
 
-  const handleStartNewUpload = useCallback((fileLabel: string) => {
-    boardGenerationRef.current += 1;
-    setIsAutoPlaying(false);
-    setBoardProblems([]);
-    setActiveProblemIndex(0);
-    setVisibleStepCount(0);
-    setBoardDefaultShowList(false);
-    setBoardStartUnsolved(false);
-    setBoardRightListOpen(false);
-    setBoardUnsolvedIndices(new Set());
-    setBoardSourceLabel(fileLabel);
-    setIsBoardLoading(true);
-    setBoardLoadingLabel('Reading & solving all questions and parts...');
-    setSolverHistory([]);
-    if (currentUser?.uid) {
-      const uid = currentUser.uid;
-      historySyncChainRef.current = historySyncChainRef.current
-        .then(() => clearAllSolverHistoryCloud(uid))
-        .catch(() => {
-          // Structured error already logged by handleFirestoreError
+  const handleStartNewUpload = useCallback(
+    (
+      fileLabel: string,
+      options?: { savePrevious?: boolean; previousQuery?: string },
+    ) => {
+      let autoSavedPrevious = false;
+      if (options?.savePrevious) {
+        const previousProblems =
+          boardProblems.length > 0
+            ? boardProblems
+            : solverHistory[0]?.problems ?? [];
+        const autoDoc = buildAutoSavedMyDocumentFromWork({
+          previousLabel: boardSourceLabel,
+          previousQuery: options.previousQuery,
+          previousProblems,
+          classLevel: selectedClass,
         });
-    }
-    setActiveTab('home');
-  }, [currentUser?.uid]);
+        if (autoDoc) {
+          autoSavedPrevious = true;
+          const formatted = formatExtractedBookAsBookish(autoDoc);
+          setReaderBooks((prev) =>
+            [formatted, ...prev.filter((b) => b.id !== formatted.id)].slice(0, 30),
+          );
+          if (currentUser?.uid) {
+            const uid = currentUser.uid;
+            setMyDocumentsSyncing(true);
+            void saveMyDocumentCloud(uid, formatted, false)
+              .then((ok) => {
+                if (ok) {
+                  myDocIdsInCloudRef.current.add(formatted.id);
+                }
+              })
+              .catch(() => {
+                // Structured error already logged by handleFirestoreError; uid-scoped local copy kept
+              })
+              .finally(() => {
+                setMyDocumentsSyncing(false);
+              });
+          }
+        }
+      }
+
+      boardGenerationRef.current += 1;
+      setIsAutoPlaying(false);
+      setBoardProblems([]);
+      setActiveProblemIndex(0);
+      setVisibleStepCount(0);
+      setBoardDefaultShowList(false);
+      setBoardStartUnsolved(false);
+      setBoardRightListOpen(false);
+      setBoardUnsolvedIndices(new Set());
+      setBoardSourceLabel(fileLabel);
+      setIsBoardLoading(true);
+      setBoardLoadingLabel(
+        autoSavedPrevious
+          ? 'Previous work saved to My Documents. Reading new file...'
+          : 'Reading & solving all questions and parts...',
+      );
+      setSolverHistory([]);
+      if (currentUser?.uid) {
+        const uid = currentUser.uid;
+        historySyncChainRef.current = historySyncChainRef.current
+          .then(() => clearAllSolverHistoryCloud(uid))
+          .catch(() => {
+            // Structured error already logged by handleFirestoreError
+          });
+      }
+      setActiveTab('home');
+    },
+    [boardProblems, boardSourceLabel, currentUser?.uid, selectedClass, solverHistory],
+  );
 
   const handleUploadFailed = useCallback(() => {
     setIsBoardLoading(false);
@@ -1078,6 +1131,13 @@ export default function App() {
     setActiveProblemIndex(0);
     setVisibleStepCount(0);
   }, []);
+
+  const handleDeleteAllInputAndOutput = useCallback(() => {
+    handleClear();
+    setIncomingSolverFiles(null);
+    setHasSolverInput(false);
+    setClearInputSignal((n) => n + 1);
+  }, [handleClear]);
 
   const handleDeleteBoardProblem = useCallback(
     (idx: number) => {
@@ -1528,6 +1588,7 @@ export default function App() {
         {activeTab === 'reader' ? (
           <div className="flex-1 min-h-0 flex flex-col">
             <BookReaderPanel
+              key={currentUser?.uid || 'signed-out'}
               selectedClass={selectedClass}
               books={readerBooks}
               onSaveBook={handleSaveReaderBook}
@@ -1558,6 +1619,7 @@ export default function App() {
         >
           {activeTab === 'topics' && (
             <TopicExplorerPanel
+              key={currentUser?.uid || 'signed-out'}
               topics={MATH_TOPICS}
               selectedTopicId={selectedTopicId}
               completedProblemIds={completedProblemIds}
@@ -1569,6 +1631,7 @@ export default function App() {
 
           {activeTab === 'practice' && (
             <PracticePanel
+              key={currentUser?.uid || 'signed-out'}
               topics={MATH_TOPICS}
               selectedTopicId={selectedTopicId}
               customProblemsByTopic={customProblemsByTopic}
@@ -1587,6 +1650,7 @@ export default function App() {
 
           <div className={activeTab === 'solver' ? '' : 'hidden'}>
             <SolverPanel
+              key={currentUser?.uid || 'signed-out'}
               layout="bottom"
               selectedClass={selectedClass}
               onOpenClassPicker={() => setClassPickerOpen(true)}
@@ -1598,6 +1662,10 @@ export default function App() {
               }
               onStartUpload={handleStartNewUpload}
               onUploadFailed={handleUploadFailed}
+              clearInputSignal={clearInputSignal}
+              hasOutput={boardProblems.length > 0 || isBoardLoading}
+              onDeleteAll={handleDeleteAllInputAndOutput}
+              onInputPresenceChange={setHasSolverInput}
               history={solverHistory}
               onLoadHistory={(entry) =>
                 loadSolutionsToBoard(entry.problems, 0, entry.label, false)
@@ -1629,6 +1697,7 @@ export default function App() {
 
           {activeTab === 'figures' && (
             <GeometryFiguresPanel
+              key={currentUser?.uid || 'signed-out'}
               onLoadFigure={(solution) => {
                 loadSolutionsToBoard([solution], 0, solution.topic, false);
               }}
@@ -1637,6 +1706,7 @@ export default function App() {
 
           {activeTab === 'classroom' && (
             <ClassroomPanel
+              key={currentUser?.uid || 'signed-out'}
               activeBoardSolution={activeBoardSolution}
               onSendTextToBoard={handleSendClassroomTextToBoard}
               onModalOpenChange={setClassroomModalOpen}
@@ -1679,6 +1749,8 @@ export default function App() {
             onShowAll={handleShowAll}
             onReplay={handleReplay}
             onClear={handleClear}
+            onDeleteAll={handleDeleteAllInputAndOutput}
+            canDeleteAll={hasSolverInput}
             onDeleteProblem={handleDeleteBoardProblem}
             onChangeTheme={(theme) => setPrefs((p) => ({ ...p, theme }))}
             onChangePattern={(pattern) => setPrefs((p) => ({ ...p, pattern }))}

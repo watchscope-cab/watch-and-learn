@@ -45,9 +45,9 @@ test('solveMathLocally solves multi-line numbered problems and sub-parts with qu
   const multi = solveMathLocally('1(a) 2x + 6 = 14\n1(b) 3y - 5 = 16\n2. 15% of 200');
   assert.ok(multi);
   assert.equal(multi.length, 3);
-  assert.equal(multi[0].questionNumber, 'Q1(a)');
+  assert.equal(multi[0].questionNumber, 'Q1 (a)');
   assert.equal(multi[0].answer, 'x = 4');
-  assert.equal(multi[1].questionNumber, 'Q1(b)');
+  assert.equal(multi[1].questionNumber, 'Q1 (b)');
   assert.equal(multi[1].answer, 'y = 7');
   assert.equal(multi[2].questionNumber, 'Q2');
   assert.equal(multi[2].answer, '30');
@@ -55,9 +55,9 @@ test('solveMathLocally solves multi-line numbered problems and sub-parts with qu
   const withCommands = solveMathLocally('Q1(a):Solve: 2x + 6 = 14\nQ1(b) Evaluate 3 + 4 * 2');
   assert.ok(withCommands);
   assert.equal(withCommands.length, 2);
-  assert.equal(withCommands[0].questionNumber, 'Q1(a)');
+  assert.equal(withCommands[0].questionNumber, 'Q1 (a)');
   assert.equal(withCommands[0].answer, 'x = 4');
-  assert.equal(withCommands[1].questionNumber, 'Q1(b)');
+  assert.equal(withCommands[1].questionNumber, 'Q1 (b)');
   assert.equal(withCommands[1].answer, '11');
 
   const inc = solveSingleMathLocally('increase 200 by 15%');
@@ -86,15 +86,15 @@ test('solveMathLocally solves multi-line numbered problems and sub-parts with qu
   assert.equal(complexWord, null);
 });
 
-test('solveMathLocally pairs parent question headings with standalone sub-parts and ignores file dividers', () => {
+test('solveMathLocally pairs parent question headings with standalone sub-parts (a)-(z) and ignores file dividers', () => {
   const nested = solveMathLocally(
-    '--- exam.txt ---\nQ1. Solve:\n(a) 2x + 4 = 10\n(b) 3y - 1 = 8\n2. Evaluate:\ni) 10 + 2 * 5\nii) 25% of 80',
+    '--- exam.txt ---\nQ1. Solve:\n(a) 2x + 4 = 10\n(z) 3y - 1 = 8\n2. Evaluate:\ni) 10 + 2 * 5\nii) 25% of 80',
   );
   assert.ok(nested);
   assert.equal(nested.length, 4);
   assert.deepEqual(
     nested.map((p) => p.questionNumber),
-    ['Q1(a)', 'Q1(b)', 'Q2(i)', 'Q2(ii)'],
+    ['Q1 (a)', 'Q1 (z)', 'Q2 (i)', 'Q2 (ii)'],
   );
   assert.deepEqual(
     nested.map((p) => p.answer),

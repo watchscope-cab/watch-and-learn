@@ -6,7 +6,9 @@ import {
   formatAnswerForSpeech,
   formatExplanationForSpeech,
   formatStepForSpeech,
+  hasUrduVoice,
   mathTextToSpeech,
+  mathTextToSpeechUr,
   pickPreferredVoice,
 } from './mathSpeech.ts';
 import type { MathSolution } from '../types/math.ts';
@@ -24,12 +26,24 @@ test('mathTextToSpeech converts equations, powers, roots, fractions, symbols, an
   assert.match(mathTextToSpeech('a ≤ b ≠ c'), /is not equal to/);
 });
 
+test('mathTextToSpeechUr converts math symbols into natural Urdu words while preserving Urdu prose', () => {
+  const spoken = mathTextToSpeechUr('2x² + 3 = 11 اور √16 × 2');
+  assert.match(spoken, /مربع/);
+  assert.match(spoken, /جمع/);
+  assert.match(spoken, /برابر ہے/);
+  assert.match(spoken, /جذر/);
+  assert.match(spoken, /ضرب/);
+  assert.match(spoken, /اور/);
+});
+
 test('formatStepForSpeech, formatExplanationForSpeech, and buildNarrationSegments order narration clearly', () => {
   const sample: MathSolution = {
     kind: 'topic',
     topic: 'Linear Equations',
     definition: 'An equation where the highest power of x is 1.',
+    definitionUr: 'ایسی مساوات جس میں x کی سب سے بڑی قوت 1 ہو۔',
     explanation: 'Move numbers to one side to find x.',
+    explanationUr: 'x معلوم کرنے کے لیے اعداد کو ایک طرف لے جائیں۔',
     keyFormula: 'ax + b = c',
     question: 'For example: Solve 2x + 4 = 10',
     steps: [
@@ -60,9 +74,32 @@ test('formatStepForSpeech, formatExplanationForSpeech, and buildNarrationSegment
     full.map((s) => s.id),
     ['explanation', 'question', 'step-0', 'step-1', 'step-2', 'answer'],
   );
+
+  // Urdu narration uses definitionUr/explanationUr and marks segments as 'ur'
+  const urExplanation = formatExplanationForSpeech(sample, 'ur');
+  assert.match(urExplanation, /تعریف۔/);
+  assert.match(urExplanation, /آسان وضاحت۔/);
+  assert.match(urExplanation, /ایسی مساوات/);
+  assert.match(urExplanation, /اعداد کو ایک طرف/);
+
+  const urSegs = buildNarrationSegments(sample, { visibleStepCount: 1, voiceLang: 'ur' });
+  assert.equal(urSegs[0].lang, 'ur');
+  assert.match(urSegs[0].text, /تعریف۔/);
+  assert.match(urSegs[2].text, /مرحلہ 1۔/);
+
+  // Fallback when Urdu fields are not present
+  const enOnly: MathSolution = {
+    kind: 'topic',
+    topic: 'Fractions',
+    definition: 'A part of a whole.',
+    question: 'What is 1/2?',
+    steps: [],
+    answer: '0.5',
+  };
+  assert.match(formatExplanationForSpeech(enOnly, 'ur'), /تعریف۔/);
 });
 
-test('detectSpeechLang and pickPreferredVoice handle English and Urdu cleanly', () => {
+test('detectSpeechLang, hasUrduVoice, and pickPreferredVoice handle English and Urdu cleanly', () => {
   assert.equal(detectSpeechLang('Solve 2x = 6'), 'en-US');
   assert.equal(detectSpeechLang('حل کریں 2x = 6'), 'ur-PK');
 
@@ -72,8 +109,19 @@ test('detectSpeechLang and pickPreferredVoice handle English and Urdu cleanly', 
     { voiceURI: 'v3', name: 'Urdu PK', lang: 'ur-PK', localService: true },
   ];
 
+  assert.equal(hasUrduVoice(voices), true);
+  assert.equal(hasUrduVoice(voices.slice(0, 2)), false);
+
   assert.equal(pickPreferredVoice(voices, 'en-US')?.voiceURI, 'v1');
   assert.equal(pickPreferredVoice(voices, 'en-US', 'v2')?.voiceURI, 'v2');
   // User's English voice preference should not override Urdu text
   assert.equal(pickPreferredVoice(voices, 'ur-PK', 'v2')?.voiceURI, 'v3');
+
+  // Named Urdu voices like Uzma / Asad are also recognized
+  const namedVoices = [
+    { voiceURI: 'en1', name: 'Microsoft David', lang: 'en-US', localService: true },
+    { voiceURI: 'ur1', name: 'Microsoft Uzma Online', lang: 'en-GB', localService: false },
+  ];
+  assert.equal(hasUrduVoice(namedVoices), true);
+  assert.equal(pickPreferredVoice(namedVoices, 'ur-PK')?.voiceURI, 'ur1');
 });

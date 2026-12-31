@@ -23,12 +23,32 @@ function hasAnyRadical(text: string): boolean {
   return parseBookishRadicals(text).some((p) => p.type === 'radical');
 }
 
+const URDU_RUN_RE = /([\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]+(?:\s+[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]+)*)/g;
+
+function wrapUrduNastaliq(text: string, keyPrefix: string): ReactNode {
+  if (!/[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]/.test(text)) {
+    return text;
+  }
+  const parts = text.split(URDU_RUN_RE);
+  return parts.map((part, i) => {
+    if (!part) return null;
+    if (/^[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]/.test(part)) {
+      return (
+        <span key={`${keyPrefix}-ur-${i}`} lang="ur" className="font-urdu-inline">
+          {part}
+        </span>
+      );
+    }
+    return <span key={`${keyPrefix}-tx-${i}`}>{part}</span>;
+  });
+}
+
 function renderTypography(text: string, keyPrefix: string, forceMath = false): ReactNode {
   if (!text) return null;
   const tokens = tokenizeBookTypography(text);
   if (tokens.length === 0) return null;
   if (tokens.length === 1 && tokens[0].kind === 'plain') {
-    return tokens[0].value;
+    return wrapUrduNastaliq(tokens[0].value, keyPrefix);
   }
 
   return tokens.map((tok, idx) => {
@@ -64,11 +84,11 @@ function renderTypography(text: string, keyPrefix: string, forceMath = false): R
     if (forceMath) {
       return (
         <span key={key} className="font-math-book">
-          {tok.value}
+          {wrapUrduNastaliq(tok.value, key)}
         </span>
       );
     }
-    return <span key={key}>{tok.value}</span>;
+    return <span key={key}>{wrapUrduNastaliq(tok.value, key)}</span>;
   });
 }
 

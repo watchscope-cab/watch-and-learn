@@ -291,16 +291,16 @@ function PdfSheetContent({ problems }: { problems: MathSolution[] }) {
               style={{
                 display: 'inline-block',
                 backgroundColor: '#f0fdf4',
-                border: '1.5px solid #107c41',
+                border: '1.5px solid #14532d',
                 borderRadius: '8px',
                 padding: '6px 14px',
                 fontSize: '15.5px',
                 fontWeight: 700,
-                color: '#0b5a2f',
+                color: '#14532d',
                 lineHeight: 1.75,
               }}
             >
-              <span style={{ fontFamily: "'DM Sans', sans-serif", fontSize: '12px', marginRight: '8px', color: '#15803d' }}>
+              <span style={{ fontFamily: "'DM Sans', sans-serif", fontSize: '12px', marginRight: '8px', color: '#14532d' }}>
                 Final Answer:
               </span>
               <MathText text={prob.answer} />

@@ -74,6 +74,8 @@ export interface MathSolution {
   topic: string;
   definition?: string;
   explanation?: string;
+  definitionUr?: string;
+  explanationUr?: string;
   keyFormula?: string;
   diagram?: GeometryFigureSpec;
   question: string;

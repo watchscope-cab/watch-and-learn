@@ -1,9 +1,12 @@
-import { useState, useMemo } from 'react';
-import { Search, Play, ArrowRight, BookOpen, HelpCircle, List } from 'lucide-react';
+import { useState, useMemo, useEffect, useRef } from 'react';
+import { Search, Play, ArrowRight, BookOpen, HelpCircle, List, Volume2, Square } from 'lucide-react';
 import type { MathSolution, MathTopic, TopicCategory } from '../types/math';
 import { computeTopicProgress } from '../utils/mathEngine';
 import { getTopicTheory, type TheoreticalQuestion } from '../data/topicTheory';
 import { formatBookStyleWriting } from '../utils/bookStyleFormat';
+import { mathTextToSpeech, mathTextToSpeechUr } from '../utils/mathSpeech';
+import { useSpeechNarration } from '../hooks/useSpeechNarration';
+import { VoiceLangToggle } from './VoiceLangToggle';
 import { MathText } from './MathText';
 import { GeometryFigure } from './GeometryFigure';
 import { GEOMETRY_FIGURES } from '../data/geometryFigures';
@@ -82,6 +85,11 @@ export function TopicExplorerPanel({
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<'All' | TopicCategory>('All');
   const [showAllTopics, setShowAllTopics] = useState(false);
+  const narration = useSpeechNarration();
+  const [urduExplainers, setUrduExplainers] = useState<
+    Record<string, { definitionUr: string; explanationUr: string; loading?: boolean }>
+  >({});
+  const requestedTopicIdsRef = useRef<Set<string>>(new Set());
 
   const filteredTopics = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -133,6 +141,58 @@ export function TopicExplorerPanel({
     () => (activeTopic ? getTopicTheory(activeTopic) : null),
     [activeTopic],
   );
+
+  // Fetch simple Urdu explainer for the currently viewed topic (local per-session state only)
+  useEffect(() => {
+    if (!activeTopic) return;
+    const topicId = activeTopic.id;
+    if (requestedTopicIdsRef.current.has(topicId)) return;
+    requestedTopicIdsRef.current.add(topicId);
+
+    let cancelled = false;
+    setUrduExplainers((prev) => ({
+      ...prev,
+      [topicId]: { definitionUr: '', explanationUr: '', loading: true },
+    }));
+
+    fetch('/api/translate-explainer-ur', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        topic: activeTopic.title,
+        definition: activeTopic.coreIdea,
+        explanation: activeTopic.summary,
+      }),
+    })
+      .then(async (res) => {
+        if (!res.ok) throw new Error('Translation unavailable');
+        return (await res.json()) as { definitionUr?: string; explanationUr?: string };
+      })
+      .then((data) => {
+        if (cancelled) return;
+        setUrduExplainers((prev) => ({
+          ...prev,
+          [topicId]: {
+            definitionUr: (data.definitionUr || '').trim(),
+            explanationUr: (data.explanationUr || '').trim(),
+            loading: false,
+          },
+        }));
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setUrduExplainers((prev) => ({
+          ...prev,
+          [topicId]: { definitionUr: '', explanationUr: '', loading: false },
+        }));
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTopic]);
+
+  const activeUrdu = activeTopic ? urduExplainers[activeTopic.id] : undefined;
 
   const activeProgress = activeTopic
     ? computeTopicProgress(activeTopic.practiceProblems, completedProblemIds)
@@ -309,15 +369,79 @@ export function TopicExplorerPanel({
         data-topic-id={activeTopic.id}
         className="bg-white rounded-xl border border-slate-200 p-5 space-y-5"
       >
-        <div className="space-y-1.5">
-          <div className="text-xs font-medium text-slate-500 flex flex-wrap items-center gap-1.5">
-            <span className="font-semibold text-[#185abd]">{activeTopic.category}</span>
-            <span aria-hidden="true">·</span>
-            <span>{activeTopic.gradeBand}</span>
-            <span aria-hidden="true">·</span>
-            <span className="tabular-nums">
-              {activeProgress.completed} of {activeProgress.total} practice solved
-            </span>
+        <div className="space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="text-xs font-medium text-slate-500 flex flex-wrap items-center gap-1.5">
+              <span className="font-semibold text-[#185abd]">{activeTopic.category}</span>
+              <span aria-hidden="true">·</span>
+              <span>{activeTopic.gradeBand}</span>
+              <span aria-hidden="true">·</span>
+              <span className="tabular-nums">
+                {activeProgress.completed} of {activeProgress.total} practice solved
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <VoiceLangToggle
+                voiceLang={narration.voiceLang}
+                onChange={narration.setVoiceLang}
+                testId="explorer-voice-lang-selector"
+                compact
+              />
+              {narration.supported && (
+                <button
+                  type="button"
+                  data-testid="explorer-listen-btn"
+                  onClick={() => {
+                    const targetKey = `explorer-${activeTopic.id}`;
+                    if (narration.activeTargetKey === targetKey && narration.isSpeaking) {
+                      narration.stop();
+                      return;
+                    }
+                    if (narration.voiceLang === 'ur') {
+                      const urText = [
+                        activeUrdu?.definitionUr,
+                        activeUrdu?.explanationUr,
+                      ]
+                        .filter(Boolean)
+                        .join('۔ ');
+                      const speakUr = urText
+                        ? mathTextToSpeechUr(urText)
+                        : mathTextToSpeechUr(`${activeTopic.title}۔ ${activeTopic.coreIdea}`);
+                      narration.speakText(speakUr, targetKey, 'ur');
+                    } else {
+                      narration.speakText(
+                        `${activeTopic.title}. ${mathTextToSpeech(activeTopic.coreIdea)}`,
+                        targetKey,
+                        'en',
+                      );
+                    }
+                  }}
+                  className={`h-7 px-2.5 rounded border text-[11px] font-semibold inline-flex items-center gap-1 transition-colors ${
+                    narration.activeTargetKey === `explorer-${activeTopic.id}` && narration.isSpeaking
+                      ? 'bg-rose-600 text-white border-rose-700'
+                      : 'bg-white hover:bg-blue-50 text-[#0f4799] border-blue-200'
+                  }`}
+                >
+                  {narration.activeTargetKey === `explorer-${activeTopic.id}` && narration.isSpeaking ? (
+                    <>
+                      <Square className="w-2.5 h-2.5 fill-current" aria-hidden="true" />
+                      <span>Stop</span>
+                    </>
+                  ) : (
+                    <>
+                      <Volume2 className="w-3 h-3" aria-hidden="true" />
+                      {narration.voiceLang === 'ur' ? (
+                        <span lang="ur" className="font-urdu-inline">
+                          سنیں
+                        </span>
+                      ) : (
+                        <span>Listen</span>
+                      )}
+                    </>
+                  )}
+                </button>
+              )}
+            </div>
           </div>
           <h2 className="font-display text-xl font-bold text-slate-900 text-balance">
             {activeTopic.title}
@@ -325,6 +449,33 @@ export function TopicExplorerPanel({
           <p className="font-serif text-[14px] text-slate-800 leading-relaxed">
             <MathText text={formatBookStyleWriting(activeTopic.coreIdea)} />
           </p>
+          {(activeUrdu?.loading || activeUrdu?.definitionUr || activeUrdu?.explanationUr) && (
+            <div
+              data-testid="explorer-urdu-explainer"
+              dir="rtl"
+              lang="ur"
+              className="font-urdu rounded-lg bg-emerald-50/80 border border-emerald-200 px-3.5 py-2.5 space-y-1.5 text-slate-900"
+            >
+              {activeUrdu.loading ? (
+                <p className="text-xs text-emerald-800">اردو وضاحت لوڈ ہو رہی ہے…</p>
+              ) : (
+                <>
+                  {activeUrdu.definitionUr && (
+                    <div className="text-sm sm:text-[15px]">
+                      <span className="font-bold text-emerald-900">اردو وضاحت: </span>
+                      <span>{activeUrdu.definitionUr}</span>
+                    </div>
+                  )}
+                  {activeUrdu.explanationUr && (
+                    <div className="text-sm sm:text-[15px]">
+                      <span className="font-bold text-emerald-900">آسان خلاصہ: </span>
+                      <span>{activeUrdu.explanationUr}</span>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Key Geometry Figures (shown for every geometry topic) */}
@@ -464,8 +615,8 @@ export function TopicExplorerPanel({
                       Board
                     </button>
                   </div>
-                  <p className="font-serif text-[13px] text-slate-800 leading-relaxed">
-                    <strong className="font-sans text-[10.5px] font-bold uppercase tracking-wide text-emerald-800 mr-1">
+                  <p className="font-serif text-[13px] text-[#14532d] font-medium leading-relaxed">
+                    <strong className="font-sans text-[10.5px] font-bold uppercase tracking-wide text-[#14532d] mr-1">
                       Ans:
                     </strong>
                     <MathText text={formatBookStyleWriting(item.answer)} />

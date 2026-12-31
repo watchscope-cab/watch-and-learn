@@ -41,9 +41,11 @@ import { formatBookStyleWriting } from '../utils/bookStyleFormat';
 import {
   formatStepForSpeech,
   mathTextToSpeech,
+  mathTextToSpeechUr,
   type NarrationSegment,
 } from '../utils/mathSpeech';
 import { useSpeechNarration } from '../hooks/useSpeechNarration';
+import { VoiceLangToggle } from './VoiceLangToggle';
 import { ChapterExerciseDropdown } from './ChapterExerciseDropdown';
 import { MathText } from './MathText';
 
@@ -213,7 +215,7 @@ function StepByStepBox({
       )}
 
       {allShown && answer && (
-        <div className="pt-1.5 mt-1 border-t border-blue-200 text-[13px] sm:text-[13.5px] font-bold text-[#0b3a82]">
+        <div className="pt-1.5 mt-1 border-t border-emerald-200 text-[13px] sm:text-[13.5px] font-bold text-[#14532d]">
           Answer: <MathText text={formatBookStyleWriting(answer)} />
         </div>
       )}
@@ -475,6 +477,12 @@ export function BookStyleDialog({
           </div>
 
           <div className="flex items-center gap-1.5 flex-wrap">
+            <VoiceLangToggle
+              voiceLang={narration.voiceLang}
+              onChange={narration.setVoiceLang}
+              testId="book-style-voice-lang-selector"
+              compact
+            />
             <button
               type="button"
               data-testid="book-style-voice-btn"
@@ -483,31 +491,39 @@ export function BookStyleDialog({
                   narration.stop();
                   return;
                 }
+                const vl = narration.voiceLang;
+                const toSpoken = (t: string) => (vl === 'ur' ? mathTextToSpeechUr(t) : mathTextToSpeech(t));
                 const segs: NarrationSegment[] = [];
                 for (const ch of visibleChapters) {
                   segs.push({
                     id: 'book-all',
                     kind: 'question',
-                    text: `Chapter ${ch.chapterNumber}. ${mathTextToSpeech(ch.title)}.`,
+                    lang: vl,
+                    text: vl === 'ur'
+                      ? `باب ${ch.chapterNumber}۔ ${toSpoken(ch.title)}۔`
+                      : `Chapter ${ch.chapterNumber}. ${toSpoken(ch.title)}.`,
                   });
                   for (const eg of ch.examples) {
                     segs.push({
                       id: 'book-all',
                       kind: 'question',
-                      text: `${eg.label}. ${mathTextToSpeech(eg.statement)}.`,
+                      lang: vl,
+                      text: `${eg.label}. ${toSpoken(eg.statement)}.`,
                     });
                     if (eg.solution) {
                       segs.push({
                         id: 'book-all',
                         kind: 'step',
-                        text: `Solution. ${mathTextToSpeech(eg.solution)}.`,
+                        lang: vl,
+                        text: vl === 'ur' ? `حل۔ ${toSpoken(eg.solution)}۔` : `Solution. ${toSpoken(eg.solution)}.`,
                       });
                     }
                     if (eg.answer) {
                       segs.push({
                         id: 'book-all',
                         kind: 'answer',
-                        text: `Answer. ${mathTextToSpeech(eg.answer)}.`,
+                        lang: vl,
+                        text: vl === 'ur' ? `جواب۔ ${toSpoken(eg.answer)}۔` : `Answer. ${toSpoken(eg.answer)}.`,
                       });
                     }
                   }
@@ -515,33 +531,40 @@ export function BookStyleDialog({
                     segs.push({
                       id: 'book-all',
                       kind: 'question',
-                      text: `${mathTextToSpeech(ex.title)}.`,
+                      lang: vl,
+                      text: `${toSpoken(ex.title)}.`,
                     });
                     for (const q of ex.questions) {
                       segs.push({
                         id: 'book-all',
                         kind: 'question',
-                        text: `${q.number}. ${mathTextToSpeech(q.statement)}.`,
+                        lang: vl,
+                        text: `${q.number}. ${toSpoken(q.statement)}.`,
                       });
                       if (q.parts.length > 0) {
                         for (const p of q.parts) {
                           segs.push({
                             id: 'book-all',
                             kind: 'question',
-                            text: `Part ${p.label.replace(/[()]/g, '')}. ${mathTextToSpeech(p.text)}.`,
+                            lang: vl,
+                            text: vl === 'ur'
+                              ? `جزو ${p.label.replace(/[()]/g, '')}۔ ${toSpoken(p.text)}۔`
+                              : `Part ${p.label.replace(/[()]/g, '')}. ${toSpoken(p.text)}.`,
                           });
                           (p.steps || []).forEach((st, idx) => {
                             segs.push({
                               id: 'book-all',
                               kind: 'step',
-                              text: formatStepForSpeech(st, idx),
+                              lang: vl,
+                              text: formatStepForSpeech(st, idx, vl),
                             });
                           });
                           if (p.answer) {
                             segs.push({
                               id: 'book-all',
                               kind: 'answer',
-                              text: `Answer. ${mathTextToSpeech(p.answer)}.`,
+                              lang: vl,
+                              text: vl === 'ur' ? `جواب۔ ${toSpoken(p.answer)}۔` : `Answer. ${toSpoken(p.answer)}.`,
                             });
                           }
                         }
@@ -550,14 +573,16 @@ export function BookStyleDialog({
                           segs.push({
                             id: 'book-all',
                             kind: 'step',
-                            text: formatStepForSpeech(st, idx),
+                            lang: vl,
+                            text: formatStepForSpeech(st, idx, vl),
                           });
                         });
                         if (q.answer) {
                           segs.push({
                             id: 'book-all',
                             kind: 'answer',
-                            text: `Answer. ${mathTextToSpeech(q.answer)}.`,
+                            lang: vl,
+                            text: vl === 'ur' ? `جواب۔ ${toSpoken(q.answer)}۔` : `Answer. ${toSpoken(q.answer)}.`,
                           });
                         }
                       }
@@ -872,10 +897,12 @@ export function BookStyleDialog({
                                     if (narration.activeTargetKey === egKey && narration.isSpeaking) {
                                       narration.stop();
                                     } else {
+                                      const vl = narration.voiceLang;
+                                      const toSpoken = (t: string) => (vl === 'ur' ? mathTextToSpeechUr(t) : mathTextToSpeech(t));
                                       const segs: NarrationSegment[] = [
-                                        { id: egKey, kind: 'question', text: `${eg.label}. ${mathTextToSpeech(eg.statement)}.` },
-                                        ...egSteps.map((st, idx) => ({ id: egKey, kind: 'step' as const, text: formatStepForSpeech(st, idx) })),
-                                        ...(eg.answer ? [{ id: egKey, kind: 'answer' as const, text: `Answer. ${mathTextToSpeech(eg.answer)}.` }] : []),
+                                        { id: egKey, kind: 'question', lang: vl, text: `${eg.label}. ${toSpoken(eg.statement)}.` },
+                                        ...egSteps.map((st, idx) => ({ id: egKey, kind: 'step' as const, lang: vl, text: formatStepForSpeech(st, idx, vl) })),
+                                        ...(eg.answer ? [{ id: egKey, kind: 'answer' as const, lang: vl, text: vl === 'ur' ? `جواب۔ ${toSpoken(eg.answer)}۔` : `Answer. ${toSpoken(eg.answer)}.` }] : []),
                                       ];
                                       narration.speakSequence(segs);
                                     }
@@ -913,9 +940,11 @@ export function BookStyleDialog({
                                     if (narration.activeTargetKey === sKey && narration.isSpeaking) {
                                       narration.stop();
                                     } else {
+                                      const vl = narration.voiceLang;
+                                      const toSpoken = (t: string) => (vl === 'ur' ? mathTextToSpeechUr(t) : mathTextToSpeech(t));
                                       const segs: NarrationSegment[] = [
-                                        ...egSteps.map((st, idx) => ({ id: sKey, kind: 'step' as const, text: formatStepForSpeech(st, idx) })),
-                                        ...(eg.answer ? [{ id: sKey, kind: 'answer' as const, text: `Answer. ${mathTextToSpeech(eg.answer)}.` }] : []),
+                                        ...egSteps.map((st, idx) => ({ id: sKey, kind: 'step' as const, lang: vl, text: formatStepForSpeech(st, idx, vl) })),
+                                        ...(eg.answer ? [{ id: sKey, kind: 'answer' as const, lang: vl, text: vl === 'ur' ? `جواب۔ ${toSpoken(eg.answer)}۔` : `Answer. ${toSpoken(eg.answer)}.` }] : []),
                                       ];
                                       narration.speakSequence(segs);
                                     }
@@ -1029,10 +1058,12 @@ export function BookStyleDialog({
                                           if (narration.activeTargetKey === qKey && narration.isSpeaking) {
                                             narration.stop();
                                           } else {
+                                            const vl = narration.voiceLang;
+                                            const toSpoken = (t: string) => (vl === 'ur' ? mathTextToSpeechUr(t) : mathTextToSpeech(t));
                                             const segs: NarrationSegment[] = [
-                                              { id: qKey, kind: 'question', text: `${numLabel}. ${mathTextToSpeech(q.statement)}.` },
-                                              ...(q.steps || []).map((st, idx) => ({ id: qKey, kind: 'step' as const, text: formatStepForSpeech(st, idx) })),
-                                              ...(q.answer ? [{ id: qKey, kind: 'answer' as const, text: `Answer. ${mathTextToSpeech(q.answer)}.` }] : []),
+                                              { id: qKey, kind: 'question', lang: vl, text: `${numLabel}. ${toSpoken(q.statement)}.` },
+                                              ...(q.steps || []).map((st, idx) => ({ id: qKey, kind: 'step' as const, lang: vl, text: formatStepForSpeech(st, idx, vl) })),
+                                              ...(q.answer ? [{ id: qKey, kind: 'answer' as const, lang: vl, text: vl === 'ur' ? `جواب۔ ${toSpoken(q.answer)}۔` : `Answer. ${toSpoken(q.answer)}.` }] : []),
                                             ];
                                             narration.speakSequence(segs);
                                           }
@@ -1106,9 +1137,11 @@ export function BookStyleDialog({
                                           if (narration.activeTargetKey === sKey && narration.isSpeaking) {
                                             narration.stop();
                                           } else {
+                                            const vl = narration.voiceLang;
+                                            const toSpoken = (t: string) => (vl === 'ur' ? mathTextToSpeechUr(t) : mathTextToSpeech(t));
                                             const segs: NarrationSegment[] = [
-                                              ...(q.steps || []).map((st, idx) => ({ id: sKey, kind: 'step' as const, text: formatStepForSpeech(st, idx) })),
-                                              ...(q.answer ? [{ id: sKey, kind: 'answer' as const, text: `Answer. ${mathTextToSpeech(q.answer)}.` }] : []),
+                                              ...(q.steps || []).map((st, idx) => ({ id: sKey, kind: 'step' as const, lang: vl, text: formatStepForSpeech(st, idx, vl) })),
+                                              ...(q.answer ? [{ id: sKey, kind: 'answer' as const, lang: vl, text: vl === 'ur' ? `جواب۔ ${toSpoken(q.answer)}۔` : `Answer. ${toSpoken(q.answer)}.` }] : []),
                                             ];
                                             narration.speakSequence(segs);
                                           }
@@ -1156,10 +1189,12 @@ export function BookStyleDialog({
                                                     if (narration.activeTargetKey === pKey && narration.isSpeaking) {
                                                       narration.stop();
                                                     } else {
+                                                      const vl = narration.voiceLang;
+                                                      const toSpoken = (t: string) => (vl === 'ur' ? mathTextToSpeechUr(t) : mathTextToSpeech(t));
                                                       const segs: NarrationSegment[] = [
-                                                        { id: pKey, kind: 'question', text: `Part ${part.label.replace(/[()]/g, '')}. ${mathTextToSpeech(part.text)}.` },
-                                                        ...(part.steps || []).map((st, idx) => ({ id: pKey, kind: 'step' as const, text: formatStepForSpeech(st, idx) })),
-                                                        ...(part.answer ? [{ id: pKey, kind: 'answer' as const, text: `Answer. ${mathTextToSpeech(part.answer)}.` }] : []),
+                                                        { id: pKey, kind: 'question', lang: vl, text: vl === 'ur' ? `جزو ${part.label.replace(/[()]/g, '')}۔ ${toSpoken(part.text)}۔` : `Part ${part.label.replace(/[()]/g, '')}. ${toSpoken(part.text)}.` },
+                                                        ...(part.steps || []).map((st, idx) => ({ id: pKey, kind: 'step' as const, lang: vl, text: formatStepForSpeech(st, idx, vl) })),
+                                                        ...(part.answer ? [{ id: pKey, kind: 'answer' as const, lang: vl, text: vl === 'ur' ? `جواب۔ ${toSpoken(part.answer)}۔` : `Answer. ${toSpoken(part.answer)}.` }] : []),
                                                       ];
                                                       narration.speakSequence(segs);
                                                     }
@@ -1221,9 +1256,11 @@ export function BookStyleDialog({
                                                     if (narration.activeTargetKey === sKey && narration.isSpeaking) {
                                                       narration.stop();
                                                     } else {
+                                                      const vl = narration.voiceLang;
+                                                      const toSpoken = (t: string) => (vl === 'ur' ? mathTextToSpeechUr(t) : mathTextToSpeech(t));
                                                       const segs: NarrationSegment[] = [
-                                                        ...(part.steps || []).map((st, idx) => ({ id: sKey, kind: 'step' as const, text: formatStepForSpeech(st, idx) })),
-                                                        ...(part.answer ? [{ id: sKey, kind: 'answer' as const, text: `Answer. ${mathTextToSpeech(part.answer)}.` }] : []),
+                                                        ...(part.steps || []).map((st, idx) => ({ id: sKey, kind: 'step' as const, lang: vl, text: formatStepForSpeech(st, idx, vl) })),
+                                                        ...(part.answer ? [{ id: sKey, kind: 'answer' as const, lang: vl, text: vl === 'ur' ? `جواب۔ ${toSpoken(part.answer)}۔` : `Answer. ${toSpoken(part.answer)}.` }] : []),
                                                       ];
                                                       narration.speakSequence(segs);
                                                     }
@@ -1233,7 +1270,7 @@ export function BookStyleDialog({
                                             )}
 
                                             {!pHasSteps && part.answer && (
-                                              <p className="pl-6 text-[12.5px] font-bold text-[#0b3a82]">
+                                              <p className="pl-6 text-[12.5px] font-bold text-[#14532d]">
                                                 Answer: <MathText text={formatBookStyleWriting(part.answer)} />
                                               </p>
                                             )}
@@ -1250,7 +1287,7 @@ export function BookStyleDialog({
                                   )}
 
                                   {!qHasSteps && q.answer && (
-                                    <p className="pl-6 text-[13px] font-bold text-[#0b3a82]">
+                                    <p className="pl-6 text-[13px] font-bold text-[#14532d]">
                                       Answer: <MathText text={formatBookStyleWriting(q.answer)} />
                                     </p>
                                   )}

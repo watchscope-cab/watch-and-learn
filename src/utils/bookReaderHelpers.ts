@@ -235,7 +235,7 @@ function detectExampleLine(line: string): { label: string; inlineBody: string } 
 }
 
 const SUB_PART_RE =
-  /(?:^|[\s:;,\n])(\((?:xv|xiv|xiii|xii|xi|x|ix|viii|vii|vi|v|iv|iii|ii|i|[a-zA-Z]|الف|ب|ج|د)\)|(?:xv|xiv|xiii|xii|xi|x|ix|viii|vii|vi|v|iv|iii|ii|i|[a-hA-H])\)|(?:xv|xiv|xiii|xii|xi|x|ix|viii|vii|vi|v|iv|iii|ii|i|[a-hA-H])\.)\s+/gi;
+  /(?:^|[\s:;,\n])(\((?:xv|xiv|xiii|xii|xi|x|ix|viii|vii|vi|v|iv|iii|ii|i|[a-zA-Z]|الف|ب|ج|د)\)|(?:xv|xiv|xiii|xii|xi|x|ix|viii|vii|vi|v|iv|iii|ii|i|[a-zA-Z])\)|(?:xv|xiv|xiii|xii|xi|x|ix|viii|vii|vi|v|iv|iii|ii|i|[a-zA-Z])\.)\s+/gi;
 
 export function splitQuestionIntoParts(
   rawText: string,
@@ -1112,7 +1112,8 @@ export function buildReaderWordHtml(book: ExtractedReaderBook): string {
     '<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40">',
     '<head><meta charset="utf-8"><title>' + escapeHtml(book.bookName) + '</title>',
     '<style>',
-    'body { font-family: Calibri, "Noto Nastaliq Urdu", Arial, sans-serif; color: #0f172a; line-height: 1.5; }',
+    'body { font-family: Calibri, "Noto Nastaliq Urdu", "Jameel Noori Nastaleeq", Arial, sans-serif; color: #0f172a; line-height: 1.5; }',
+    '[dir="rtl"] { font-family: "Noto Nastaliq Urdu", "Jameel Noori Nastaleeq", "Nafees Nastaleeq", "Alvi Nastaleeq", serif; line-height: 2.25; text-align: right; }',
     'h1 { color: #185abd; font-size: 20pt; margin-bottom: 4pt; }',
     'h2 { color: #0f4799; font-size: 14pt; border-bottom: 2px solid #185abd; padding-bottom: 3pt; margin-top: 18pt; }',
     'h3 { color: #1e293b; font-size: 12pt; margin-top: 12pt; margin-bottom: 4pt; }',
@@ -1144,7 +1145,7 @@ export function buildReaderWordHtml(book: ExtractedReaderBook): string {
         parts.push(`<div class="item"${dir}>`);
         parts.push(`<strong>${escapeHtml(eg.label)}</strong>${eg.pageRef ? ` <span class="meta">(p. ${eg.pageRef})</span>` : ''}: ${escapeHtml(eg.statement)}`);
         if (eg.solution) parts.push(`<div><em>Solution:</em> ${escapeHtml(eg.solution).replace(/\n/g, '<br/>')}</div>`);
-        if (eg.answer) parts.push(`<div><strong>Answer:</strong> ${escapeHtml(eg.answer)}</div>`);
+        if (eg.answer) parts.push(`<div style="color:#14532d;font-weight:700;"><strong>Answer:</strong> ${escapeHtml(eg.answer)}</div>`);
         if (eg.diagramNote) parts.push(`<div class="meta">[Diagram: ${escapeHtml(eg.diagramNote)}]</div>`);
         parts.push('</div>');
       }
@@ -1183,7 +1184,7 @@ export function buildReaderWordHtml(book: ExtractedReaderBook): string {
             }
           }
           if (q.diagramNote) parts.push(`<div class="meta">[Diagram: ${escapeHtml(q.diagramNote)}]</div>`);
-          if (q.answer) parts.push(`<div><strong>Answer:</strong> ${escapeHtml(q.answer)}</div>`);
+          if (q.answer) parts.push(`<div style="color:#14532d;font-weight:700;"><strong>Answer:</strong> ${escapeHtml(q.answer)}</div>`);
           parts.push('</div>');
         }
       }
