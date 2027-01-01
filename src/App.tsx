@@ -1620,8 +1620,6 @@ export default function App() {
         }}
         showOwnerUsersButton={canManageUsers}
         onOpenOwnerUsers={() => setOwnerUsersOpen(true)}
-        onOpenOwnerWhatsApp={() => setOwnerWhatsAppOpen(true)}
-        ownerWhatsAppHref={ownerWhatsAppHref}
         onOpenOwnerShareDocs={() => setOwnerShareDocsOpen(true)}
         subscriptionStatus={userProfile?.subscriptionStatus ?? 'none'}
         onSubscribe={async () => {

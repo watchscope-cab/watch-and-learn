@@ -19,7 +19,6 @@ import {
   Loader2,
   LogOut,
   MailCheck,
-  MessageCircle,
   PanelLeftClose,
   PanelLeftOpen,
   Pencil,
@@ -63,8 +62,6 @@ interface TopBarProps {
   onSignOut?: () => Promise<void>;
   showOwnerUsersButton?: boolean;
   onOpenOwnerUsers?: () => void;
-  onOpenOwnerWhatsApp?: () => void;
-  ownerWhatsAppHref?: string;
   onOpenOwnerShareDocs?: () => void;
   subscriptionStatus?: SubscriptionStatus;
   onSubscribe?: () => Promise<void>;
@@ -106,8 +103,6 @@ export function TopBar({
   onSignOut,
   showOwnerUsersButton = false,
   onOpenOwnerUsers,
-  onOpenOwnerWhatsApp,
-  ownerWhatsAppHref,
   onOpenOwnerShareDocs,
   subscriptionStatus = 'none',
   onSubscribe,
@@ -340,42 +335,23 @@ export function TopBar({
             </button>
           )}
 
-          <div
-            data-testid="topbar-brand-share-stack"
-            className="flex flex-col items-stretch justify-center gap-0.5 shrink-0"
+          <a
+            href="#top"
+            onClick={(e) => {
+              e.preventDefault();
+              onSelectTab('home');
+            }}
+            className="font-display text-[13px] sm:text-sm font-bold tracking-tight text-white whitespace-nowrap shrink-0 inline-flex items-center gap-2 px-1 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
           >
-            <a
-              href="#top"
-              onClick={(e) => {
-                e.preventDefault();
-                onSelectTab('home');
-              }}
-              className="font-display text-[13px] sm:text-sm font-bold tracking-tight text-white whitespace-nowrap shrink-0 inline-flex items-center gap-2 px-1 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
-            >
-              <span className="inline-flex items-center justify-center w-6 h-6 rounded-[5px] overflow-hidden bg-[#0a1732] ring-1 ring-white/25 shadow-sm shrink-0">
-                <img
-                  src="/assets/aistudio/Gemini_Generated_Image_d616e6879ed27705__1__64f5b802.jpeg"
-                  alt="Digi-MBS logo"
-                  className="w-full h-full object-cover scale-[1.85] origin-[50%_40%]"
-                />
-              </span>
-              <span>Digi-MBS</span>
-            </a>
-
-            {showOwnerUsersButton && onOpenOwnerShareDocs && (
-              <button
-                type="button"
-                data-testid="topbar-owner-share-docs-btn"
-                onClick={onOpenOwnerShareDocs}
-                title="Owner only: Share Digi-MBS Documents with people"
-                aria-label="Share Digi-MBS Documents"
-                className="h-5 px-1.5 sm:px-2 text-[10px] font-bold whitespace-nowrap rounded-sm bg-white/95 hover:bg-white text-[#185abd] border border-white inline-flex items-center justify-center gap-1 shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
-              >
-                <Share2 className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
-                <span>Share</span>
-              </button>
-            )}
-          </div>
+            <span className="inline-flex items-center justify-center w-6 h-6 rounded-[5px] overflow-hidden bg-[#0a1732] ring-1 ring-white/25 shadow-sm shrink-0">
+              <img
+                src="/assets/aistudio/Gemini_Generated_Image_d616e6879ed27705__1__64f5b802.jpeg"
+                alt="Digi-MBS logo"
+                className="w-full h-full object-cover scale-[1.85] origin-[50%_40%]"
+              />
+            </span>
+            <span>Digi-MBS</span>
+          </a>
 
           <span className="hidden md:inline-block h-4 w-px bg-white/25 mx-1" aria-hidden="true" />
 
@@ -528,10 +504,10 @@ export function TopBar({
             </button>
           )}
 
-          {/* Stacked Pair 3: Account ID with owner-only WhatsApp button directly under it */}
+          {/* Stacked Pair 3: Account ID with owner-only Share button directly under it */}
           {isSignedIn && (
             <div
-              data-testid="topbar-account-whatsapp-stack"
+              data-testid="topbar-account-share-stack"
               className="flex flex-col items-stretch justify-center gap-0.5 shrink-0"
             >
               <button
@@ -556,35 +532,19 @@ export function TopBar({
                 <ChevronDown className="w-3 h-3 shrink-0 opacity-85" aria-hidden="true" />
               </button>
 
-              {showOwnerUsersButton &&
-                (ownerWhatsAppHref ? (
-                  <a
-                    href={ownerWhatsAppHref}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    data-testid="topbar-owner-whatsapp-btn"
-                    title="Share Digi-MBS app link directly on WhatsApp"
-                    aria-label="Share Digi-MBS app link on WhatsApp"
-                    className="h-5 px-1.5 sm:px-2 text-[10px] font-bold whitespace-nowrap rounded-sm bg-[#25d366] hover:bg-[#1ebe5a] text-slate-950 border border-emerald-300/80 inline-flex items-center justify-center gap-1 shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
-                  >
-                    <MessageCircle className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
-                    <span>WhatsApp</span>
-                  </a>
-                ) : (
-                  onOpenOwnerWhatsApp && (
-                    <button
-                      type="button"
-                      data-testid="topbar-owner-whatsapp-btn"
-                      onClick={onOpenOwnerWhatsApp}
-                      title="Owner only: Share app on WhatsApp & change WhatsApp number"
-                      aria-label="Share app on WhatsApp"
-                      className="h-5 px-1.5 sm:px-2 text-[10px] font-bold whitespace-nowrap rounded-sm bg-[#25d366] hover:bg-[#1ebe5a] text-slate-950 border border-emerald-300/80 inline-flex items-center justify-center gap-1 shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
-                    >
-                      <MessageCircle className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
-                      <span>WhatsApp</span>
-                    </button>
-                  )
-                ))}
+              {showOwnerUsersButton && onOpenOwnerShareDocs && (
+                <button
+                  type="button"
+                  data-testid="topbar-owner-share-docs-btn"
+                  onClick={onOpenOwnerShareDocs}
+                  title="Owner only: Share Digi-MBS app & Documents with people"
+                  aria-label="Share Digi-MBS Documents"
+                  className="h-5 px-1.5 sm:px-2 text-[10px] font-bold whitespace-nowrap rounded-sm bg-white/95 hover:bg-white text-[#185abd] border border-white inline-flex items-center justify-center gap-1 shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                >
+                  <Share2 className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
+                  <span>Share</span>
+                </button>
+              )}
             </div>
           )}
 
