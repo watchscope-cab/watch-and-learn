@@ -375,6 +375,34 @@ test('solveMathLocally skips passive definitions and examples inside exercise up
   assert.ok(solved.every((item) => item.kind !== 'topic'));
 });
 
+test('theoretical questions inside exercises are kept and routed to AI solver for statement-only theory answers', async () => {
+  const { isTheoreticalExerciseQuestion } = await import('./exerciseHelpers.ts');
+  const { solveMathLocally } = await import('./localMathSolver.ts');
+
+  assert.equal(isTheoreticalExerciseQuestion('Q1. Define a ray.'), true);
+  assert.equal(isTheoreticalExerciseQuestion('Q2. Differentiate between a line and a ray.'), true);
+  assert.equal(isTheoreticalExerciseQuestion('Q3. True or False: Every square is a rectangle.'), true);
+  assert.equal(isTheoreticalExerciseQuestion('Q4. List three properties of a parallelogram.'), true);
+  assert.equal(isTheoreticalExerciseQuestion('Q5. Fill in the blanks: A triangle has ___ sides.'), true);
+  assert.equal(isTheoreticalExerciseQuestion('Q6. Solve 2x + 4 = 10'), false);
+
+  const mixedExercise = [
+    'Exercise 2.1',
+    'Definition: Extra textbook note not numbered.',
+    'Q1. Define a prime number.',
+    'Q2. 2x + 4 = 10',
+  ].join('\n');
+  assert.equal(solveMathLocally(mixedExercise), null);
+
+  const subPartTheory = [
+    'Exercise 2.2',
+    'Q1. Answer the following:',
+    '(a) What is a rational number?',
+    '(b) 3 + 4 * 2',
+  ].join('\n');
+  assert.equal(solveMathLocally(subPartTheory), null);
+});
+
 test('Exercise 6B with noise, wrapped lines, passive theory, and duplicate parses to exactly 10 questions', async () => {
   const { parseUnsolvedQuestionList } = await import('./mathEngine.ts');
   const { parseRawTextIntoEditableRows } = await import('./inputQuality.ts');

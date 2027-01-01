@@ -461,6 +461,31 @@ export function asksForExampleOrDefinition(rawText: string): boolean {
 }
 
 /**
+ * Returns true when an exercise question/sub-part asks for a theoretical answer
+ * (e.g. Define..., What is/are..., State..., Differentiate..., List properties...,
+ * True or False..., Fill in the blank..., Give reason/Why...).
+ */
+export function isTheoreticalExerciseQuestion(rawText: string): boolean {
+  const text = String(rawText ?? '').trim();
+  if (!text) return false;
+  return (
+    asksForExampleOrDefinition(text) ||
+    /\b(?:differentiate|distinguish)\b/i.test(text) ||
+    /\bdifference\s+between\b/i.test(text) ||
+    /\btrue\s+or\s+false\b/i.test(text) ||
+    /\bfill\s+in\s+the\s+blanks?\b/i.test(text) ||
+    /\bgive\s+(?:a\s+|two\s+|three\s+|\d+\s+)?reasons?\b/i.test(text) ||
+    /\bexplain\s+(?:why|the|how|briefly|in\s+your\s+own\s+words)\b/i.test(text) ||
+    /\bstate\s+(?:the|any|two|three|\d+|whether|why|what)\b/i.test(text) ||
+    /\b(?:list|name|write|mention|enumerate)\s+(?:any\s+|the\s+|two\s+|three\s+|four\s+|\d+\s+)?(?:types?|kinds?|properties|characteristics|features|laws?|rules?|theorems?|conditions?|parts?|uses?|examples?|differences?)\b/i.test(
+      text,
+    ) ||
+    /\bshort\s+note\s+on\b/i.test(text) ||
+    /\bclassify\s+(?:the\s+following|each|these)\b/i.test(text)
+  );
+}
+
+/**
  * Returns true for passive textbook theory/definition/example lines (e.g.
  * "Definition: ...", "Theorem 1: ...", "Solved Example: ...", "Example 1: ...")
  * that are NOT numbered exercise questions asking the student to define/give an example.

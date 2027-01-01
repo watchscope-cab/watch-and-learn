@@ -75,3 +75,23 @@ test('partitionLocalSolveList keeps rich parent instruction headings attached to
   assert.equal(result.items[2].questionNumber, 'Q2 (a)');
   assert.equal(result.items[2].question, 'Round to 2 decimal places: 15% of 83');
 });
+
+test('partitionLocalSolveList keeps theoretical questions inside exercises unresolved for statement-only theory solving', () => {
+  const input = [
+    'Exercise 3.1',
+    '1. Define a prime number.',
+    '2. 2x + 4 = 10',
+    '3. Differentiate between a line and a ray.',
+    '4. True or False: Every square is a rectangle.',
+  ].join('\n');
+
+  const result = partitionLocalSolveList(input, 'Class 6');
+  assert.equal(result.items.length, 4);
+  assert.equal(result.solvedCount, 1);
+  assert.deepEqual(result.unresolvedIndices, [0, 2, 3]);
+  assert.equal(result.items[0].exercise, 'Exercise 3.1');
+  assert.equal(result.items[0].questionNumber, 'Q1');
+  assert.equal(result.items[1].answer, 'x = 3');
+  assert.equal(result.items[2].questionNumber, 'Q3');
+  assert.equal(result.items[3].questionNumber, 'Q4');
+});

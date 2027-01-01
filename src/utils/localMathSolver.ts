@@ -7,6 +7,7 @@ import {
   detectExerciseHeading,
   hasExerciseContent,
   isPassiveTheoryOrExampleLine,
+  isTheoreticalExerciseQuestion,
   normalizeQuestionPartLabel,
   sortExerciseProblemsByQuestionAndPart,
 } from './exerciseHelpers.ts';
@@ -1252,6 +1253,9 @@ export function solveMathLocally(query: string): MathSolution[] | null {
 
     const sub = activeParent ? detectStandaloneSubPart(line) : null;
     if (sub && activeParent) {
+      if (exerciseOnlyMode && isTheoreticalExerciseQuestion(sub.body)) {
+        return null;
+      }
       const res = solveSingleMathLocally(sub.body);
       if (!res) return null;
       const sanitizedRes =
@@ -1272,6 +1276,10 @@ export function solveMathLocally(query: string): MathSolution[] | null {
         questionNumber: `${activeParent} (${sub.subLabel})`,
       });
       continue;
+    }
+
+    if (exerciseOnlyMode && isTheoreticalExerciseQuestion(line)) {
+      return null;
     }
 
     const res = solveSingleMathLocally(line);

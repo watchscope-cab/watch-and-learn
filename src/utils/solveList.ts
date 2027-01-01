@@ -1,6 +1,7 @@
 import type { MathSolution } from '../types/math';
 import { parseUnsolvedQuestionList } from './mathEngine.ts';
 import { solveSingleMathLocally } from './localMathSolver.ts';
+import { hasExerciseContent, isTheoreticalExerciseQuestion } from './exerciseHelpers.ts';
 
 export interface PartitionedSolveList {
   items: MathSolution[];
@@ -19,6 +20,7 @@ export function partitionLocalSolveList(
   topicLabel?: string,
 ): PartitionedSolveList {
   const parsed = parseUnsolvedQuestionList(rawText, topicLabel);
+  const exerciseMode = hasExerciseContent(rawText);
   const items: MathSolution[] = [];
   const unresolvedIndices: number[] = [];
   let solvedCount = 0;
@@ -28,6 +30,15 @@ export function partitionLocalSolveList(
       entry.kind === 'topic' && entry.definition?.trim()
         ? entry.definition.trim()
         : entry.question;
+    if (
+      exerciseMode &&
+      entry.kind !== 'topic' &&
+      isTheoreticalExerciseQuestion(sourceText)
+    ) {
+      items.push(entry);
+      unresolvedIndices.push(idx);
+      return;
+    }
     const solved = solveSingleMathLocally(sourceText);
     if (solved && solved.answer?.trim() && Array.isArray(solved.steps) && solved.steps.length > 0) {
       const hasMergedExample =
