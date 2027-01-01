@@ -71,6 +71,30 @@ export function clearLegacyUnscopedStorage(
   }
 }
 
+export const USER_INPUT_STORAGE_KEYS = [
+  'mathboard_board_session_v1',
+  'mathboard_solve_cache_v1',
+  'mathboard_solver_history_v1',
+  'digimbs_book_reader_v1',
+  'mathboard_custom_problems_v1',
+] as const;
+
+export function clearUserInputLocalStorage(
+  uid: string | null | undefined = activeUserScopeUid,
+  storage: StorageLike | null = getDefaultStorage(),
+): void {
+  if (!storage) return;
+  for (const baseKey of USER_INPUT_STORAGE_KEYS) {
+    const key = scopedStorageKey(baseKey, uid);
+    if (!key) continue;
+    try {
+      storage.removeItem(key);
+    } catch {
+      // Ignore storage access errors
+    }
+  }
+}
+
 export interface SavedBoardSession {
   activeTab: WorkspaceTab;
   selectedTopicId: string;

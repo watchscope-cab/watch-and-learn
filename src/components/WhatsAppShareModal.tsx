@@ -22,6 +22,7 @@ import {
   WHATSAPP_MESSAGE_MAX_LENGTH,
   WHATSAPP_NUMBER_MAX_LENGTH,
   WHATSAPP_URL_MAX_LENGTH,
+  type WhatsAppOwnerSettings,
 } from '../utils/whatsappShare';
 import {
   loadOwnerWhatsAppSettingsCloud,
@@ -34,6 +35,7 @@ interface WhatsAppShareModalProps {
   ownerUid: string;
   ownerEmail?: string | null;
   onClose: () => void;
+  onSettingsSaved?: (settings: WhatsAppOwnerSettings) => void;
 }
 
 export function WhatsAppShareModal({
@@ -41,6 +43,7 @@ export function WhatsAppShareModal({
   ownerUid,
   ownerEmail,
   onClose,
+  onSettingsSaved,
 }: WhatsAppShareModalProps) {
   const [whatsappNumber, setWhatsappNumber] = useState('');
   const [savedNumber, setSavedNumber] = useState('');
@@ -154,6 +157,7 @@ export function WhatsAppShareModal({
       setShareUrl(saved.shareUrl);
       setShareMessage(saved.shareMessage);
       setEditingNumber(!saved.whatsappNumber);
+      onSettingsSaved?.(saved);
       setFeedback({
         kind: 'success',
         text: saved.whatsappNumber

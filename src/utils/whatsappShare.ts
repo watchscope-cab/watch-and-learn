@@ -87,3 +87,69 @@ export function formatWhatsAppDisplayNumber(raw: string): string {
   if (!digits) return 'Not set';
   return trimmed.startsWith('+') ? trimmed : `+${digits}`;
 }
+
+export function buildOwnerDocShareMessage(params: {
+  bookName?: string;
+  subject?: string;
+  classLevel?: number;
+  chapterCount?: number;
+  questionCount?: number;
+  appUrl?: string;
+}): string {
+  const cleanUrl = (params.appUrl || DEFAULT_SHARED_APP_URL).trim() || DEFAULT_SHARED_APP_URL;
+  const cleanName = (params.bookName || '').trim();
+  if (!cleanName) {
+    return buildDefaultWhatsAppMessage(cleanUrl);
+  }
+  const details: string[] = [];
+  if (typeof params.classLevel === 'number' && params.classLevel >= 1 && params.classLevel <= 12) {
+    details.push(`Class ${params.classLevel}`);
+  }
+  if (params.subject?.trim()) {
+    details.push(params.subject.trim());
+  }
+  const counts: string[] = [];
+  if (typeof params.chapterCount === 'number' && params.chapterCount > 0) {
+    counts.push(`${params.chapterCount} ${params.chapterCount === 1 ? 'chapter' : 'chapters'}`);
+  }
+  if (typeof params.questionCount === 'number' && params.questionCount > 0) {
+    counts.push(`${params.questionCount} ${params.questionCount === 1 ? 'question' : 'questions'}`);
+  }
+  return [
+    `Digi-MBS Document: ${cleanName}`,
+    ...(details.length > 0 ? [`Level: ${details.join(' · ')}`] : []),
+    ...(counts.length > 0 ? [`Contents: ${counts.join(' · ')}`] : []),
+    '',
+    'Open Digi-MBS to read, study, and solve step-by-step:',
+    cleanUrl,
+  ].join('\n');
+}
+
+export function ensureAppLinkInWhatsAppMessage(message?: string, appUrl?: string): string {
+  const rawUrl = (appUrl || '').trim();
+  const safeUrl =
+    /^https?:\/\//i.test(rawUrl) && rawUrl.length <= WHATSAPP_URL_MAX_LENGTH
+      ? rawUrl
+      : DEFAULT_SHARED_APP_URL;
+  const trimmedMsg = (message || '').trim();
+  if (!trimmedMsg) {
+    return buildDefaultWhatsAppMessage(safeUrl);
+  }
+  if (trimmedMsg.includes(safeUrl) || /https?:\/\/\S+/i.test(trimmedMsg)) {
+    return trimmedMsg.slice(0, WHATSAPP_MESSAGE_MAX_LENGTH);
+  }
+  const suffix = `\n\nOpen Digi-MBS: ${safeUrl}`;
+  const maxBodyLen = Math.max(0, WHATSAPP_MESSAGE_MAX_LENGTH - suffix.length);
+  return `${trimmedMsg.slice(0, maxBodyLen).trimEnd()}${suffix}`;
+}
+
+export function buildDirectWhatsAppShareUrl(options?: {
+  shareMessage?: string;
+  shareUrl?: string;
+}): string {
+  const messageWithLink = ensureAppLinkInWhatsAppMessage(
+    options?.shareMessage,
+    options?.shareUrl,
+  );
+  return buildWhatsAppShareUrl(messageWithLink);
+}

@@ -26,6 +26,7 @@ import { AuthModal, type AuthModalMode } from './components/AuthModal';
 import { ClassSelectorModal } from './components/ClassSelectorModal';
 import { OwnerUsersModal } from './components/OwnerUsersModal';
 import { WhatsAppShareModal } from './components/WhatsAppShareModal';
+import { OwnerShareDocsModal } from './components/OwnerShareDocsModal';
 import { MyDocumentsModal } from './components/MyDocumentsModal';
 import { QuickGuideModal } from './components/QuickGuideModal';
 import { MobileBottomNav } from './components/MobileBottomNav';
@@ -40,6 +41,7 @@ import { testConnection } from './lib/firebase';
 import { subscribeToAuth } from './utils/googleAuth';
 import {
   ensureUserProfile,
+  requestAppSubscription,
   sendAccountVerificationEmail,
   signOutAccount,
   updateAccountDisplayName,
@@ -64,6 +66,7 @@ import { solveSingleMathLocally } from './utils/localMathSolver';
 import { prewarmOfflineOcrAssets } from './utils/offlineOcr';
 import {
   clearLegacyUnscopedStorage,
+  clearUserInputLocalStorage,
   loadBoardSession,
   lookupCachedSolution,
   saveBoardSession,
@@ -76,10 +79,21 @@ import {
   formatExtractedBookAsBookish,
 } from './utils/myDocumentsConstants';
 import {
+  deleteAllMyDocumentsCloud,
   deleteMyDocumentCloud,
   loadMyDocumentsCloud,
   saveMyDocumentCloud,
 } from './utils/myDocumentsService';
+import {
+  buildDefaultWhatsAppMessage,
+  buildDirectWhatsAppShareUrl,
+  DEFAULT_SHARED_APP_URL,
+  type WhatsAppOwnerSettings,
+} from './utils/whatsappShare';
+import {
+  loadOwnerWhatsAppSettingsCloud,
+  readCachedOwnerWhatsAppSettings,
+} from './utils/whatsappSettingsService';
 
 const STORAGE_PROGRESS_KEY = 'mathboard_completed_problems_v1';
 const STORAGE_PREFS_KEY = 'mathboard_board_prefs_v1';
@@ -311,6 +325,7 @@ export default function App() {
   const [authModalMode, setAuthModalMode] = useState<AuthModalMode>('signup');
   const [ownerUsersOpen, setOwnerUsersOpen] = useState<boolean>(false);
   const [ownerWhatsAppOpen, setOwnerWhatsAppOpen] = useState<boolean>(false);
+  const [ownerShareDocsOpen, setOwnerShareDocsOpen] = useState<boolean>(false);
   const [myDocumentsOpen, setMyDocumentsOpen] = useState<boolean>(false);
   const [quickGuideOpen, setQuickGuideOpen] = useState<boolean>(false);
   const [isFileDragging, setIsFileDragging] = useState<boolean>(false);
@@ -330,6 +345,36 @@ export default function App() {
   const [hasSolverInput, setHasSolverInput] = useState<boolean>(false);
   const { isInstallable, isInstalled, platform, install } = usePWAInstall();
   const canManageUsers = isOwnerAdmin(currentUser);
+  const [ownerWhatsAppSettings, setOwnerWhatsAppSettings] = useState<WhatsAppOwnerSettings>(() => ({
+    whatsappNumber: '',
+    shareUrl: DEFAULT_SHARED_APP_URL,
+    shareMessage: buildDefaultWhatsAppMessage(DEFAULT_SHARED_APP_URL),
+  }));
+
+  useEffect(() => {
+    if (!canManageUsers || !currentUser?.uid) {
+      setOwnerWhatsAppSettings({
+        whatsappNumber: '',
+        shareUrl: DEFAULT_SHARED_APP_URL,
+        shareMessage: buildDefaultWhatsAppMessage(DEFAULT_SHARED_APP_URL),
+      });
+      return;
+    }
+    let active = true;
+    setOwnerWhatsAppSettings(readCachedOwnerWhatsAppSettings(currentUser.uid));
+    void loadOwnerWhatsAppSettingsCloud(currentUser.uid)
+      .then(({ settings }) => {
+        if (active) setOwnerWhatsAppSettings(settings);
+      })
+      .catch(() => {
+        // Keep cached/default Digi-MBS link ready so direct WhatsApp sharing always works
+      });
+    return () => {
+      active = false;
+    };
+  }, [canManageUsers, currentUser?.uid]);
+
+  const ownerWhatsAppHref = buildDirectWhatsAppShareUrl(ownerWhatsAppSettings);
 
   const workspaceExistsInCloudRef = useRef<boolean>(false);
   const lastSavedWorkspaceFpRef = useRef<string>('');
@@ -1383,6 +1428,42 @@ export default function App() {
     [currentUser?.uid],
   );
 
+  const handleDeleteAllReaderBooks = useCallback(() => {
+    setReaderBooks([]);
+    myDocIdsInCloudRef.current.clear();
+    if (currentUser?.uid) {
+      const uid = currentUser.uid;
+      setMyDocumentsSyncing(true);
+      void deleteAllMyDocumentsCloud(uid)
+        .catch(() => {
+          // Structured error already logged by handleFirestoreError
+        })
+        .finally(() => {
+          setMyDocumentsSyncing(false);
+        });
+    }
+  }, [currentUser?.uid]);
+
+  const handleDeleteAllInputData = useCallback(async () => {
+    handleDeleteAllInputAndOutput();
+    setSolverHistory([]);
+    setReaderBooks([]);
+    myDocIdsInCloudRef.current.clear();
+    clearUserInputLocalStorage(currentUser?.uid ?? null);
+    if (currentUser?.uid) {
+      const uid = currentUser.uid;
+      setMyDocumentsSyncing(true);
+      try {
+        await Promise.all([
+          clearAllSolverHistoryCloud(uid),
+          deleteAllMyDocumentsCloud(uid),
+        ]);
+      } finally {
+        setMyDocumentsSyncing(false);
+      }
+    }
+  }, [currentUser?.uid, handleDeleteAllInputAndOutput]);
+
   const handleSelectWorkspaceTab = useCallback((tab: WorkspaceTab) => {
     setActiveTab(tab);
     setPanelOpen(true);
@@ -1526,10 +1607,12 @@ export default function App() {
           if (updated) setUserProfile(updated);
         }}
         onSendVerificationEmail={sendAccountVerificationEmail}
+        onDeleteAllInputData={handleDeleteAllInputData}
         onSignOut={async () => {
           const signingOutUid = currentUser?.uid ?? null;
           setOwnerUsersOpen(false);
           setOwnerWhatsAppOpen(false);
+          setOwnerShareDocsOpen(false);
           setMyDocumentsOpen(false);
           await signOutAccount();
           setActiveStorageUserScope(null);
@@ -1538,6 +1621,27 @@ export default function App() {
         showOwnerUsersButton={canManageUsers}
         onOpenOwnerUsers={() => setOwnerUsersOpen(true)}
         onOpenOwnerWhatsApp={() => setOwnerWhatsAppOpen(true)}
+        ownerWhatsAppHref={ownerWhatsAppHref}
+        onOpenOwnerShareDocs={() => setOwnerShareDocsOpen(true)}
+        subscriptionStatus={userProfile?.subscriptionStatus ?? 'none'}
+        onSubscribe={async () => {
+          const nextStatus = await requestAppSubscription();
+          setUserProfile((prev) =>
+            prev
+              ? { ...prev, subscriptionStatus: nextStatus }
+              : currentUser
+                ? {
+                    uid: currentUser.uid,
+                    name: currentUser.displayName || 'Digi-MBS User',
+                    email: currentUser.email || '',
+                    authProvider: currentUser.providerData.some((p) => p.providerId === 'google.com')
+                      ? 'google'
+                      : 'password',
+                    subscriptionStatus: nextStatus,
+                  }
+                : null,
+          );
+        }}
         selectedClass={selectedClass}
         onOpenClassPicker={() => setClassPickerOpen(true)}
         landscapeMode={landscapeMode}
@@ -1826,6 +1930,20 @@ export default function App() {
           ownerUid={currentUser.uid}
           ownerEmail={currentUser.email}
           onClose={() => setOwnerWhatsAppOpen(false)}
+          onSettingsSaved={(saved) => setOwnerWhatsAppSettings(saved)}
+        />
+      )}
+
+      {canManageUsers && currentUser && (
+        <OwnerShareDocsModal
+          open={ownerShareDocsOpen}
+          ownerEmail={currentUser.email}
+          books={readerBooks}
+          onClose={() => setOwnerShareDocsOpen(false)}
+          onCustomizeWhatsApp={() => {
+            setOwnerShareDocsOpen(false);
+            setOwnerWhatsAppOpen(true);
+          }}
         />
       )}
 
@@ -1838,6 +1956,7 @@ export default function App() {
         onOpenReaderTab={() => setActiveTab('reader')}
         onUpdateBook={handleSaveReaderBook}
         onDeleteBook={handleDeleteReaderBook}
+        onDeleteAllBooks={handleDeleteAllReaderBooks}
         onOpenOnBoard={(solutions, sourceLabel, showList, initialIndex) => {
           setActiveTab('home');
           loadSolutionsToBoard(solutions, initialIndex ?? 0, sourceLabel, Boolean(showList));

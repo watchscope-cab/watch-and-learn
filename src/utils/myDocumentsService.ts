@@ -207,3 +207,31 @@ export async function deleteMyDocumentCloud(uid: string, docIdRaw: string): Prom
     handleFirestoreError(error, OperationType.DELETE, docPath);
   }
 }
+
+/**
+ * Deletes all private My Documents (and their child chapter documents)
+ * strictly belonging to `uid`.
+ */
+export async function deleteAllMyDocumentsCloud(uid: string): Promise<number> {
+  const safeUid = uid.trim();
+  if (!safeUid) return 0;
+  const basePath = `users/${safeUid}/myDocuments`;
+
+  try {
+    const docsQuery = query(
+      collection(db, 'users', safeUid, 'myDocuments'),
+      where('uid', '==', safeUid),
+      limit(MY_DOC_MAX_DOCS),
+    );
+    const snap = await getDocs(docsQuery);
+    let deletedCount = 0;
+    for (const d of snap.docs) {
+      const ok = await deleteMyDocumentCloud(safeUid, d.id);
+      if (ok) deletedCount += 1;
+    }
+    return deletedCount;
+  } catch (error) {
+    if (isFirestoreOfflineError(error)) return 0;
+    handleFirestoreError(error, OperationType.DELETE, basePath);
+  }
+}

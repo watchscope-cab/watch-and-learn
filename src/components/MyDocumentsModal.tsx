@@ -33,6 +33,7 @@ interface MyDocumentsModalProps {
   onOpenReaderTab: () => void;
   onUpdateBook: (updated: ExtractedReaderBook) => void;
   onDeleteBook: (bookId: string) => void;
+  onDeleteAllBooks?: () => void;
   onOpenOnBoard: (
     solutions: MathSolution[],
     sourceLabel: string,
@@ -65,16 +66,19 @@ export function MyDocumentsModal({
   onOpenReaderTab,
   onUpdateBook,
   onDeleteBook,
+  onDeleteAllBooks,
   onOpenOnBoard,
 }: MyDocumentsModalProps) {
   const [search, setSearch] = useState('');
   const [bookStyleTargetId, setBookStyleTargetId] = useState<string | null>(null);
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
+  const [confirmDeleteAll, setConfirmDeleteAll] = useState(false);
   const [exportingPdfId, setExportingPdfId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) {
       setPendingDeleteId(null);
+      setConfirmDeleteAll(false);
       setBookStyleTargetId(null);
       return;
     }
@@ -175,18 +179,59 @@ export function MyDocumentsModal({
               />
             </div>
 
-            <button
-              type="button"
-              onClick={() => {
-                onClose();
-                onOpenReaderTab();
-              }}
-              data-testid="my-documents-new-btn"
-              className="px-3 py-1.5 rounded-sm bg-[#185abd] hover:bg-[#104799] text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
-            >
-              <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Extract New Book / File</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {books.length > 0 &&
+                onDeleteAllBooks &&
+                (confirmDeleteAll ? (
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[11px] text-red-700 font-semibold">
+                      Delete all {books.length}?
+                    </span>
+                    <button
+                      type="button"
+                      data-testid="my-documents-confirm-delete-all-btn"
+                      onClick={() => {
+                        onDeleteAllBooks();
+                        setConfirmDeleteAll(false);
+                        setPendingDeleteId(null);
+                      }}
+                      className="px-2.5 py-1.5 rounded-sm bg-red-600 hover:bg-red-700 text-white text-[11px] font-semibold"
+                    >
+                      Yes, Delete All
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteAll(false)}
+                      className="px-2 py-1.5 rounded-sm border border-slate-300 bg-white text-[11px] font-semibold text-slate-600"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    data-testid="my-documents-delete-all-btn"
+                    onClick={() => setConfirmDeleteAll(true)}
+                    className="px-2.5 py-1.5 rounded-sm border border-red-200 bg-white hover:bg-red-50 text-red-700 text-xs font-semibold inline-flex items-center gap-1 transition-colors"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Delete All</span>
+                  </button>
+                ))}
+
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenReaderTab();
+                }}
+                data-testid="my-documents-new-btn"
+                className="px-3 py-1.5 rounded-sm bg-[#185abd] hover:bg-[#104799] text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
+              >
+                <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Extract New Book / File</span>
+              </button>
+            </div>
           </div>
 
           {/* Document Cards */}

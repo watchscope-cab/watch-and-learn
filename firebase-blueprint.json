@@ -31,6 +31,11 @@
           "description": "Authentication provider used to create the account.",
           "enum": ["password", "google"]
         },
+        "subscriptionStatus": {
+          "type": "string",
+          "description": "User app subscription status ('none' = not requested, 'pending' = user clicked Subscribe waiting for owner, 'allowed' = approved by verified owner).",
+          "enum": ["none", "pending", "allowed"]
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -661,7 +666,7 @@
       "schema": {
         "$ref": "#/entities/UserProfile"
       },
-      "description": "Owner-only user profile documents containing name and email (PII). Verified app owner (uae00751@gmail.com) has read-only list/get access for the USERs directory only."
+      "description": "Owner-only user profile documents containing name, email (PII), and subscriptionStatus. Verified app owner (uae00751@gmail.com) has list/get access for the USERs directory and may update only subscriptionStatus ('allowed' or 'none')."
     },
     "/users/{userId}/appState/{stateId}": {
       "schema": {

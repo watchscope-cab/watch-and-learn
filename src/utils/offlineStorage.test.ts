@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   clearLegacyUnscopedStorage,
+  clearUserInputLocalStorage,
   isNetworkOfflineError,
   LEGACY_UNSCOPED_STORAGE_KEYS,
   loadBoardSession,
@@ -15,6 +16,7 @@ import {
   setActiveStorageUserScope,
   STORAGE_BOARD_SESSION_KEY,
   STORAGE_SOLVE_CACHE_KEY,
+  USER_INPUT_STORAGE_KEYS,
 } from './offlineStorage';
 import type { MathSolution } from '../types/math';
 
@@ -154,6 +156,27 @@ test('clearLegacyUnscopedStorage removes all old shared keys', () => {
   for (const key of LEGACY_UNSCOPED_STORAGE_KEYS) {
     assert.equal(storage.getItem(key), null);
   }
+});
+
+test('clearUserInputLocalStorage removes only the target user input/history/document keys', () => {
+  const storage = createMemoryStorage();
+  for (const baseKey of USER_INPUT_STORAGE_KEYS) {
+    storage.setItem(scopedStorageKey(baseKey, 'uid_one')!, 'old-data');
+    storage.setItem(scopedStorageKey(baseKey, 'uid_two')!, 'other-user-data');
+  }
+  const prefsKey = scopedStorageKey('mathboard_board_prefs_v1', 'uid_one')!;
+  const classKey = scopedStorageKey('mathboard_selected_class_v1', 'uid_one')!;
+  storage.setItem(prefsKey, '{"theme":"whiteboard"}');
+  storage.setItem(classKey, '6');
+
+  clearUserInputLocalStorage('uid_one', storage);
+
+  for (const baseKey of USER_INPUT_STORAGE_KEYS) {
+    assert.equal(storage.getItem(scopedStorageKey(baseKey, 'uid_one')!), null);
+    assert.equal(storage.getItem(scopedStorageKey(baseKey, 'uid_two')!), 'other-user-data');
+  }
+  assert.equal(storage.getItem(prefsKey), '{"theme":"whiteboard"}');
+  assert.equal(storage.getItem(classKey), '6');
 });
 
 test('isNetworkOfflineError recognizes fetch failures', () => {

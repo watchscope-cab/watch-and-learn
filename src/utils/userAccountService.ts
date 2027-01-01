@@ -31,12 +31,19 @@ import {
 import { signOutGoogleClassroom } from './googleAuth';
 
 export type AccountProvider = 'password' | 'google';
+export type SubscriptionStatus = 'none' | 'pending' | 'allowed';
+
+export function normalizeSubscriptionStatus(raw: unknown): SubscriptionStatus {
+  if (raw === 'allowed' || raw === 'pending') return raw;
+  return 'none';
+}
 
 export interface UserProfileDoc {
   uid: string;
   name: string;
   email: string;
   authProvider: AccountProvider;
+  subscriptionStatus?: SubscriptionStatus;
 }
 
 function resolveProfileName(rawName: string | null | undefined, email: string): string {
@@ -84,6 +91,7 @@ export async function fetchUserProfile(uid: string): Promise<UserProfileDoc | nu
       name: String(data.name || ''),
       email: String(data.email || ''),
       authProvider: data.authProvider === 'google' ? 'google' : 'password',
+      subscriptionStatus: normalizeSubscriptionStatus(data.subscriptionStatus),
     };
   } catch (error) {
     if (isFirestoreOfflineError(error)) {
@@ -118,6 +126,7 @@ export async function ensureUserProfile(
           name: String(data.name || fallback.name),
           email: String(data.email || fallback.email),
           authProvider: data.authProvider === 'google' ? 'google' : 'password',
+          subscriptionStatus: normalizeSubscriptionStatus(data.subscriptionStatus),
         };
       }
     } catch (error) {
@@ -226,6 +235,31 @@ export async function updateAccountDisplayName(name: string): Promise<UserProfil
   } catch (error) {
     if (isFirestoreOfflineError(error)) {
       return { ...existing, name: cleanName };
+    }
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function requestAppSubscription(): Promise<SubscriptionStatus> {
+  const user = auth.currentUser;
+  if (!user) return 'none';
+  const path = `users/${user.uid}`;
+  let existing = await fetchUserProfile(user.uid);
+  if (!existing) {
+    existing = await ensureUserProfile(user);
+  }
+  if (existing?.subscriptionStatus === 'allowed') {
+    return 'allowed';
+  }
+  try {
+    await updateDoc(doc(db, 'users', user.uid), {
+      subscriptionStatus: 'pending',
+      updatedAt: serverTimestamp(),
+    });
+    return 'pending';
+  } catch (error) {
+    if (isFirestoreOfflineError(error)) {
+      return 'pending';
     }
     handleFirestoreError(error, OperationType.UPDATE, path);
   }

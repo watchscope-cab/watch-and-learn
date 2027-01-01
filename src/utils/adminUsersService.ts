@@ -1,8 +1,11 @@
 import {
   collection,
+  doc,
   getDocs,
   limit,
   query,
+  serverTimestamp,
+  updateDoc,
 } from 'firebase/firestore';
 import {
   db,
@@ -10,7 +13,11 @@ import {
   isFirestoreOfflineError,
   OperationType,
 } from '../lib/firebase';
-import type { AccountProvider } from './userAccountService';
+import {
+  normalizeSubscriptionStatus,
+  type AccountProvider,
+  type SubscriptionStatus,
+} from './userAccountService';
 
 export const OWNER_ADMIN_EMAIL = 'uae00751@gmail.com';
 const MAX_ADMIN_USERS_LOAD = 200;
@@ -20,6 +27,7 @@ export interface AdminUserRecord {
   name: string;
   email: string;
   authProvider: AccountProvider;
+  subscriptionStatus: SubscriptionStatus;
   createdAtMs: number;
   updatedAtMs: number;
 }
@@ -70,6 +78,7 @@ export async function loadAllUsersForOwner(): Promise<AdminUserRecord[]> {
         name: String(data.name || 'Unnamed User'),
         email: String(data.email || ''),
         authProvider: data.authProvider === 'google' ? 'google' : 'password',
+        subscriptionStatus: normalizeSubscriptionStatus(data.subscriptionStatus),
         createdAtMs: readTimestampMs(data.createdAt),
         updatedAtMs: readTimestampMs(data.updatedAt),
       };
@@ -79,5 +88,23 @@ export async function loadAllUsersForOwner(): Promise<AdminUserRecord[]> {
   } catch (error) {
     if (isFirestoreOfflineError(error)) return [];
     handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function setUserSubscriptionStatusForOwner(
+  targetUid: string,
+  nextStatus: 'allowed' | 'none',
+): Promise<'allowed' | 'none'> {
+  const safeUid = targetUid.trim();
+  const path = `users/${safeUid}`;
+  try {
+    await updateDoc(doc(db, 'users', safeUid), {
+      subscriptionStatus: nextStatus,
+      updatedAt: serverTimestamp(),
+    });
+    return nextStatus;
+  } catch (error) {
+    if (isFirestoreOfflineError(error)) return nextStatus;
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }

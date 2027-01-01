@@ -2,8 +2,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   buildDefaultWhatsAppMessage,
+  buildDirectWhatsAppShareUrl,
+  buildOwnerDocShareMessage,
   buildWhatsAppShareUrl,
   DEFAULT_SHARED_APP_URL,
+  ensureAppLinkInWhatsAppMessage,
   formatWhatsAppDisplayNumber,
   normalizeWhatsAppDigits,
   sanitizeWhatsAppSettings,
@@ -57,4 +60,48 @@ test('buildDefaultWhatsAppMessage includes app URL and key capabilities', () => 
   assert.ok(msg.includes('Digi-MBS'));
   assert.equal(formatWhatsAppDisplayNumber(''), 'Not set');
   assert.equal(formatWhatsAppDisplayNumber('971501234567'), '+971501234567');
+});
+
+test('buildOwnerDocShareMessage falls back to default app message or formats document metadata', () => {
+  const fallback = buildOwnerDocShareMessage({ appUrl: 'https://example.com/digi' });
+  assert.equal(fallback, buildDefaultWhatsAppMessage('https://example.com/digi'));
+
+  const docMsg = buildOwnerDocShareMessage({
+    bookName: 'Algebra Book 6',
+    subject: 'Mathematics',
+    classLevel: 6,
+    chapterCount: 1,
+    questionCount: 12,
+    appUrl: 'https://example.com/digi',
+  });
+  assert.ok(docMsg.includes('Digi-MBS Document: Algebra Book 6'));
+  assert.ok(docMsg.includes('Level: Class 6 · Mathematics'));
+  assert.ok(docMsg.includes('Contents: 1 chapter · 12 questions'));
+  assert.ok(docMsg.includes('https://example.com/digi'));
+});
+
+test('ensureAppLinkInWhatsAppMessage and buildDirectWhatsAppShareUrl always include app link', () => {
+  const withAppended = ensureAppLinkInWhatsAppMessage(
+    'Try Digi-MBS today!',
+    'https://example.com/digi',
+  );
+  assert.ok(withAppended.includes('Try Digi-MBS today!'));
+  assert.ok(withAppended.includes('Open Digi-MBS: https://example.com/digi'));
+
+  const kept = ensureAppLinkInWhatsAppMessage(
+    'Open https://custom.example.com/math',
+    'https://example.com/digi',
+  );
+  assert.equal(kept, 'Open https://custom.example.com/math');
+
+  const directUrl = buildDirectWhatsAppShareUrl({
+    shareMessage: 'Check out Digi-MBS',
+    shareUrl: 'https://example.com/digi',
+  });
+  assert.ok(directUrl.startsWith('https://wa.me/?text='));
+  assert.ok(decodeURIComponent(directUrl).includes('https://example.com/digi'));
+
+  const defaultDirectUrl = buildDirectWhatsAppShareUrl();
+  assert.ok(defaultDirectUrl.startsWith('https://wa.me/?text='));
+  assert.ok(decodeURIComponent(defaultDirectUrl).includes(DEFAULT_SHARED_APP_URL));
 });

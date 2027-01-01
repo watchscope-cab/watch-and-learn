@@ -68,10 +68,9 @@ service cloud.firestore {
 
     function isValidUserProfile(data, userId) {
       return data.keys().hasAll(['uid', 'name', 'email', 'authProvider', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'name', 'email', 'authProvider', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'name', 'email', 'authProvider', 'subscriptionStatus', 'createdAt', 'updatedAt'])
         && data.uid is string
         && isValidId(data.uid)
-        && data.uid == request.auth.uid
         && data.uid == userId
         && data.name is string
         && data.name.size() >= 2
@@ -80,9 +79,9 @@ service cloud.firestore {
         && data.email.size() >= 5
         && data.email.size() <= 254
         && data.email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$')
-        && matchesAuthEmail(data.email)
         && data.authProvider is string
         && data.authProvider in ['password', 'google']
+        && (!('subscriptionStatus' in data) || (data.subscriptionStatus is string && data.subscriptionStatus in ['none', 'pending', 'allowed']))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -94,6 +93,31 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'updatedAt']);
+    }
+
+    function isSubscribeRequestAction() {
+      return incoming().uid == existing().uid
+        && incoming().name == existing().name
+        && incoming().email == existing().email
+        && incoming().authProvider == existing().authProvider
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && 'subscriptionStatus' in incoming()
+        && incoming().subscriptionStatus == 'pending'
+        && (!('subscriptionStatus' in existing()) || existing().subscriptionStatus != 'allowed')
+        && incoming().diff(existing()).affectedKeys().hasOnly(['subscriptionStatus', 'updatedAt']);
+    }
+
+    function isAdminSetSubscriptionAction() {
+      return incoming().uid == existing().uid
+        && incoming().name == existing().name
+        && incoming().email == existing().email
+        && incoming().authProvider == existing().authProvider
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && 'subscriptionStatus' in incoming()
+        && incoming().subscriptionStatus in ['none', 'allowed']
+        && incoming().diff(existing()).affectedKeys().hasOnly(['subscriptionStatus', 'updatedAt']);
     }
 
     function isValidWorkspaceState(data, userId) {
@@ -626,7 +650,7 @@ service cloud.firestore {
         ]);
     }
 
-    // Owner-only user profiles (verified app owner has read-only directory access for USERs panel)
+    // Owner-only user profiles (verified app owner has USERs directory access and subscription approval only)
     match /users/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
       allow list: if isSignedIn() && isAdmin();
@@ -635,14 +659,19 @@ service cloud.firestore {
         && isValidId(userId)
         && isValidUserProfile(incoming(), userId)
         && isOwner(userId)
+        && incoming().uid == request.auth.uid
+        && matchesAuthEmail(incoming().email)
+        && (!('subscriptionStatus' in incoming()) || incoming().subscriptionStatus in ['none', 'pending'])
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
       allow update: if isSignedIn()
         && isValidId(userId)
         && isValidUserProfile(incoming(), userId)
-        && isOwner(userId)
-        && isUpdateProfileNameAction();
+        && (
+          (isOwner(userId) && matchesAuthEmail(incoming().email) && (isUpdateProfileNameAction() || isSubscribeRequestAction()))
+          || (isAdmin() && isAdminSetSubscriptionAction())
+        );
 
       allow delete: if isSignedIn() && isValidId(userId) && isOwner(userId);
 

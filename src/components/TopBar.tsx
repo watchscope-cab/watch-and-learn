@@ -4,10 +4,13 @@ import type { MathSolution, WorkspaceTab } from '../types/math';
 import type { ExtractedReaderBook } from '../types/bookReader';
 import { ChapterExerciseDropdown } from './ChapterExerciseDropdown';
 import {
+  Bell,
   Calculator,
   Camera,
   Check,
+  CheckCircle2,
   ChevronDown,
+  Clock,
   Download,
   FileText,
   FolderOpen,
@@ -21,7 +24,9 @@ import {
   PanelLeftOpen,
   Pencil,
   RotateCw,
+  Share2,
   Smartphone,
+  Trash2,
   Upload,
   UserPlus,
   Users,
@@ -33,7 +38,7 @@ import {
   getUserInitials,
   validateNameInput,
 } from '../utils/accountValidation';
-import type { UserProfileDoc } from '../utils/userAccountService';
+import type { SubscriptionStatus, UserProfileDoc } from '../utils/userAccountService';
 
 interface TopBarProps {
   activeTab: WorkspaceTab;
@@ -54,10 +59,15 @@ interface TopBarProps {
   onOpenAuth?: (mode: 'signup' | 'signin') => void;
   onUpdateAccountName?: (name: string) => Promise<void>;
   onSendVerificationEmail?: () => Promise<void>;
+  onDeleteAllInputData?: () => Promise<void>;
   onSignOut?: () => Promise<void>;
   showOwnerUsersButton?: boolean;
   onOpenOwnerUsers?: () => void;
   onOpenOwnerWhatsApp?: () => void;
+  ownerWhatsAppHref?: string;
+  onOpenOwnerShareDocs?: () => void;
+  subscriptionStatus?: SubscriptionStatus;
+  onSubscribe?: () => Promise<void>;
   selectedClass?: number;
   onOpenClassPicker?: () => void;
   landscapeMode?: boolean;
@@ -92,10 +102,15 @@ export function TopBar({
   onOpenAuth,
   onUpdateAccountName,
   onSendVerificationEmail,
+  onDeleteAllInputData,
   onSignOut,
   showOwnerUsersButton = false,
   onOpenOwnerUsers,
   onOpenOwnerWhatsApp,
+  ownerWhatsAppHref,
+  onOpenOwnerShareDocs,
+  subscriptionStatus = 'none',
+  onSubscribe,
   selectedClass = 0,
   onOpenClassPicker,
   landscapeMode = false,
@@ -131,6 +146,8 @@ export function TopBar({
   const [editingName, setEditingName] = useState(false);
   const [nameDraft, setNameDraft] = useState('');
   const [accountBusy, setAccountBusy] = useState(false);
+  const [subscribeBusy, setSubscribeBusy] = useState(false);
+  const [confirmingDeleteAll, setConfirmingDeleteAll] = useState(false);
   const [accountFeedback, setAccountFeedback] = useState<{
     kind: 'error' | 'success';
     text: string;
@@ -199,6 +216,7 @@ export function TopBar({
   useEffect(() => {
     if (!accountMenuOpen) {
       setEditingName(false);
+      setConfirmingDeleteAll(false);
       setAccountFeedback(null);
       return;
     }
@@ -322,23 +340,42 @@ export function TopBar({
             </button>
           )}
 
-          <a
-            href="#top"
-            onClick={(e) => {
-              e.preventDefault();
-              onSelectTab('home');
-            }}
-            className="font-display text-[13px] sm:text-sm font-bold tracking-tight text-white whitespace-nowrap shrink-0 inline-flex items-center gap-2 px-1 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+          <div
+            data-testid="topbar-brand-share-stack"
+            className="flex flex-col items-stretch justify-center gap-0.5 shrink-0"
           >
-            <span className="inline-flex items-center justify-center w-6 h-6 rounded-[5px] overflow-hidden bg-[#0a1732] ring-1 ring-white/25 shadow-sm shrink-0">
-              <img
-                src="/assets/aistudio/Gemini_Generated_Image_d616e6879ed27705__1__64f5b802.jpeg"
-                alt="Digi-MBS logo"
-                className="w-full h-full object-cover scale-[1.85] origin-[50%_40%]"
-              />
-            </span>
-            <span>Digi-MBS</span>
-          </a>
+            <a
+              href="#top"
+              onClick={(e) => {
+                e.preventDefault();
+                onSelectTab('home');
+              }}
+              className="font-display text-[13px] sm:text-sm font-bold tracking-tight text-white whitespace-nowrap shrink-0 inline-flex items-center gap-2 px-1 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+            >
+              <span className="inline-flex items-center justify-center w-6 h-6 rounded-[5px] overflow-hidden bg-[#0a1732] ring-1 ring-white/25 shadow-sm shrink-0">
+                <img
+                  src="/assets/aistudio/Gemini_Generated_Image_d616e6879ed27705__1__64f5b802.jpeg"
+                  alt="Digi-MBS logo"
+                  className="w-full h-full object-cover scale-[1.85] origin-[50%_40%]"
+                />
+              </span>
+              <span>Digi-MBS</span>
+            </a>
+
+            {showOwnerUsersButton && onOpenOwnerShareDocs && (
+              <button
+                type="button"
+                data-testid="topbar-owner-share-docs-btn"
+                onClick={onOpenOwnerShareDocs}
+                title="Owner only: Share Digi-MBS Documents with people"
+                aria-label="Share Digi-MBS Documents"
+                className="h-5 px-1.5 sm:px-2 text-[10px] font-bold whitespace-nowrap rounded-sm bg-white/95 hover:bg-white text-[#185abd] border border-white inline-flex items-center justify-center gap-1 shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+              >
+                <Share2 className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
+                <span>Share</span>
+              </button>
+            )}
+          </div>
 
           <span className="hidden md:inline-block h-4 w-px bg-white/25 mx-1" aria-hidden="true" />
 
@@ -353,8 +390,10 @@ export function TopBar({
         </div>
 
         <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
-          {/* Stacked Pair 1: USERs with Class button directly under it */}
-          {((showOwnerUsersButton && onOpenOwnerUsers) || (onOpenClassPicker && isSignedIn)) && (
+          {/* Stacked Pair 1: USERs (owner) or Subscribe (user) with Class button directly under it */}
+          {((showOwnerUsersButton && onOpenOwnerUsers) ||
+            (isSignedIn && !showOwnerUsersButton && onSubscribe) ||
+            (onOpenClassPicker && isSignedIn)) && (
             <div
               data-testid="topbar-users-class-stack"
               className="flex flex-col items-stretch justify-center gap-0.5 shrink-0"
@@ -365,10 +404,54 @@ export function TopBar({
                   data-testid="topbar-owner-users-btn"
                   onClick={onOpenOwnerUsers}
                   className="h-6 px-1.5 sm:px-2 text-[11px] font-bold whitespace-nowrap rounded-sm bg-amber-300 hover:bg-amber-200 text-slate-900 border border-amber-400/70 inline-flex items-center justify-center gap-1 shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
-                  title="Owner only: View registered accounts (user data is private)"
+                  title="Owner only: View registered accounts & Allow subscribed users"
                 >
                   <Users className="w-3 h-3 shrink-0" aria-hidden="true" />
                   <span>USERs</span>
+                </button>
+              )}
+
+              {!showOwnerUsersButton && isSignedIn && onSubscribe && (
+                <button
+                  type="button"
+                  data-testid="topbar-subscribe-btn"
+                  disabled={subscribeBusy || subscriptionStatus === 'allowed' || subscriptionStatus === 'pending'}
+                  onClick={() => {
+                    if (subscriptionStatus !== 'none' || subscribeBusy) return;
+                    setSubscribeBusy(true);
+                    void onSubscribe().finally(() => setSubscribeBusy(false));
+                  }}
+                  title={
+                    subscriptionStatus === 'allowed'
+                      ? 'Subscribed and allowed by the app owner'
+                      : subscriptionStatus === 'pending'
+                        ? 'Subscription request sent — waiting for owner approval'
+                        : 'Click to subscribe to Digi-MBS'
+                  }
+                  className={`h-6 px-1.5 sm:px-2 text-[11px] font-bold whitespace-nowrap rounded-sm border inline-flex items-center justify-center gap-1 shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white ${
+                    subscriptionStatus === 'allowed'
+                      ? 'bg-emerald-50 text-[#14532d] border-emerald-300 cursor-default'
+                      : subscriptionStatus === 'pending'
+                        ? 'bg-amber-50 text-amber-900 border-amber-300 cursor-default'
+                        : 'bg-amber-300 hover:bg-amber-200 text-slate-900 border-amber-400/70'
+                  }`}
+                >
+                  {subscribeBusy ? (
+                    <Loader2 className="w-3 h-3 animate-spin shrink-0" aria-hidden="true" />
+                  ) : subscriptionStatus === 'allowed' ? (
+                    <CheckCircle2 className="w-3 h-3 shrink-0" aria-hidden="true" />
+                  ) : subscriptionStatus === 'pending' ? (
+                    <Clock className="w-3 h-3 shrink-0" aria-hidden="true" />
+                  ) : (
+                    <Bell className="w-3 h-3 shrink-0" aria-hidden="true" />
+                  )}
+                  <span>
+                    {subscriptionStatus === 'allowed'
+                      ? 'Allowed'
+                      : subscriptionStatus === 'pending'
+                        ? 'Pending'
+                        : 'Subscribe'}
+                  </span>
                 </button>
               )}
 
@@ -473,19 +556,35 @@ export function TopBar({
                 <ChevronDown className="w-3 h-3 shrink-0 opacity-85" aria-hidden="true" />
               </button>
 
-              {showOwnerUsersButton && onOpenOwnerWhatsApp && (
-                <button
-                  type="button"
-                  data-testid="topbar-owner-whatsapp-btn"
-                  onClick={onOpenOwnerWhatsApp}
-                  title="Owner only: Share app on WhatsApp & change WhatsApp number"
-                  aria-label="Share app on WhatsApp"
-                  className="h-5 px-1.5 sm:px-2 text-[10px] font-bold whitespace-nowrap rounded-sm bg-[#25d366] hover:bg-[#1ebe5a] text-slate-950 border border-emerald-300/80 inline-flex items-center justify-center gap-1 shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
-                >
-                  <MessageCircle className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
-                  <span>WhatsApp</span>
-                </button>
-              )}
+              {showOwnerUsersButton &&
+                (ownerWhatsAppHref ? (
+                  <a
+                    href={ownerWhatsAppHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    data-testid="topbar-owner-whatsapp-btn"
+                    title="Share Digi-MBS app link directly on WhatsApp"
+                    aria-label="Share Digi-MBS app link on WhatsApp"
+                    className="h-5 px-1.5 sm:px-2 text-[10px] font-bold whitespace-nowrap rounded-sm bg-[#25d366] hover:bg-[#1ebe5a] text-slate-950 border border-emerald-300/80 inline-flex items-center justify-center gap-1 shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                  >
+                    <MessageCircle className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
+                    <span>WhatsApp</span>
+                  </a>
+                ) : (
+                  onOpenOwnerWhatsApp && (
+                    <button
+                      type="button"
+                      data-testid="topbar-owner-whatsapp-btn"
+                      onClick={onOpenOwnerWhatsApp}
+                      title="Owner only: Share app on WhatsApp & change WhatsApp number"
+                      aria-label="Share app on WhatsApp"
+                      className="h-5 px-1.5 sm:px-2 text-[10px] font-bold whitespace-nowrap rounded-sm bg-[#25d366] hover:bg-[#1ebe5a] text-slate-950 border border-emerald-300/80 inline-flex items-center justify-center gap-1 shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                    >
+                      <MessageCircle className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
+                      <span>WhatsApp</span>
+                    </button>
+                  )
+                ))}
             </div>
           )}
 
@@ -875,6 +974,56 @@ export function TopBar({
             </div>
 
             <div className="py-1">
+              {!showOwnerUsersButton && onSubscribe && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="account-subscribe-btn"
+                  disabled={subscribeBusy || subscriptionStatus === 'allowed' || subscriptionStatus === 'pending'}
+                  onClick={() => {
+                    if (subscriptionStatus !== 'none' || subscribeBusy) return;
+                    setSubscribeBusy(true);
+                    setAccountFeedback(null);
+                    void onSubscribe()
+                      .then(() => {
+                        setAccountFeedback({
+                          kind: 'success',
+                          text: 'Subscribed! Waiting for owner to Allow.',
+                        });
+                      })
+                      .catch(() => {
+                        setAccountFeedback({
+                          kind: 'error',
+                          text: 'Could not send subscribe request. Please try again.',
+                        });
+                      })
+                      .finally(() => setSubscribeBusy(false));
+                  }}
+                  className={`w-full px-3.5 py-2 text-left text-xs font-semibold flex items-center gap-2.5 disabled:cursor-default ${
+                    subscriptionStatus === 'allowed'
+                      ? 'text-[#14532d] bg-emerald-50/70'
+                      : subscriptionStatus === 'pending'
+                        ? 'text-amber-800 bg-amber-50/70'
+                        : 'text-[#185abd] hover:bg-blue-50'
+                  }`}
+                >
+                  {subscriptionStatus === 'allowed' ? (
+                    <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  ) : subscriptionStatus === 'pending' ? (
+                    <Clock className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  ) : (
+                    <Bell className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  )}
+                  <span>
+                    {subscriptionStatus === 'allowed'
+                      ? 'Subscribed & Allowed'
+                      : subscriptionStatus === 'pending'
+                        ? 'Subscription Pending'
+                        : 'Subscribe to App'}
+                  </span>
+                </button>
+              )}
+
               {!emailVerified && onSendVerificationEmail && (
                 <button
                   type="button"
@@ -887,6 +1036,66 @@ export function TopBar({
                   <span>Send verification email</span>
                 </button>
               )}
+
+              {onDeleteAllInputData &&
+                (confirmingDeleteAll ? (
+                  <div className="px-3.5 py-2.5 bg-red-50 border-y border-red-100 space-y-2">
+                    <p className="text-[11px] font-medium text-red-800 leading-snug">
+                      Delete all saved inputs, history, board output &amp; My Documents?
+                    </p>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        data-testid="account-confirm-delete-all-data-btn"
+                        disabled={accountBusy}
+                        onClick={() => {
+                          setAccountBusy(true);
+                          setAccountFeedback(null);
+                          void onDeleteAllInputData()
+                            .then(() => {
+                              setConfirmingDeleteAll(false);
+                              setAccountFeedback({
+                                kind: 'success',
+                                text: 'All input data deleted. Ready for testing.',
+                              });
+                            })
+                            .catch(() => {
+                              setAccountFeedback({
+                                kind: 'error',
+                                text: 'Could not delete all cloud data right now.',
+                              });
+                            })
+                            .finally(() => {
+                              setAccountBusy(false);
+                            });
+                        }}
+                        className="px-2.5 py-1 rounded-sm bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white text-[11px] font-semibold inline-flex items-center gap-1"
+                      >
+                        {accountBusy && <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />}
+                        <span>Yes, Delete All</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={accountBusy}
+                        onClick={() => setConfirmingDeleteAll(false)}
+                        className="px-2 py-1 rounded-sm border border-slate-300 bg-white text-[11px] font-semibold text-slate-600"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-testid="account-delete-all-data-btn"
+                    onClick={() => setConfirmingDeleteAll(true)}
+                    className="w-full px-3.5 py-2 text-left text-xs font-medium text-red-700 hover:bg-red-50 flex items-center gap-2.5"
+                  >
+                    <Trash2 className="w-4 h-4 text-red-600 shrink-0" aria-hidden="true" />
+                    <span>Delete All Input Data</span>
+                  </button>
+                ))}
 
               {onSignOut && (
                 <button
