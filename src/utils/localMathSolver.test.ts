@@ -147,3 +147,25 @@ test('solveSingleMathLocally writes and solves percentages in bookish stacked-fr
   assert.equal(whatPct.steps[0].rhs, '20/80 × 100%');
 });
 
+test('solveMathLocally routes specific-method, rounding, check, and rich parent instruction statements to AI solver', async () => {
+  const { requiresSpecificMethodOrFormat } = await import('./localMathSolver.ts');
+
+  assert.equal(requiresSpecificMethodOrFormat('Solve x^2 - 5x + 6 = 0 by factorisation'), true);
+  assert.equal(requiresSpecificMethodOrFormat('Solve 2x + 3 = 11 and check your answer'), true);
+  assert.equal(requiresSpecificMethodOrFormat('Round 15% of 83 to the nearest whole number'), true);
+  assert.equal(requiresSpecificMethodOrFormat('x^2 - 5x + 6 = 0'), false);
+  assert.equal(requiresSpecificMethodOrFormat('15% of 200'), false);
+  assert.equal(requiresSpecificMethodOrFormat('Express 35% as a decimal'), false);
+
+  assert.equal(solveMathLocally('Solve x^2 - 5x + 6 = 0 by factorisation'), null);
+  assert.equal(solveMathLocally('Solve 2x + 3 = 11 and check your answer'), null);
+  assert.equal(solveMathLocally('Round 15% of 83 to the nearest whole number'), null);
+  assert.equal(solveMathLocally('Q1. Solve by completing the square:\n(a) x^2 + 6x + 5 = 0'), null);
+  assert.equal(solveMathLocally('Q1. Find the reciprocal of:\n(a) 3/4 + 1/2'), null);
+  assert.equal(solveMathLocally('Q2. Round to 2 decimal places:\n(a) 15% of 83'), null);
+
+  // Plain problems without extra constraints still solve locally
+  assert.equal(solveMathLocally('x^2 - 5x + 6 = 0')?.[0].answer, 'x = 3, 2');
+  assert.equal(solveMathLocally('15% of 200')?.[0].answer, '30');
+  assert.equal(solveMathLocally('Express 35% as a decimal')?.[0].answer, '0.35');
+});

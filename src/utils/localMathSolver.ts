@@ -1101,9 +1101,37 @@ function extractQuestionPrefix(rawLine: string): {
   };
 }
 
+const SPECIFIC_METHOD_OR_FORMAT_PATTERN =
+  /factoris|factoriz|completing\s+the\s+square|quadratic\s+formula|cramer|matrix|matrice|elimination|substitution|graphical|number\s+line|long\s+division|prime\s+factor|\busing\s+(?:an?\s+)?(?:identit|formula|method|rule|law|theorem|ratio|proportion|equation|algebra)|\bround(?:ed|ing)?\b|\bnearest\b|\bdecimal\s+places?\b|\bsignificant\s+figures?\b|\b\d+\s*d\.?\s*p\.?\b|\b\d+\s*s\.?\s*f\.?\b|\bestimat(?:e|ing)\b|\bapproximat|\bverify\b|\bcheck\s+(?:your|the)\s+(?:answer|solution|work)\b|\bprove\b|\bshow\s+that\b|\bexplain\s+why\b|\bjustify\b|\btrue\s+or\s+false\b|\bmixed\s+(?:number|fraction)\b|\bimproper\s+fraction\b|\bunitary\b|\bascending\b|\bdescending\b|\bin\s+terms\s+of\b|\bstate\s+whether\b|\bcompare\b|\bsmaller\b|\blarger\b|\bgreater\b|\bhow\s+(?:many|much)\s+(?:more|less)\b|\bremaining\b|\bleft\s+over\b|\breciprocal\b/i;
+
+/**
+ * Returns true when a question statement specifies a required solving method,
+ * rounding/output format, proof/verification, comparison, or conditional target
+ * that the basic offline shortcut solver cannot guarantee.
+ */
+export function requiresSpecificMethodOrFormat(text: string): boolean {
+  const value = String(text ?? '').trim();
+  if (!value) return false;
+  return SPECIFIC_METHOD_OR_FORMAT_PATTERN.test(value);
+}
+
 export function solveSingleMathLocally(rawLine: string): MathSolution | null {
   const { questionNumber, body } = extractQuestionPrefix(rawLine);
   if (!body) return null;
+
+  if (requiresSpecificMethodOrFormat(body)) {
+    const isExplicitTheoryLine =
+      /^(?:definition|def\.?|theorem|rule|property|properties|axiom|postulate|lemma|corollary|note)\s*[:\-–—]/i.test(
+        body,
+      );
+    if (isExplicitTheoryLine) {
+      const theorySolved = parseTheoryLineLocally(rawLine);
+      if (theorySolved) {
+        return questionNumber ? { ...theorySolved, questionNumber } : theorySolved;
+      }
+    }
+    return null;
+  }
 
   const clean = normalizeMathInput(body);
 
@@ -1122,12 +1150,20 @@ export function solveSingleMathLocally(rawLine: string): MathSolution | null {
   return questionNumber ? { ...solved, questionNumber } : solved;
 }
 
-function detectParentQuestionNumber(rawLine: string): string | null {
-  const m = rawLine
-    .trim()
-    .match(/^(?:Q(?:uestion)?\s*)?(\d+)[.):\-]?\s*(?:solve|evaluate|calculate|compute|simplify|find|answer)?\s*(?:the following)?\s*[:.\-]?$/i);
-  if (!m) return null;
-  return `Q${m[1]}`;
+function detectParentQuestionNumber(rawLine: string): { label: string; instruction: string } | null {
+  const trimmed = rawLine.trim();
+  const bare = trimmed.match(
+    /^(?:Q(?:uestion)?\s*)?(\d+)[.):\-]?\s*(?:solve|evaluate|calculate|compute|simplify|find|answer)?\s*(?:the following)?\s*[:.\-]?$/i,
+  );
+  if (bare) {
+    return { label: `Q${bare[1]}`, instruction: '' };
+  }
+  // Rich parent instruction headings ending with ":" (e.g. "Q1. Solve by factorisation:", "Q2. Round to 2 decimal places:")
+  const rich = trimmed.match(/^(?:Q(?:uestion)?\s*)?(\d+)[.):\-]\s+([^=]{4,140}):$/i);
+  if (rich) {
+    return { label: `Q${rich[1]}`, instruction: rich[2].trim() };
+  }
+  return null;
 }
 
 function detectStandaloneSubPart(rawLine: string): { subLabel: string; body: string } | null {
@@ -1205,9 +1241,12 @@ export function solveMathLocally(query: string): MathSolution[] | null {
       }
     }
 
-    const parentNum = detectParentQuestionNumber(line);
-    if (parentNum) {
-      activeParent = parentNum;
+    const parent = detectParentQuestionNumber(line);
+    if (parent) {
+      if (parent.instruction) {
+        return null;
+      }
+      activeParent = parent.label;
       continue;
     }
 

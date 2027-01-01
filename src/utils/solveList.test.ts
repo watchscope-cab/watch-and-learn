@@ -54,3 +54,24 @@ test('mergeSolvedOverrides places server solutions at exact unresolved indices w
   assert.equal(merged[1].answer, '42');
   assert.match(merged[2].answer, /5\/4/);
 });
+
+test('partitionLocalSolveList keeps rich parent instruction headings attached to sub-parts and routes them to AI solver', () => {
+  const input = [
+    'Q1. Solve the following by factorisation:',
+    '(a) x^2 - 5x + 6 = 0',
+    '(b) x^2 - 9 = 0',
+    'Q2. Round to 2 decimal places:',
+    '(a) 15% of 83',
+  ].join('\n');
+
+  const result = partitionLocalSolveList(input, 'Class 9');
+  assert.equal(result.items.length, 3);
+  assert.equal(result.solvedCount, 0);
+  assert.deepEqual(result.unresolvedIndices, [0, 1, 2]);
+  assert.equal(result.items[0].questionNumber, 'Q1 (a)');
+  assert.equal(result.items[0].question, 'Solve the following by factorisation: x^2 - 5x + 6 = 0');
+  assert.equal(result.items[1].questionNumber, 'Q1 (b)');
+  assert.equal(result.items[1].question, 'Solve the following by factorisation: x^2 - 9 = 0');
+  assert.equal(result.items[2].questionNumber, 'Q2 (a)');
+  assert.equal(result.items[2].question, 'Round to 2 decimal places: 15% of 83');
+});

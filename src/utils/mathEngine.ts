@@ -606,17 +606,23 @@ export function parseUnsolvedQuestionList(
   );
   let currentExercise: string | undefined;
   let currentParentQ = '';
+  let currentParentInstruction = '';
   let lastWasNumberedOrSub = false;
   let exercisePlainIdx = 1;
   let defIdx = 1;
 
   const fallbackTopic = (topicLabel || '').trim() || 'Unsolved Question';
+  const isGenericParentVerb = (inst: string): boolean =>
+    /^(?:solve|evaluate|calculate|compute|simplify|find|answer)(?:\s+the\s+following)?\s*[:.\-]?$/i.test(
+      inst.trim(),
+    );
 
   for (const line of lines) {
     const exerciseHeading = detectExerciseHeading(line);
     if (exerciseHeading) {
       currentExercise = exerciseHeading;
       currentParentQ = '';
+      currentParentInstruction = '';
       lastWasNumberedOrSub = false;
       exercisePlainIdx = 1;
       defIdx = 1;
@@ -655,6 +661,7 @@ export function parseUnsolvedQuestionList(
     const bareParentMatch = line.match(/^(?:Q(?:uestion)?\.?\s*(\d+)[.):]?|(\d+)[.)])\s*$/i);
     if (bareParentMatch) {
       currentParentQ = `Q${bareParentMatch[1] || bareParentMatch[2]}`;
+      currentParentInstruction = '';
       lastWasNumberedOrSub = false;
       continue;
     }
@@ -670,12 +677,20 @@ export function parseUnsolvedQuestionList(
     if (parentMatch) {
       const qNum = parentMatch[1] || parentMatch[2];
       const body = parentMatch[3].trim();
-      if (isParentInstructionOnlyText(body) && lines.length > 1) {
+      const looksLikeNumericInstructionHeading =
+        /^(?:round|give|express|write|estimate|approximate|correct|convert|state|show|find|solve|evaluate|simplify|calculate|factor(?:is|iz)e|expand|divide|multiply)\b.{0,100}:\s*$/i.test(
+          body,
+        ) && !/[=+×÷*/^√<>≤≥]/.test(body);
+      if ((isParentInstructionOnlyText(body) || looksLikeNumericInstructionHeading) && lines.length > 1) {
         currentParentQ = `Q${qNum}`;
+        currentParentInstruction = isGenericParentVerb(body)
+          ? ''
+          : body.replace(/\s+/g, ' ').trim();
         lastWasNumberedOrSub = false;
         continue;
       }
       currentParentQ = `Q${qNum}`;
+      currentParentInstruction = '';
       lastWasNumberedOrSub = true;
       items.push({
         ...(currentExercise ? { exercise: currentExercise } : {}),
@@ -691,13 +706,16 @@ export function parseUnsolvedQuestionList(
     if (subMatch) {
       const subLabel = subMatch[1].toLowerCase();
       const body = subMatch[2].trim();
+      const fullSubQuestion = currentParentInstruction
+        ? `${currentParentInstruction.endsWith(':') ? currentParentInstruction : `${currentParentInstruction}:`} ${body}`
+        : body;
       const numLabel = currentParentQ ? `${currentParentQ} (${subLabel})` : `(${subLabel})`;
       lastWasNumberedOrSub = true;
       items.push({
         ...(currentExercise ? { exercise: currentExercise } : {}),
         questionNumber: numLabel,
         topic: fallbackTopic,
-        question: body,
+        question: fullSubQuestion,
         steps: [],
         answer: '',
       });
