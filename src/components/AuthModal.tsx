@@ -13,6 +13,7 @@ import {
   Mail,
   Monitor,
   Share,
+  ShieldAlert,
   Smartphone,
   User as UserIcon,
   X,
@@ -50,6 +51,7 @@ interface AuthModalProps {
   isInstalled?: boolean;
   platform?: AppPlatform;
   onInstall?: () => Promise<boolean>;
+  vpnWarning?: boolean;
 }
 
 export function AuthModal({
@@ -64,6 +66,7 @@ export function AuthModal({
   isInstalled = false,
   platform = 'desktop',
   onInstall,
+  vpnWarning = false,
 }: AuthModalProps) {
   const [mode, setMode] = useState<AuthModalMode>(initialMode);
   const [onboardingStep, setOnboardingStep] = useState<'install' | 'account'>(
@@ -601,9 +604,25 @@ export function AuthModal({
             </h1>
             <p className="mt-1.5 text-xs sm:text-sm text-slate-600">
               {showInstallStep
-                ? 'Step 1: Download and install the app on your device, then create your account.'
-                : 'Step 2: Create your free account or sign in to open your math whiteboard.'}
+                ? 'Free download, free install & free account. Owner approval is required to use the app.'
+                : 'Step 2: Create your free account or sign in — then wait for owner approval.'}
             </p>
+            <div
+              role={vpnWarning ? 'alert' : 'note'}
+              data-testid="auth-vpn-policy-notice"
+              className={`mt-2.5 inline-flex items-center gap-1.5 rounded-sm border px-2.5 py-1.5 text-[11px] font-semibold ${
+                vpnWarning
+                  ? 'border-red-300 bg-red-50 text-red-800'
+                  : 'border-amber-200 bg-amber-50 text-amber-900'
+              }`}
+            >
+              <ShieldAlert className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>
+                {vpnWarning
+                  ? 'VPN / proxy extension detected — VPN is not allowed. Disable it and reload.'
+                  : 'VPN is not allowed — please turn off any VPN or proxy.'}
+              </span>
+            </div>
           </div>
 
           {/* 2-Step Onboarding Progress */}
@@ -638,7 +657,7 @@ export function AuthModal({
               </span>
               <span className="min-w-0">
                 <span className="block text-[11px] font-bold text-slate-900 truncate">
-                  {installCompleted ? 'App Installed' : 'Download & Install'}
+                  {installCompleted ? 'App Installed' : 'Free Download & Install'}
                 </span>
               </span>
             </button>
@@ -662,7 +681,7 @@ export function AuthModal({
               </span>
               <span className="min-w-0">
                 <span className="block text-[11px] font-bold text-slate-900 truncate">
-                  Create Account
+                  Free Create Account
                 </span>
               </span>
             </button>
@@ -708,7 +727,7 @@ export function AuthModal({
                     ) : (
                       <Download className="w-4 h-4" aria-hidden="true" />
                     )}
-                    <span>{installing ? 'Opening Installer…' : 'Download & Install App'}</span>
+                    <span>{installing ? 'Opening Installer…' : 'Free Download & Install App'}</span>
                   </button>
                 ) : (
                   <div className="rounded-sm border border-blue-200 bg-blue-50/70 p-3.5 text-xs text-slate-700 space-y-1.5">

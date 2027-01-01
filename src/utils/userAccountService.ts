@@ -11,6 +11,7 @@ import {
 import {
   doc,
   getDoc,
+  onSnapshot,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -20,6 +21,7 @@ import {
   db,
   handleFirestoreError,
   isFirestoreOfflineError,
+  logFirestoreError,
   OperationType,
 } from '../lib/firebase';
 import {
@@ -99,6 +101,36 @@ export async function fetchUserProfile(uid: string): Promise<UserProfileDoc | nu
     }
     handleFirestoreError(error, OperationType.GET, path);
   }
+}
+
+export function subscribeToUserProfile(
+  uid: string,
+  onProfile: (profile: UserProfileDoc) => void,
+  onMissing?: () => void,
+): () => void {
+  const path = `users/${uid}`;
+  return onSnapshot(
+    doc(db, 'users', uid),
+    (snap) => {
+      if (!snap.exists()) {
+        onMissing?.();
+        return;
+      }
+      const data = snap.data();
+      onProfile({
+        uid: String(data.uid || uid),
+        name: String(data.name || ''),
+        email: String(data.email || ''),
+        authProvider: data.authProvider === 'google' ? 'google' : 'password',
+        subscriptionStatus: normalizeSubscriptionStatus(data.subscriptionStatus),
+      });
+    },
+    (error) => {
+      if (isFirestoreOfflineError(error)) return;
+      if (!auth.currentUser || auth.currentUser.uid !== uid) return;
+      logFirestoreError(error, OperationType.GET, path);
+    },
+  );
 }
 
 export async function ensureUserProfile(
@@ -260,6 +292,27 @@ export async function requestAppSubscription(): Promise<SubscriptionStatus> {
   } catch (error) {
     if (isFirestoreOfflineError(error)) {
       return 'pending';
+    }
+    const errCode =
+      typeof error === 'object' && error !== null && 'code' in error
+        ? String((error as { code?: unknown }).code)
+        : '';
+    if (errCode === 'not-found') {
+      const fallback = existing || buildFallbackProfile(user);
+      if (fallback) {
+        try {
+          await setDoc(doc(db, 'users', user.uid), {
+            ...fallback,
+            subscriptionStatus: 'pending',
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+          return 'pending';
+        } catch (createErr) {
+          if (isFirestoreOfflineError(createErr)) return 'pending';
+          handleFirestoreError(createErr, OperationType.CREATE, path);
+        }
+      }
     }
     handleFirestoreError(error, OperationType.UPDATE, path);
   }

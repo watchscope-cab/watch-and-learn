@@ -23,6 +23,7 @@ import { normalizeReaderChapters } from './utils/bookReaderHelpers';
 import { ExportModal } from './components/ExportModal';
 import { InstallAppModal } from './components/InstallAppModal';
 import { AuthModal, type AuthModalMode } from './components/AuthModal';
+import { PendingApprovalGate } from './components/PendingApprovalGate';
 import { ClassSelectorModal } from './components/ClassSelectorModal';
 import { OwnerUsersModal } from './components/OwnerUsersModal';
 import { WhatsAppShareModal } from './components/WhatsAppShareModal';
@@ -41,13 +42,16 @@ import { testConnection } from './lib/firebase';
 import { subscribeToAuth } from './utils/googleAuth';
 import {
   ensureUserProfile,
+  fetchUserProfile,
   requestAppSubscription,
   sendAccountVerificationEmail,
   signOutAccount,
+  subscribeToUserProfile,
   updateAccountDisplayName,
   type UserProfileDoc,
 } from './utils/userAccountService';
 import { isOwnerAdmin } from './utils/adminUsersService';
+import { isLikelyVpnExtensionError, shouldRequireOwnerApproval } from './utils/accessGate';
 import {
   buildWorkspaceFingerprint,
   sanitizeWorkspacePayload,
@@ -86,7 +90,6 @@ import {
 } from './utils/myDocumentsService';
 import {
   buildDefaultWhatsAppMessage,
-  buildDirectWhatsAppShareUrl,
   DEFAULT_SHARED_APP_URL,
   type WhatsAppOwnerSettings,
 } from './utils/whatsappShare';
@@ -334,6 +337,9 @@ export default function App() {
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [userProfile, setUserProfile] = useState<UserProfileDoc | null>(null);
   const [authReady, setAuthReady] = useState<boolean>(false);
+  const [profileCheckedUid, setProfileCheckedUid] = useState<string | null>(null);
+  const [vpnExtensionDetected, setVpnExtensionDetected] = useState<boolean>(false);
+  const [vpnBannerDismissed, setVpnBannerDismissed] = useState<boolean>(false);
   const [cloudHydratedUid, setCloudHydratedUid] = useState<string | null>(null);
   const [cloudRetryTick, setCloudRetryTick] = useState<number>(0);
   const [classroomModalOpen, setClassroomModalOpen] = useState<boolean>(false);
@@ -373,8 +379,6 @@ export default function App() {
       active = false;
     };
   }, [canManageUsers, currentUser?.uid]);
-
-  const ownerWhatsAppHref = buildDirectWhatsAppShareUrl(ownerWhatsAppSettings);
 
   const workspaceExistsInCloudRef = useRef<boolean>(false);
   const lastSavedWorkspaceFpRef = useRef<string>('');
@@ -464,6 +468,16 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    const handleWindowError = (event: ErrorEvent) => {
+      if (isLikelyVpnExtensionError(event.message, event.filename)) {
+        setVpnExtensionDetected(true);
+      }
+    };
+    window.addEventListener('error', handleWindowError);
+    return () => window.removeEventListener('error', handleWindowError);
+  }, []);
+
+  useEffect(() => {
     const unsubscribe = subscribeToAuth((nextUser) => {
       const prevUid = lastActiveUidRef.current;
       const nextUid = nextUser?.uid ?? null;
@@ -474,6 +488,7 @@ export default function App() {
         // Always wipe in-memory state when switching accounts or signing out
         // so User B can never see any of User A's input or output data.
         resetUserWorkspaceLocal(null);
+        setProfileCheckedUid(null);
         if (nextUid) {
           const session = loadBoardSession(undefined, nextUid);
           setSelectedClass(loadSelectedClass(nextUid));
@@ -495,6 +510,24 @@ export default function App() {
     return () => unsubscribe();
   }, [resetUserWorkspaceLocal]);
 
+  // Live listener on the signed-in user's own profile so the app unlocks immediately
+  // when the owner clicks "Allow" (or locks if access is removed).
+  useEffect(() => {
+    if (!currentUser || canManageUsers) return;
+    const uid = currentUser.uid;
+    const unsubscribe = subscribeToUserProfile(
+      uid,
+      (profile) => {
+        setUserProfile(profile);
+        setProfileCheckedUid(uid);
+      },
+      () => {
+        setProfileCheckedUid(uid);
+      },
+    );
+    return () => unsubscribe();
+  }, [currentUser?.uid, canManageUsers]);
+
   useEffect(() => {
     if (!currentUser || cloudHydratedUid === currentUser.uid) return;
     let cancelled = false;
@@ -503,11 +536,27 @@ export default function App() {
     const hydrate = async () => {
       try {
         // Ensure /users/{uid} exists first so Firestore Master Gate allows child reads/writes
-        const profile = await ensureUserProfile(currentUser);
+        const profile =
+          userProfile && userProfile.uid === uid
+            ? userProfile
+            : await ensureUserProfile(currentUser);
         if (cancelled) return;
         if (profile) {
           setUserProfile(profile);
+          setProfileCheckedUid(uid);
         } else {
+          setProfileCheckedUid(uid);
+          return;
+        }
+
+        // Wait for owner approval before loading cloud workspace & documents
+        if (
+          shouldRequireOwnerApproval({
+            isSignedIn: true,
+            isOwner: canManageUsers,
+            subscriptionStatus: profile.subscriptionStatus ?? 'none',
+          })
+        ) {
           return;
         }
 
@@ -592,7 +641,15 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [currentUser, cloudHydratedUid, cloudRetryTick, defaultTopic]);
+  }, [
+    currentUser,
+    canManageUsers,
+    userProfile?.uid,
+    userProfile?.subscriptionStatus,
+    cloudHydratedUid,
+    cloudRetryTick,
+    defaultTopic,
+  ]);
 
   useEffect(() => {
     if (!currentUser || cloudHydratedUid === currentUser.uid) return;
@@ -1514,8 +1571,88 @@ export default function App() {
           isInstalled={isInstalled}
           platform={platform}
           onInstall={install}
+          vpnWarning={vpnExtensionDetected}
           onAuthenticated={(profile) => {
-            if (profile) setUserProfile(profile);
+            if (profile) {
+              setUserProfile(profile);
+              setProfileCheckedUid(profile.uid);
+            }
+          }}
+        />
+        <InstallAppModal
+          open={installOpen}
+          isInstallable={isInstallable}
+          isInstalled={isInstalled}
+          platform={platform}
+          onInstall={install}
+          onClose={() => setInstallOpen(false)}
+        />
+        <OfflineIndicator />
+      </>
+    );
+  }
+
+  // Brief check while fetching the non-owner user's approval status so there is no workspace flash
+  if (!canManageUsers && profileCheckedUid !== currentUser.uid) {
+    return (
+      <div className="min-h-dvh flex flex-col items-center justify-center bg-[#f3f2f1] text-slate-700 p-4">
+        <span className="inline-flex items-center justify-center w-12 h-12 rounded-xl overflow-hidden bg-[#0a1732] ring-1 ring-slate-300 shadow-md">
+          <img
+            src="/assets/aistudio/Gemini_Generated_Image_d616e6879ed27705__1__64f5b802.jpeg"
+            alt="Digi-MBS logo"
+            className="w-full h-full object-cover scale-[1.85] origin-[50%_40%]"
+          />
+        </span>
+        <p className="mt-3 font-display text-sm font-semibold text-slate-700">
+          Checking account approval…
+        </p>
+      </div>
+    );
+  }
+
+  if (
+    shouldRequireOwnerApproval({
+      isSignedIn: true,
+      isOwner: canManageUsers,
+      subscriptionStatus: userProfile?.subscriptionStatus ?? 'none',
+    })
+  ) {
+    return (
+      <>
+        <PendingApprovalGate
+          userName={userProfile?.name || currentUser.displayName || 'Digi-MBS User'}
+          userEmail={userProfile?.email || currentUser.email || ''}
+          subscriptionStatus={userProfile?.subscriptionStatus ?? 'none'}
+          showInstallButton={!isInstalled}
+          isInstalled={isInstalled}
+          vpnWarning={vpnExtensionDetected}
+          onOpenInstall={() => setInstallOpen(true)}
+          onRequestAccess={async () => {
+            const nextStatus = await requestAppSubscription();
+            setUserProfile((prev) =>
+              prev
+                ? { ...prev, subscriptionStatus: nextStatus }
+                : {
+                    uid: currentUser.uid,
+                    name: currentUser.displayName || 'Digi-MBS User',
+                    email: currentUser.email || '',
+                    authProvider: currentUser.providerData.some((p) => p.providerId === 'google.com')
+                      ? 'google'
+                      : 'password',
+                    subscriptionStatus: nextStatus,
+                  },
+            );
+          }}
+          onCheckStatus={async () => {
+            const latest = await fetchUserProfile(currentUser.uid);
+            if (latest) setUserProfile(latest);
+          }}
+          onSignOut={async () => {
+            const signingOutUid = currentUser.uid;
+            await signOutAccount();
+            setActiveStorageUserScope(null);
+            setProfileCheckedUid(null);
+            resetUserWorkspaceLocal(signingOutUid);
           }}
         />
         <InstallAppModal
@@ -1652,6 +1789,26 @@ export default function App() {
         }}
         onOpenQuickGuide={() => setQuickGuideOpen(true)}
       />
+
+      {vpnExtensionDetected && !vpnBannerDismissed && (
+        <div
+          role="alert"
+          data-testid="workspace-vpn-warning-banner"
+          className="no-print bg-red-50 border-b border-red-200 px-3 py-1.5 flex items-center justify-between gap-2 text-[11px] font-semibold text-red-800"
+        >
+          <span>
+            VPN / proxy extension detected — VPN is not allowed. Disable it in browser extensions
+            and reload.
+          </span>
+          <button
+            type="button"
+            onClick={() => setVpnBannerDismissed(true)}
+            className="text-red-700 hover:text-red-900 underline shrink-0"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {landscapeHint && (
         <div
