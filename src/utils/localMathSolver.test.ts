@@ -101,3 +101,49 @@ test('solveMathLocally pairs parent question headings with standalone sub-parts 
     ['x = 3', 'y = 3', '20', '20'],
   );
 });
+
+test('solveSingleMathLocally writes and solves percentages in bookish stacked-fraction style', async () => {
+  const { parseBookishFractions } = await import('./fractionParser.ts');
+
+  const pctOf = solveSingleMathLocally('15% of 200');
+  assert.ok(pctOf);
+  assert.equal(pctOf.answer, '30');
+  assert.equal(pctOf.steps[1].rhs, '15/100 × 200');
+  assert.ok(parseBookishFractions(pctOf.steps[1].rhs).some((p) => p.type === 'fraction'));
+  assert.equal(pctOf.steps[2].rhs, '15 × 2');
+
+  const pctUnits = solveSingleMathLocally('20% of Rs. 500');
+  assert.ok(pctUnits);
+  assert.equal(pctUnits.answer, 'Rs. 100');
+
+  const pctMul = solveSingleMathLocally('25% × 80');
+  assert.ok(pctMul);
+  assert.equal(pctMul.answer, '20');
+  assert.equal(pctMul.steps[1].rhs, '25/100 × 80');
+
+  const pctToFrac = solveSingleMathLocally('Convert 12.5% into a fraction');
+  assert.ok(pctToFrac);
+  assert.equal(pctToFrac.answer, '1/8');
+  assert.equal(pctToFrac.steps[1].rhs, '12.5/100');
+  assert.equal(pctToFrac.steps[2].rhs, '125/1000');
+
+  const pctToDec = solveSingleMathLocally('Express 35% as a decimal');
+  assert.ok(pctToDec);
+  assert.equal(pctToDec.answer, '0.35');
+  assert.equal(pctToDec.steps[1].rhs, '35/100');
+
+  const fracToPct = solveSingleMathLocally('Convert 3/4 to percentage');
+  assert.ok(fracToPct);
+  assert.equal(fracToPct.answer, '75%');
+  assert.equal(fracToPct.steps[1].rhs, '3/4 × 100%');
+
+  const decToPct = solveSingleMathLocally('Express 0.45 as %');
+  assert.ok(decToPct);
+  assert.equal(decToPct.answer, '45%');
+
+  const whatPct = solveSingleMathLocally('What percent of 80 is 20?');
+  assert.ok(whatPct);
+  assert.equal(whatPct.answer, '25%');
+  assert.equal(whatPct.steps[0].rhs, '20/80 × 100%');
+});
+

@@ -58,46 +58,132 @@ function normalizeMathInput(raw: string): string {
     .replace(/\s+/g, ' ');
 }
 
-function solvePercentage(clean: string): MathSolution | null {
-  const m = clean.match(/^(-?\d+(?:\.\d+)?)\s*%\s+of\s+(-?\d+(?:\.\d+)?)$/i);
-  if (m) {
-    const pct = Number(m[1]);
-    const base = Number(m[2]);
-    if (!Number.isFinite(pct) || !Number.isFinite(base)) return null;
+function pctToFractionSteps(pct: number): { num: number; den: number; simNum: number; simDen: number; steps: SolutionStep[]; answer: string } {
+  const pctStr = formatNumber(pct);
+  const decMatch = pctStr.match(/\.(\d+)/);
+  const scale = decMatch ? Math.pow(10, decMatch[1].length) : 1;
+  const rawNum = Math.round(pct * scale);
+  const rawDen = 100 * scale;
+  const d = gcd(rawNum, rawDen);
+  const simNum = rawNum / d;
+  const simDen = rawDen / d;
+  const answer = simDen === 1 ? String(simNum) : `${simNum}/${simDen}`;
+  const steps: SolutionStep[] = [
+    { lhs: '', op: '', rhs: `${pctStr}%`, note: 'Given percentage' },
+    { lhs: '', op: '=', rhs: `${pctStr}/100`, note: 'Write % as a fraction over 100' },
+  ];
+  if (scale > 1) {
+    steps.push({
+      lhs: '',
+      op: '=',
+      rhs: `${rawNum}/${rawDen}`,
+      note: `Multiply top and bottom by ${scale} to clear the decimal`,
+    });
+  }
+  if (d > 1) {
+    steps.push({
+      lhs: '',
+      op: '=',
+      rhs: answer,
+      note: `Divide top and bottom by ${d}`,
+    });
+  }
+  return { num: rawNum, den: rawDen, simNum, simDen, steps, answer };
+}
 
-    const result = (pct / 100) * base;
-    const ans = formatNumber(result);
-    return {
-      topic: 'Percentages',
-      question: clean,
-      steps: [
-        { lhs: '', op: '', rhs: `${formatNumber(pct)}% of ${formatNumber(base)}`, note: 'Given percentage expression' },
-        { lhs: '', op: '=', rhs: `(${formatNumber(pct)} / 100) × ${formatNumber(base)}`, note: 'Convert percentage to fraction over 100' },
-        { lhs: '', op: '=', rhs: `${formatNumber(pct / 100)} × ${formatNumber(base)}`, note: 'Convert to decimal multiplier' },
-        { lhs: '', op: '=', rhs: ans, note: 'Multiply to get final value' },
-      ],
-      answer: ans,
-    };
+function solveBookishPctOf(pct: number, base: number, prefix = '', suffix = ''): MathSolution {
+  const pctStr = formatNumber(pct);
+  const baseStr = formatNumber(base);
+  const product = pct * base;
+  const result = product / 100;
+  const resStr = formatNumber(result);
+  const unitDisplay = prefix ? `${prefix}${baseStr}` : suffix ? `${baseStr} ${suffix}` : baseStr;
+  const ans = prefix ? `${prefix}${resStr}` : suffix ? `${resStr} ${suffix}` : resStr;
+
+  const steps: SolutionStep[] = [
+    { lhs: '', op: '', rhs: `${pctStr}% of ${unitDisplay}`, note: 'Given percentage expression' },
+    { lhs: '', op: '=', rhs: `${pctStr}/100 × ${baseStr}`, note: 'Write percentage as a fraction over 100' },
+  ];
+
+  // Show textbook cancellation when 100 shares a clean factor with the base (e.g. 15/100 × 200 -> 15 × 2)
+  if (Number.isInteger(base) && base > 0 && base % 100 === 0) {
+    const reducedBase = base / 100;
+    steps.push({
+      lhs: '',
+      op: '=',
+      rhs: `${pctStr} × ${formatNumber(reducedBase)}`,
+      note: `Cancel 100 with ${baseStr}`,
+    });
+  } else {
+    steps.push({
+      lhs: '',
+      op: '=',
+      rhs: `(${pctStr} × ${baseStr})/100`,
+      note: 'Multiply the top numbers together',
+    });
+    steps.push({
+      lhs: '',
+      op: '=',
+      rhs: `${formatNumber(product)}/100`,
+      note: 'Work out the top number',
+    });
+  }
+
+  steps.push({ lhs: '', op: '=', rhs: ans, note: 'Final answer' });
+  return {
+    topic: 'Percentages',
+    question: `${pctStr}% of ${unitDisplay}`,
+    steps,
+    answer: ans,
+  };
+}
+
+function solvePercentage(clean: string): MathSolution | null {
+  const qNoEnd = clean.replace(/[?.!]+$/, '').trim();
+
+  // "25% of 80", "15% × 200", "20% of $500", "12.5% of Rs. 400", "15% of 80 kg"
+  const pctOfMatch = qNoEnd.match(
+    /^(-?\d+(?:\.\d+)?)\s*%\s*(?:of|×|\*)\s*(?:(\$|€|£|₹|rs\.?\s*|aed\s*))?(-?\d+(?:\.\d+)?)(?:\s*(kg|g|mg|km|m|cm|mm|l|ml|hours?|hrs?|minutes?|mins?|days?|years?))?$/i,
+  );
+  if (pctOfMatch) {
+    const pct = Number(pctOfMatch[1]);
+    const prefix = pctOfMatch[2] ? pctOfMatch[2].replace(/\s+/g, '') : '';
+    const base = Number(pctOfMatch[3]);
+    const suffix = pctOfMatch[4] ? pctOfMatch[4].trim() : '';
+    if (!Number.isFinite(pct) || !Number.isFinite(base)) return null;
+    const normPrefix = /^rs\.?$/i.test(prefix) ? 'Rs. ' : /^aed$/i.test(prefix) ? 'AED ' : prefix;
+    return solveBookishPctOf(pct, base, normPrefix, suffix);
   }
 
   // "increase 200 by 15%" or "decrease 80 by 25%"
-  const changeMatch = clean.match(/^(increase|decrease)\s+(-?\d+(?:\.\d+)?)\s+by\s+(-?\d+(?:\.\d+)?)\s*%$/i);
+  const changeMatch = qNoEnd.match(/^(increase|decrease)\s+(-?\d+(?:\.\d+)?)\s+by\s+(-?\d+(?:\.\d+)?)\s*%$/i);
   if (changeMatch) {
     const mode = changeMatch[1].toLowerCase();
     const base = Number(changeMatch[2]);
     const pct = Number(changeMatch[3]);
     if (!Number.isFinite(base) || !Number.isFinite(pct)) return null;
-    const delta = (pct / 100) * base;
+    const product = pct * base;
+    const delta = product / 100;
     const result = mode === 'increase' ? base + delta : base - delta;
     const ans = formatNumber(result);
-    const sign = mode === 'increase' ? '+' : '-';
+    const sign = mode === 'increase' ? '+' : '−';
+    const pctWork =
+      Number.isInteger(base) && base > 0 && base % 100 === 0
+        ? [
+            { lhs: `${formatNumber(pct)}% of ${formatNumber(base)}`, op: '=', rhs: `${formatNumber(pct)}/100 × ${formatNumber(base)}`, note: 'Write % as a fraction over 100' },
+            { lhs: '', op: '=', rhs: `${formatNumber(pct)} × ${formatNumber(base / 100)} = ${formatNumber(delta)}`, note: `Cancel 100 with ${formatNumber(base)}` },
+          ]
+        : [
+            { lhs: `${formatNumber(pct)}% of ${formatNumber(base)}`, op: '=', rhs: `${formatNumber(pct)}/100 × ${formatNumber(base)}`, note: 'Write % as a fraction over 100' },
+            { lhs: '', op: '=', rhs: `${formatNumber(product)}/100 = ${formatNumber(delta)}`, note: 'Work out the change amount' },
+          ];
     return {
       topic: 'Percentages',
-      question: clean,
+      question: qNoEnd,
       steps: [
         { lhs: '', op: '', rhs: `${mode === 'increase' ? 'Increase' : 'Decrease'} ${formatNumber(base)} by ${formatNumber(pct)}%`, note: 'Given percentage change problem' },
-        { lhs: `${formatNumber(pct)}% of ${formatNumber(base)}`, op: '=', rhs: `${formatNumber(pct / 100)} × ${formatNumber(base)} = ${formatNumber(delta)}`, note: 'Find the change amount' },
-        { lhs: 'New value', op: '=', rhs: `${formatNumber(base)} ${sign} ${formatNumber(delta)}`, note: mode === 'increase' ? 'Add increase to original' : 'Subtract decrease from original' },
+        ...pctWork,
+        { lhs: 'New value', op: '=', rhs: `${formatNumber(base)} ${sign} ${formatNumber(delta)}`, note: mode === 'increase' ? 'Add increase to original value' : 'Subtract decrease from original value' },
         { lhs: 'New value', op: '=', rhs: ans, note: 'Final result' },
       ],
       answer: ans,
@@ -105,23 +191,130 @@ function solvePercentage(clean: string): MathSolution | null {
   }
 
   // "200 + 15%" or "200 - 15%"
-  const inlinePct = clean.match(/^(-?\d+(?:\.\d+)?)\s*([+\-])\s*(-?\d+(?:\.\d+)?)\s*%$/);
+  const inlinePct = qNoEnd.match(/^(-?\d+(?:\.\d+)?)\s*([+\-])\s*(-?\d+(?:\.\d+)?)\s*%$/);
   if (inlinePct) {
     const base = Number(inlinePct[1]);
     const op = inlinePct[2];
     const pct = Number(inlinePct[3]);
     if (!Number.isFinite(base) || !Number.isFinite(pct)) return null;
-    const delta = (pct / 100) * base;
+    const product = pct * base;
+    const delta = product / 100;
     const result = op === '+' ? base + delta : base - delta;
     const ans = formatNumber(result);
     return {
       topic: 'Percentages',
-      question: clean,
+      question: qNoEnd,
       steps: [
         { lhs: '', op: '', rhs: `${formatNumber(base)} ${op} ${formatNumber(pct)}%`, note: 'Given expression' },
-        { lhs: `${formatNumber(pct)}% of ${formatNumber(base)}`, op: '=', rhs: formatNumber(delta), note: 'Calculate percentage value' },
-        { lhs: '', op: '=', rhs: `${formatNumber(base)} ${op} ${formatNumber(delta)}`, note: op === '+' ? 'Add to original amount' : 'Subtract from original amount' },
-        { lhs: '', op: '=', rhs: ans, note: 'Final result' },
+        { lhs: `${formatNumber(pct)}% of ${formatNumber(base)}`, op: '=', rhs: `${formatNumber(pct)}/100 × ${formatNumber(base)}`, note: 'Write % as a fraction over 100' },
+        { lhs: '', op: '=', rhs: `${formatNumber(product)}/100 = ${formatNumber(delta)}`, note: 'Find the percentage amount' },
+        { lhs: 'New value', op: '=', rhs: `${formatNumber(base)} ${op} ${formatNumber(delta)}`, note: op === '+' ? 'Add to original value' : 'Subtract from original value' },
+        { lhs: 'New value', op: '=', rhs: ans, note: 'Final result' },
+      ],
+      answer: ans,
+    };
+  }
+
+  // Percentage -> Decimal: "convert 35% to decimal", "express 12.5% as a decimal"
+  const pctToDec = qNoEnd.match(
+    /^(?:convert|express|write|change)\s+(-?\d+(?:\.\d+)?)\s*%\s+(?:to|into|as)(?:\s+a)?\s+decimals?$/i,
+  );
+  if (pctToDec) {
+    const pct = Number(pctToDec[1]);
+    if (!Number.isFinite(pct)) return null;
+    const ans = formatNumber(pct / 100);
+    return {
+      topic: 'Percentages',
+      question: qNoEnd,
+      steps: [
+        { lhs: '', op: '', rhs: `${formatNumber(pct)}%`, note: 'Given percentage' },
+        { lhs: '', op: '=', rhs: `${formatNumber(pct)}/100`, note: 'Write % as a fraction over 100' },
+        { lhs: '', op: '=', rhs: ans, note: 'Divide by 100 (move decimal 2 places left)' },
+      ],
+      answer: ans,
+    };
+  }
+
+  // Percentage -> Fraction: "25%", "convert 25% into a fraction", "express 40% as a fraction in simplest form"
+  const pctToFrac = qNoEnd.match(
+    /^(?:(?:convert|express|write|change)\s+)?(-?\d+(?:\.\d+)?)\s*%(?:\s+(?:to|into|as)(?:\s+a)?\s+(?:fraction|lowest\s+terms|simplest\s+form)(?:\s+in\s+(?:its\s+)?(?:lowest\s+terms|simplest\s+form))?)?$/i,
+  );
+  if (pctToFrac) {
+    const pct = Number(pctToFrac[1]);
+    if (!Number.isFinite(pct)) return null;
+    const built = pctToFractionSteps(pct);
+    return {
+      topic: 'Percentages',
+      question: qNoEnd,
+      steps: built.steps,
+      answer: built.answer,
+    };
+  }
+
+  // Fraction -> Percentage: "convert 3/4 to percentage", "express 3/5 as %", "3/4 as a percent"
+  const fracToPct = qNoEnd.match(
+    /^(?:(?:convert|express|write|change)\s+)?(-?\d+)\s*\/\s*(\d+)\s+(?:to|into|as)(?:\s+a)?\s*(?:%|percent(?:age)?)$/i,
+  );
+  if (fracToPct) {
+    const num = Number(fracToPct[1]);
+    const den = Number(fracToPct[2]);
+    if (!Number.isFinite(num) || !Number.isFinite(den) || den === 0) return null;
+    const top = num * 100;
+    const pctVal = top / den;
+    const ans = `${formatNumber(pctVal)}%`;
+    return {
+      topic: 'Percentages',
+      question: qNoEnd,
+      steps: [
+        { lhs: '', op: '', rhs: `${num}/${den}`, note: 'Given fraction' },
+        { lhs: '', op: '=', rhs: `${num}/${den} × 100%`, note: 'Multiply by 100% to change into percentage' },
+        { lhs: '', op: '=', rhs: `${formatNumber(top)}/${den} %`, note: 'Multiply the top number by 100' },
+        { lhs: '', op: '=', rhs: ans, note: `Divide ${formatNumber(top)} by ${den}` },
+      ],
+      answer: ans,
+    };
+  }
+
+  // Decimal -> Percentage: "convert 0.45 to percentage", "express 0.125 as %"
+  const decToPct = qNoEnd.match(
+    /^(?:(?:convert|express|write|change)\s+)?(-?\d*\.\d+)\s+(?:to|into|as)(?:\s+a)?\s*(?:%|percent(?:age)?)$/i,
+  );
+  if (decToPct) {
+    const val = Number(decToPct[1]);
+    if (!Number.isFinite(val)) return null;
+    const ans = `${formatNumber(val * 100)}%`;
+    return {
+      topic: 'Percentages',
+      question: qNoEnd,
+      steps: [
+        { lhs: '', op: '', rhs: formatNumber(val), note: 'Given decimal' },
+        { lhs: '', op: '=', rhs: `${formatNumber(val)} × 100%`, note: 'Multiply by 100% to change into percentage' },
+        { lhs: '', op: '=', rhs: ans, note: 'Move decimal point 2 places right' },
+      ],
+      answer: ans,
+    };
+  }
+
+  // "what percent of 80 is 20", "express 20 as a percentage of 80", "15 out of 60 as percentage"
+  const whatPct =
+    qNoEnd.match(/^what\s+(?:%|percent(?:age)?)\s+of\s+(\d+(?:\.\d+)?)\s+is\s+(\d+(?:\.\d+)?)$/i) ||
+    qNoEnd.match(/^(?:express|write|find)?\s*(\d+(?:\.\d+)?)\s+(?:out\s+of|of)\s+(\d+(?:\.\d+)?)\s+(?:as|in)(?:\s+a)?\s*(?:%|percent(?:age)?)$/i) ||
+    qNoEnd.match(/^(?:express|write)\s+(\d+(?:\.\d+)?)\s+as\s+a\s*(?:%|percent(?:age)?)\s+of\s+(\d+(?:\.\d+)?)$/i);
+  if (whatPct) {
+    const isWhatPctOf = /^what\s+/i.test(qNoEnd);
+    const part = Number(isWhatPctOf ? whatPct[2] : whatPct[1]);
+    const whole = Number(isWhatPctOf ? whatPct[1] : whatPct[2]);
+    if (!Number.isFinite(part) || !Number.isFinite(whole) || whole === 0) return null;
+    const top = part * 100;
+    const pctVal = top / whole;
+    const ans = `${formatNumber(pctVal)}%`;
+    return {
+      topic: 'Percentages',
+      question: qNoEnd,
+      steps: [
+        { lhs: 'Percentage', op: '=', rhs: `${formatNumber(part)}/${formatNumber(whole)} × 100%`, note: 'Put part over whole and multiply by 100%' },
+        { lhs: '', op: '=', rhs: `${formatNumber(top)}/${formatNumber(whole)} %`, note: 'Multiply the top number by 100' },
+        { lhs: '', op: '=', rhs: ans, note: `Divide ${formatNumber(top)} by ${formatNumber(whole)}` },
       ],
       answer: ans,
     };

@@ -154,8 +154,9 @@ function solveProfitLossDiscount(q: string): MathSolution | null {
       question: q,
       steps: [
         { lhs: 'Original Price', op: '=', rhs: formatMoney(price, q), note: 'Given marked price' },
-        { lhs: 'Discount', op: '=', rhs: `${fmt(pct)}% × ${fmt(price)} = ${formatMoney(discAmt, q)}`, note: 'Calculate discount amount' },
-        { lhs: 'Final Price', op: '=', rhs: `${fmt(price)} - ${fmt(discAmt)}`, note: 'Subtract discount from original price' },
+        { lhs: 'Discount', op: '=', rhs: `${fmt(pct)}/100 × ${fmt(price)}`, note: 'Write discount % as a fraction over 100' },
+        { lhs: 'Discount', op: '=', rhs: `(${fmt(pct)} × ${fmt(price)})/100 = ${formatMoney(discAmt, q)}`, note: 'Work out discount amount' },
+        { lhs: 'Final Price', op: '=', rhs: `${fmt(price)} − ${fmt(discAmt)}`, note: 'Subtract discount from original price' },
         { lhs: 'Final Price', op: '=', rhs: ans, note: 'Amount to pay after discount' },
       ],
       answer: ans,
@@ -183,17 +184,31 @@ function solveProfitLossDiscount(q: string): MathSolution | null {
       {
         lhs: label,
         op: '=',
-        rhs: isProfit ? `${fmt(sp)} - ${fmt(cp)} = ${formatMoney(amt, q)}` : `${fmt(cp)} - ${fmt(sp)} = ${formatMoney(amt, q)}`,
+        rhs: isProfit ? `${fmt(sp)} − ${fmt(cp)} = ${formatMoney(amt, q)}` : `${fmt(cp)} − ${fmt(sp)} = ${formatMoney(amt, q)}`,
         note: isProfit ? 'SP > CP so there is a profit' : 'CP > SP so there is a loss',
       },
     ];
     if (wantPct) {
-      steps.push({
-        lhs: `${label} %`,
-        op: '=',
-        rhs: `(${fmt(amt)} ÷ ${fmt(cp)}) × 100 = ${fmt(pct)}%`,
-        note: `Divide ${label.toLowerCase()} by CP and multiply by 100`,
-      });
+      steps.push(
+        {
+          lhs: `${label} %`,
+          op: '=',
+          rhs: `${label}/CP × 100%`,
+          note: `Textbook formula for ${label.toLowerCase()} percentage`,
+        },
+        {
+          lhs: `${label} %`,
+          op: '=',
+          rhs: `${fmt(amt)}/${fmt(cp)} × 100%`,
+          note: 'Put in the values',
+        },
+        {
+          lhs: `${label} %`,
+          op: '=',
+          rhs: `${fmt(pct)}%`,
+          note: `Work out (${fmt(amt)} × 100) ÷ ${fmt(cp)}`,
+        },
+      );
     }
     return {
       topic: 'Profit & Loss',
@@ -228,23 +243,26 @@ function solveInterest(q: string): MathSolution | null {
       steps: [
         { lhs: 'Given', op: '', rhs: `P = ${formatMoney(p, q)}, R = ${fmt(r)}%, T = ${fmt(t)} years`, note: 'Identify principal, annual rate, and time' },
         { lhs: 'Amount (A)', op: '=', rhs: 'P × (1 + R/100)^T', note: 'Compound amount formula' },
-        { lhs: 'A', op: '=', rhs: `${fmt(p)} × (1 + ${fmt(r / 100)})^${fmt(t)} = ${formatMoney(amount, q)}`, note: 'Work out the total amount' },
-        { lhs: 'Compound Interest', op: '=', rhs: `${fmt(amount)} - ${fmt(p)} = ${ans}`, note: 'CI = A - P' },
+        { lhs: 'A', op: '=', rhs: `${fmt(p)} × (1 + ${fmt(r)}/100)^${fmt(t)}`, note: 'Write rate % as a fraction over 100' },
+        { lhs: 'A', op: '=', rhs: `${fmt(p)} × (${fmt(1 + r / 100)})^${fmt(t)} = ${formatMoney(amount, q)}`, note: 'Work out the total amount' },
+        { lhs: 'Compound Interest', op: '=', rhs: `${fmt(amount)} − ${fmt(p)} = ${ans}`, note: 'CI = A − P' },
       ],
       answer: ans,
     };
   }
 
-  const si = (p * r * t) / 100;
+  const top = p * r * t;
+  const si = top / 100;
   const ans = formatMoney(si, q);
   return {
     topic: 'Simple Interest',
     question: q,
     steps: [
       { lhs: 'Given', op: '', rhs: `P = ${formatMoney(p, q)}, R = ${fmt(r)}%, T = ${fmt(t)} years`, note: 'Identify principal, rate, and time' },
-      { lhs: 'SI', op: '=', rhs: '(P × R × T) ÷ 100', note: 'Simple interest formula' },
-      { lhs: 'SI', op: '=', rhs: `(${fmt(p)} × ${fmt(r)} × ${fmt(t)}) ÷ 100`, note: 'Put in the given numbers' },
-      { lhs: 'SI', op: '=', rhs: ans, note: 'Final simple interest' },
+      { lhs: 'SI', op: '=', rhs: '(P × R × T)/100', note: 'Simple interest formula' },
+      { lhs: 'SI', op: '=', rhs: `(${fmt(p)} × ${fmt(r)} × ${fmt(t)})/100`, note: 'Put in the given numbers' },
+      { lhs: 'SI', op: '=', rhs: `${fmt(top)}/100`, note: 'Multiply the top numbers' },
+      { lhs: 'SI', op: '=', rhs: ans, note: 'Divide by 100 to get simple interest' },
     ],
     answer: ans,
   };
