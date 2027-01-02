@@ -114,11 +114,13 @@ function sanitizeSteps(steps: unknown): SolutionStep[] | undefined {
   for (const s of steps.slice(0, MY_DOC_MAX_STEPS_PER_ITEM)) {
     if (!s || typeof s !== 'object') continue;
     const raw = s as Partial<SolutionStep>;
+    const noteUr = bookText(raw.noteUr ?? '', MY_DOC_STEP_MAX);
     cleaned.push({
       lhs: bookText(raw.lhs ?? '', MY_DOC_STEP_MAX),
       op: typeof raw.op === 'string' ? raw.op.trim().slice(0, 20) : '',
       rhs: bookText(raw.rhs ?? '', MY_DOC_STEP_MAX),
       note: bookText(raw.note ?? '', MY_DOC_STEP_MAX),
+      ...(noteUr ? { noteUr } : {}),
     });
   }
   return cleaned.length > 0 ? cleaned : undefined;

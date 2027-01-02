@@ -114,12 +114,16 @@ export function sanitizeDocId(rawId: string, fallbackPrefix = 'item'): string {
 export function sanitizeMathSolution(raw: MathSolution): MathSolution {
   const safeSteps = (Array.isArray(raw.steps) ? raw.steps : [])
     .slice(0, MAX_STEPS_PER_PROBLEM)
-    .map((s) => ({
-      lhs: clampString(s?.lhs, STEP_TEXT_MAX_LENGTH),
-      op: clampString(s?.op, 24),
-      rhs: clampString(s?.rhs, STEP_TEXT_MAX_LENGTH),
-      note: clampString(s?.note, STEP_TEXT_MAX_LENGTH),
-    }));
+    .map((s) => {
+      const noteUr = clampString(s?.noteUr, STEP_TEXT_MAX_LENGTH);
+      return {
+        lhs: clampString(s?.lhs, STEP_TEXT_MAX_LENGTH),
+        op: clampString(s?.op, 24),
+        rhs: clampString(s?.rhs, STEP_TEXT_MAX_LENGTH),
+        note: clampString(s?.note, STEP_TEXT_MAX_LENGTH),
+        ...(noteUr ? { noteUr } : {}),
+      };
+    });
 
   const clean: MathSolution = {
     topic: clampString(raw.topic || 'Math Problem', 160),

@@ -14,7 +14,10 @@ import {
 } from 'lucide-react';
 import type { ExtractedReaderBook } from '../types/bookReader';
 import type { MathSolution } from '../types/math';
-import { getReaderBookStats } from '../utils/bookReaderHelpers';
+import {
+  expandExtractedBookToBoardSolutions,
+  getReaderBookStats,
+} from '../utils/bookReaderHelpers';
 import {
   downloadExtractedBookText,
   exportExtractedBookToPdf,
@@ -31,6 +34,7 @@ interface MyDocumentsModalProps {
   isSyncing?: boolean;
   onClose: () => void;
   onOpenReaderTab: () => void;
+  onOpenBookInReader?: (bookId: string) => void;
   onUpdateBook: (updated: ExtractedReaderBook) => void;
   onDeleteBook: (bookId: string) => void;
   onDeleteAllBooks?: () => void;
@@ -64,6 +68,7 @@ export function MyDocumentsModal({
   isSyncing = false,
   onClose,
   onOpenReaderTab,
+  onOpenBookInReader,
   onUpdateBook,
   onDeleteBook,
   onDeleteAllBooks,
@@ -299,6 +304,21 @@ export function MyDocumentsModal({
                         <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                           <button
                             type="button"
+                            data-testid={`my-doc-use-board-${doc.id}`}
+                            onClick={() => {
+                              const items = expandExtractedBookToBoardSolutions(doc);
+                              if (items.length === 0) return;
+                              onClose();
+                              onOpenOnBoard(items, doc.bookName, items.length > 1, 0);
+                            }}
+                            disabled={st.totalQuestions === 0 && st.totalExamples === 0}
+                            className="px-2.5 py-1.5 rounded-sm bg-[#14532d] hover:bg-[#166534] text-white text-xs font-semibold inline-flex items-center gap-1 transition-colors disabled:opacity-40"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>Use on Board</span>
+                          </button>
+                          <button
+                            type="button"
                             data-testid={`my-doc-bookstyle-${doc.id}`}
                             onClick={() => setBookStyleTargetId(doc.id)}
                             className="px-2.5 py-1.5 rounded-sm bg-[#185abd] hover:bg-[#104799] text-white text-xs font-semibold inline-flex items-center gap-1 transition-colors"
@@ -308,13 +328,18 @@ export function MyDocumentsModal({
                           </button>
                           <button
                             type="button"
+                            data-testid={`my-doc-open-reader-${doc.id}`}
                             onClick={() => {
                               onClose();
-                              onOpenReaderTab();
+                              if (onOpenBookInReader) {
+                                onOpenBookInReader(doc.id);
+                              } else {
+                                onOpenReaderTab();
+                              }
                             }}
                             className="px-2.5 py-1.5 rounded-sm border border-[#d6cfc0] bg-[#fdfbf7] hover:bg-[#f7f3ea] text-slate-800 text-xs font-semibold inline-flex items-center gap-1 transition-colors"
                           >
-                            <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                            <FolderOpen className="w-3.5 h-3.5" aria-hidden="true" />
                             <span>Reader</span>
                           </button>
                         </div>

@@ -122,7 +122,7 @@ export function parseIsoDateInput(value: string): ClassroomDate | undefined {
 export function buildBoardShareText(
   title: string,
   question: string,
-  steps: { lhs: string; op: string; rhs: string; note: string }[],
+  steps: { lhs: string; op: string; rhs: string; note: string; noteUr?: string }[],
   answer: string,
 ): string {
   const lines: string[] = [];
@@ -132,7 +132,8 @@ export function buildBoardShareText(
     lines.push('Steps:');
     steps.forEach((s, i) => {
       const expr = [s.lhs, s.op, s.rhs].filter(Boolean).join(' ').trim();
-      lines.push(`${i + 1}. ${expr}${s.note ? ` (${s.note})` : ''}`);
+      const noteText = [s.note, s.noteUr && s.noteUr !== s.note ? s.noteUr : ''].filter(Boolean).join(' | ');
+      lines.push(`${i + 1}. ${expr}${noteText ? ` (${noteText})` : ''}`);
     });
   }
   if (answer.trim()) lines.push(`Answer: ${answer.trim()}`);

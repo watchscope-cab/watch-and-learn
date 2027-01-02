@@ -11,6 +11,7 @@ import type {
 import type { MathSolution, SolutionStep } from '../types/math.ts';
 import { formatBookStyleWriting } from './bookStyleFormat.ts';
 import { detectExerciseHeading } from './exerciseHelpers.ts';
+import { ensureBilingualSolution } from './bilingualStepNote.ts';
 
 export const UNCLEAR_TEXT_MARKER = '[Text unclear – check original page]';
 export const READER_PAGE_PREFIX = '[[PAGE:';
@@ -698,8 +699,9 @@ function sanitizeSteps(rawSteps: unknown): SolutionStep[] | undefined {
     const op = typeof s.op === 'string' ? s.op.trim() : '';
     const rhs = typeof s.rhs === 'string' ? s.rhs.trim() : '';
     const note = typeof s.note === 'string' ? s.note.trim() : '';
-    if (!lhs && !rhs && !note) continue;
-    cleaned.push({ lhs, op, rhs, note });
+    const noteUr = typeof s.noteUr === 'string' ? s.noteUr.trim() : '';
+    if (!lhs && !rhs && !note && !noteUr) continue;
+    cleaned.push({ lhs, op, rhs, note, ...(noteUr ? { noteUr } : {}) });
   }
   return cleaned.length > 0 ? cleaned : undefined;
 }
@@ -1072,7 +1074,8 @@ export function formatReaderBookAsText(book: ExtractedReaderBook): string {
             if (part.steps && part.steps.length > 0) {
               part.steps.forEach((st, si) => {
                 const eq = [st.lhs, st.op, st.rhs].filter(Boolean).join(' ');
-                lines.push(`    Step ${si + 1}: ${eq}${st.note ? `  (${st.note})` : ''}`);
+                const noteText = [st.note, st.noteUr && st.noteUr !== st.note ? st.noteUr : ''].filter(Boolean).join(' | ');
+                lines.push(`    Step ${si + 1}: ${eq}${noteText ? `  (${noteText})` : ''}`);
               });
             }
             if (part.answer) lines.push(`    Answer: ${part.answer}`);
@@ -1081,7 +1084,8 @@ export function formatReaderBookAsText(book: ExtractedReaderBook): string {
             lines.push('  Solution:');
             q.steps.forEach((st, si) => {
               const eq = [st.lhs, st.op, st.rhs].filter(Boolean).join(' ');
-              lines.push(`    Step ${si + 1}: ${eq}${st.note ? `  (${st.note})` : ''}`);
+              const noteText = [st.note, st.noteUr && st.noteUr !== st.note ? st.noteUr : ''].filter(Boolean).join(' | ');
+              lines.push(`    Step ${si + 1}: ${eq}${noteText ? `  (${noteText})` : ''}`);
             });
           }
           if (q.diagramNote) lines.push(`  [Diagram: ${q.diagramNote}]`);
@@ -1169,7 +1173,7 @@ export function buildReaderWordHtml(book: ExtractedReaderBook): string {
             if (part.steps && part.steps.length > 0) {
               for (const st of part.steps) {
                 const eq = [st.lhs, st.op, st.rhs].filter(Boolean).join(' ');
-                parts.push(`<div class="part" style="margin-left:28pt;color:#334155;">${escapeHtml(eq)}${st.note ? ` <em>(${escapeHtml(st.note)})</em>` : ''}</div>`);
+                parts.push(`<div class="part" style="margin-left:28pt;color:#334155;">${escapeHtml(eq)}${st.note ? ` <em>(${escapeHtml(st.note)})</em>` : ''}${st.noteUr && st.noteUr !== st.note ? `<div dir="rtl" lang="ur" style="color:#334155;">${escapeHtml(st.noteUr)}</div>` : ''}</div>`);
               }
             }
             if (part.answer) {
@@ -1180,7 +1184,7 @@ export function buildReaderWordHtml(book: ExtractedReaderBook): string {
             parts.push('<div class="part"><em>Solution:</em></div>');
             for (const st of q.steps) {
               const eq = [st.lhs, st.op, st.rhs].filter(Boolean).join(' ');
-              parts.push(`<div class="part" style="margin-left:24pt;color:#334155;">${escapeHtml(eq)}${st.note ? ` <em>(${escapeHtml(st.note)})</em>` : ''}</div>`);
+              parts.push(`<div class="part" style="margin-left:24pt;color:#334155;">${escapeHtml(eq)}${st.note ? ` <em>(${escapeHtml(st.note)})</em>` : ''}${st.noteUr && st.noteUr !== st.note ? `<div dir="rtl" lang="ur" style="color:#334155;">${escapeHtml(st.noteUr)}</div>` : ''}</div>`);
             }
           }
           if (q.diagramNote) parts.push(`<div class="meta">[Diagram: ${escapeHtml(q.diagramNote)}]</div>`);
@@ -1210,14 +1214,14 @@ export function readerQuestionToBoardSolution(
       Array.isArray(selectedPart.steps) && selectedPart.steps.length > 0
         ? selectedPart.steps
         : [];
-    return {
+    return ensureBilingualSolution({
       exercise: exerciseTitle,
       questionNumber: `${q.number} ${selectedPart.label}`,
       topic: `Chapter ${chapter.chapterNumber}: ${chapter.title} (Class ${classLevel})`,
       question: prompt,
       steps: existingSteps,
       answer: selectedPart.answer || '',
-    };
+    });
   }
   const lines = [q.statement];
   if (q.options && q.options.length > 0) {
@@ -1230,16 +1234,16 @@ export function readerQuestionToBoardSolution(
     Array.isArray(q.steps) && q.steps.length > 0
       ? q.steps
       : q.answer
-        ? [{ lhs: 'Answer', op: '→', rhs: q.answer, note: 'From extracted book' }]
+        ? [{ lhs: 'Answer', op: '→', rhs: q.answer, note: 'From extracted book', noteUr: 'کتاب سے لیا گیا جواب' }]
         : [];
-  return {
+  return ensureBilingualSolution({
     exercise: exerciseTitle,
     questionNumber: q.number,
     topic: `Chapter ${chapter.chapterNumber}: ${chapter.title} (Class ${classLevel})`,
     question: lines.filter(Boolean).join('\n'),
     steps: existingSteps,
     answer: q.answer || '',
-  };
+  });
 }
 
 /**
@@ -1259,6 +1263,29 @@ export function expandReaderQuestionToBoardSolutions(
     );
   }
   return [readerQuestionToBoardSolution(q, chapter, exerciseTitle, classLevel)];
+}
+
+/**
+ * Expands an entire saved Reader / My Documents book into board-ready MathSolution items
+ * (all chapters, exercises, questions, and sub-parts in order; falls back to examples if no exercises exist).
+ */
+export function expandExtractedBookToBoardSolutions(book: ExtractedReaderBook): MathSolution[] {
+  const out: MathSolution[] = [];
+  for (const ch of book.chapters || []) {
+    for (const ex of ch.exercises || []) {
+      for (const q of ex.questions || []) {
+        out.push(...expandReaderQuestionToBoardSolutions(q, ch, ex.title, book.classLevel));
+      }
+    }
+  }
+  if (out.length === 0) {
+    for (const ch of book.chapters || []) {
+      for (const eg of ch.examples || []) {
+        out.push(ensureBilingualSolution(readerExampleToBoardSolution(eg, ch, book.classLevel)));
+      }
+    }
+  }
+  return out;
 }
 
 export function readerExampleToBoardSolution(

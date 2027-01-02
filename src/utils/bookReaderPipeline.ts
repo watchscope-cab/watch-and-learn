@@ -292,7 +292,7 @@ async function readPdfFile(
       percent: 29 + Math.round(((i + 1) / Math.max(1, pagesToScan.length)) * 18),
     });
     const page = await pdf.getPage(p);
-    const viewport = page.getViewport({ scale: 2.0 });
+    const viewport = page.getViewport({ scale: 2.35 });
     const canvas = document.createElement('canvas');
     canvas.width = Math.max(1, Math.floor(viewport.width));
     canvas.height = Math.max(1, Math.floor(viewport.height));
@@ -308,7 +308,7 @@ async function readPdfFile(
     page.cleanup?.();
 
     if (isOnline) {
-      const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.93);
       const base64 = dataUrl.split(',')[1] || '';
       if (base64) {
         scannedImages.push({

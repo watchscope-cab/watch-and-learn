@@ -403,6 +403,52 @@ test('theoretical questions inside exercises are kept and routed to AI solver fo
   assert.equal(solveMathLocally(subPartTheory), null);
 });
 
+test('splitInlineSubParts lists all parts one by one as Q1 (a), Q1 (b) or Q1 (i), Q1 (ii) before Q2', async () => {
+  const { splitInlineSubParts } = await import('./exerciseHelpers.ts');
+  const { parseUnsolvedQuestionList } = await import('./mathEngine.ts');
+  const { parseRawTextIntoEditableRows } = await import('./inputQuality.ts');
+
+  const alpha = splitInlineSubParts('Solve: (a) 2x + 4 = 10  (b) 3y - 1 = 8  (c) z + 5 = 9');
+  assert.ok(alpha);
+  assert.equal(alpha.stem, 'Solve');
+  assert.deepEqual(
+    alpha.parts.map((p) => p.partLabel),
+    ['(a)', '(b)', '(c)'],
+  );
+
+  const roman = splitInlineSubParts('Evaluate: (i) 3 + 4 * 2  (ii) 25% of 80  (iii) 3/4 + 1/2');
+  assert.ok(roman);
+  assert.deepEqual(
+    roman.parts.map((p) => p.partLabel),
+    ['(i)', '(ii)', '(iii)'],
+  );
+
+  // MCQs and Latin abbreviations must NOT be split as sub-parts
+  assert.equal(splitInlineSubParts('Which is prime? (A) 4 (B) 6 (C) 7 (D) 9'), null);
+  assert.equal(splitInlineSubParts('Use prime numbers, e.g. 2 and i.e. smallest.'), null);
+
+  const mixed = [
+    'Exercise 1.5',
+    'Q1. Solve: (a) 2x + 4 = 10  (b) 3y - 1 = 8',
+    'Q2. Evaluate: (i) 3 + 4 * 2  (ii) 25% of 80',
+    'Q1. (c) 5x = 25',
+  ].join('\n');
+
+  const parsed = parseUnsolvedQuestionList(mixed);
+  assert.deepEqual(
+    parsed.map((p) => p.questionNumber),
+    ['Q1 (a)', 'Q1 (b)', 'Q1 (c)', 'Q2 (i)', 'Q2 (ii)'],
+  );
+
+  const previewRows = parseRawTextIntoEditableRows(
+    'Q1. Solve: (a) 2x + 4 = 10  (b) 3y - 1 = 8\nQ2. (i) 10 + 5  (ii) 20 - 4',
+  );
+  assert.deepEqual(
+    previewRows.map((r) => r.text),
+    ['Q1 (a) 2x + 4 = 10', 'Q1 (b) 3y - 1 = 8', 'Q2 (i) 10 + 5', 'Q2 (ii) 20 - 4'],
+  );
+});
+
 test('Exercise 6B with noise, wrapped lines, passive theory, and duplicate parses to exactly 10 questions', async () => {
   const { parseUnsolvedQuestionList } = await import('./mathEngine.ts');
   const { parseRawTextIntoEditableRows } = await import('./inputQuality.ts');

@@ -6,7 +6,12 @@ import type {
 } from '../types/bookReader';
 import type { MathSolution, SolutionStep } from '../types/math';
 import type { ReaderSolveTargetUpdate } from './bookReaderHelpers';
-import { asksForExampleOrDefinition, stripUnrequestedExerciseTheory } from './exerciseHelpers';
+import {
+  asksForExampleOrDefinition,
+  isTheoreticalExerciseQuestion,
+  stripUnrequestedExerciseTheory,
+} from './exerciseHelpers';
+import { ensureBilingualSolution } from './bilingualStepNote';
 import { solveSingleMathLocally } from './localMathSolver';
 import {
   isNetworkOfflineError,
@@ -32,7 +37,7 @@ export interface SolveReaderTargetsResult {
   error?: string;
 }
 
-const SOLVE_BATCH_SIZE = 6;
+const SOLVE_BATCH_SIZE = 4;
 const SOLVE_BATCH_TIMEOUT_MS = 55_000;
 
 export function makeReaderItemKey(
@@ -124,14 +129,23 @@ function normalizeSteps(raw: unknown, fallbackAnswer: string): SolutionStep[] {
         const op = typeof st.op === 'string' ? st.op.trim() : '';
         const rhs = typeof st.rhs === 'string' ? st.rhs.trim() : '';
         const note = typeof st.note === 'string' ? st.note.trim() : '';
-        if (!lhs && !op && !rhs && !note) return null;
-        return { lhs, op, rhs, note };
+        const noteUr = typeof st.noteUr === 'string' ? st.noteUr.trim() : '';
+        if (!lhs && !op && !rhs && !note && !noteUr) return null;
+        return { lhs, op, rhs, note, ...(noteUr ? { noteUr } : {}) };
       })
       .filter((s): s is SolutionStep => s !== null);
     if (cleaned.length > 0) return cleaned;
   }
   if (fallbackAnswer.trim()) {
-    return [{ lhs: 'Answer', op: '=', rhs: fallbackAnswer.trim(), note: 'Final answer' }];
+    return [
+      {
+        lhs: 'Answer',
+        op: '=',
+        rhs: fallbackAnswer.trim(),
+        note: 'Final answer',
+        noteUr: 'حتمی جواب',
+      },
+    ];
   }
   return [];
 }
@@ -170,7 +184,7 @@ async function fetchSolveBatch(
   batch: ReaderSolveTarget[],
 ): Promise<Array<Partial<MathSolution>>> {
   const numberedInput = batch
-    .map((item, idx) => `${idx + 1}. ${item.prompt.replace(/\n+/g, ' ')}`)
+    .map((item, idx) => `Q${idx + 1}. ${item.prompt.replace(/\n+/g, ' ')}`)
     .join('\n');
 
   const controller = new AbortController();
@@ -235,15 +249,18 @@ export async function solveReaderTargets(
   // Phase 1: Instant local solver & offline cache
   const localUpdates: ReaderSolveTargetUpdate[] = [];
   for (const target of targets) {
-    const local = solveSingleMathLocally(target.prompt);
-    if (local) {
-      const update = toTargetUpdate(target, local);
-      if (update) {
-        localUpdates.push(update);
-        allUpdates.push(update);
-        saveCachedSolution(target.prompt, [toCachedMathSolution(target, update)], undefined, undefined, target.classLevel);
-        done++;
-        continue;
+    if (!isTheoreticalExerciseQuestion(target.prompt)) {
+      const local = solveSingleMathLocally(target.prompt);
+      if (local) {
+        const bilingualLocal = ensureBilingualSolution(local);
+        const update = toTargetUpdate(target, bilingualLocal);
+        if (update) {
+          localUpdates.push(update);
+          allUpdates.push(update);
+          saveCachedSolution(target.prompt, [toCachedMathSolution(target, update)], undefined, undefined, target.classLevel);
+          done++;
+          continue;
+        }
       }
     }
     const cached = lookupCachedSolution(target.prompt, undefined, undefined, target.classLevel)?.[0];
@@ -283,7 +300,7 @@ export async function solveReaderTargets(
     };
   }
 
-  // Phase 2: Batched /api/solve calls in chunks of 6
+  // Phase 2: Smaller high-accuracy /api/solve batches (4 items) with single-item retry on any miss
   let failedCount = 0;
   let lastError: string | undefined;
   const totalBatches = Math.ceil(unresolved.length / SOLVE_BATCH_SIZE);
@@ -297,9 +314,11 @@ export async function solveReaderTargets(
       `Solving batch ${batchIndex}/${totalBatches} (${done} of ${total} done)…`,
     );
 
+    const retryQueue: ReaderSolveTarget[] = [];
     try {
       const problems = await fetchSolveBatch(batch);
       const batchUpdates: ReaderSolveTargetUpdate[] = [];
+      const exactCountMatch = problems.length === batch.length;
 
       for (let i = 0; i < batch.length; i++) {
         const target = batch[i];
@@ -307,15 +326,15 @@ export async function solveReaderTargets(
         const matched =
           problems.find(
             (p) => typeof p.questionNumber === 'string' && expectedPrefix.test(p.questionNumber.trim()),
-          ) || problems[i];
+          ) || (exactCountMatch ? problems[i] : undefined);
 
         if (!matched) {
-          failedCount++;
+          retryQueue.push(target);
           continue;
         }
         const update = toTargetUpdate(target, matched);
         if (!update) {
-          failedCount++;
+          retryQueue.push(target);
           continue;
         }
         batchUpdates.push(update);
@@ -329,17 +348,54 @@ export async function solveReaderTargets(
       }
       options?.onProgress?.(done, total, `Solved ${done} of ${total} items…`);
     } catch (err) {
-      failedCount += batch.length;
       if (isNetworkOfflineError(err)) {
+        failedCount += batch.length;
         lastError = `Connection lost while solving batch ${batchIndex}/${totalBatches}. Progress was saved.`;
         break;
       }
       lastError =
         err instanceof Error && err.name === 'AbortError'
-          ? `Batch ${batchIndex}/${totalBatches} timed out. Earlier solved items were saved.`
+          ? `Batch ${batchIndex}/${totalBatches} timed out. Retrying individually…`
           : err instanceof Error
             ? err.message
             : `Could not solve batch ${batchIndex}/${totalBatches}.`;
+      retryQueue.push(...batch);
+    }
+
+    // Retry any missed, mismatched, or timed-out item individually for maximum question/answer accuracy
+    for (const singleTarget of retryQueue) {
+      options?.onProgress?.(
+        done,
+        total,
+        `Re-checking ${singleTarget.label} for exact accuracy (${done} of ${total} done)…`,
+      );
+      try {
+        const singleProblems = await fetchSolveBatch([singleTarget]);
+        const matched = singleProblems[0];
+        const update = matched ? toTargetUpdate(singleTarget, matched) : null;
+        if (update) {
+          allUpdates.push(update);
+          saveCachedSolution(
+            singleTarget.prompt,
+            [toCachedMathSolution(singleTarget, update)],
+            undefined,
+            undefined,
+            singleTarget.classLevel,
+          );
+          done++;
+          options?.onBatchResolved?.([update]);
+          options?.onProgress?.(done, total, `Solved ${done} of ${total} items…`);
+        } else {
+          failedCount++;
+        }
+      } catch (retryErr) {
+        failedCount++;
+        if (isNetworkOfflineError(retryErr)) {
+          lastError = 'Connection lost while retrying remaining items. Earlier solved items were saved.';
+          break;
+        }
+        lastError = retryErr instanceof Error ? retryErr.message : lastError;
+      }
     }
   }
 

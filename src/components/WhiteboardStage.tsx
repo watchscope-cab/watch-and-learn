@@ -30,10 +30,12 @@ import {
   Camera,
   Calculator,
   FolderOpen,
+  BookmarkPlus,
   CheckSquare,
   HelpCircle,
 } from 'lucide-react';
 import { MathText } from './MathText';
+import StepNoteBilingual from './StepNoteBilingual';
 import { GeometryFigure } from './GeometryFigure';
 import { BoardQuestionSidebar } from './BoardQuestionSidebar';
 import { QuestionDropdown } from './QuestionDropdown';
@@ -104,6 +106,7 @@ interface WhiteboardStageProps {
   onFullscreenChange?: (fullscreen: boolean) => void;
   onUnsolvedIndicesChange?: (unsolved: Set<number>) => void;
   myDocsCount?: number;
+  onSaveToMyDocuments?: () => boolean;
   onQuickAction?: (
     action: 'upload' | 'camera' | 'solver' | 'reader' | 'topics' | 'practice' | 'docs' | 'guide',
   ) => void;
@@ -145,12 +148,14 @@ export function WhiteboardStage({
   onFullscreenChange,
   onUnsolvedIndicesChange,
   myDocsCount = 0,
+  onSaveToMyDocuments,
   onQuickAction,
 }: WhiteboardStageProps) {
   const [showAllQuestions, setShowAllQuestions] = useState(
     Boolean(defaultShowList && problems.length > 1),
   );
   const [copiedList, setCopiedList] = useState(false);
+  const [savedToDocs, setSavedToDocs] = useState(false);
   const [unsolvedIndices, setUnsolvedIndices] = useState<Set<number>>(new Set());
   const [listFilter, setListFilter] = useState<QuestionListFilter>('all');
   const [solvingIdx, setSolvingIdx] = useState<number | null>(null);
@@ -1161,6 +1166,34 @@ export function WhiteboardStage({
               </button>
             )}
 
+            {onSaveToMyDocuments && problems.length > 0 && (
+              <button
+                type="button"
+                data-testid="save-to-my-docs-btn"
+                onClick={() => {
+                  const ok = onSaveToMyDocuments();
+                  if (ok) {
+                    setSavedToDocs(true);
+                    window.setTimeout(() => setSavedToDocs(false), 2200);
+                  }
+                }}
+                aria-label="Save current questions to My Documents"
+                title="Save to My Documents"
+                className={`px-2 py-1.5 sm:py-1 rounded-sm border text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap transition-colors ${
+                  savedToDocs
+                    ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                    : 'bg-white hover:bg-[#edebe9] text-[#185abd] border-[#c8c6c4]'
+                }`}
+              >
+                {savedToDocs ? (
+                  <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                ) : (
+                  <BookmarkPlus className="w-3.5 h-3.5" aria-hidden="true" />
+                )}
+                <span className="hidden sm:inline">{savedToDocs ? 'Saved' : 'Save'}</span>
+              </button>
+            )}
+
             <button
               type="button"
               data-testid="delete-all-data-btn"
@@ -1949,12 +1982,11 @@ export function WhiteboardStage({
                                       </>
                                     )}
                                   </div>
-                                  <div
+                                  <StepNoteBilingual
+                                    step={step}
                                     className="font-sans text-xs sm:text-sm py-0.5 leading-relaxed opacity-90"
                                     style={{ color: 'var(--board-note)' }}
-                                  >
-                                    <MathText text={step.note} />
-                                  </div>
+                                  />
                                 </div>
                               ))}
                             </div>
@@ -2518,12 +2550,11 @@ export function WhiteboardStage({
                                 </div>
 
                                 <div className="flex items-center justify-between gap-2">
-                                  <div
+                                  <StepNoteBilingual
+                                    step={step}
                                     className="font-sans text-xs sm:text-sm py-0.5 leading-relaxed opacity-90 flex-1 min-w-0"
                                     style={{ color: 'var(--board-note)' }}
-                                  >
-                                    <MathText text={step.note} />
-                                  </div>
+                                  />
                                   {narration.supported && (
                                     <button
                                       type="button"
@@ -2949,9 +2980,11 @@ export function WhiteboardStage({
                           <span className="font-semibold">
                             <MathText text={[step.lhs, step.op, step.rhs].filter(Boolean).join(' ')} />
                           </span>
-                          <span className="text-slate-600">
-                            <MathText text={step.note} />
-                          </span>
+                          <StepNoteBilingual
+                            step={step}
+                            className="text-slate-600 text-xs max-w-[48%]"
+                            compact
+                          />
                         </div>
                       ))}
                     </div>

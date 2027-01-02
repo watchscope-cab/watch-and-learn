@@ -10,7 +10,9 @@ import {
   isTheoreticalExerciseQuestion,
   normalizeQuestionPartLabel,
   sortExerciseProblemsByQuestionAndPart,
+  splitInlineSubParts,
 } from './exerciseHelpers.ts';
+import { ensureBilingualSolution } from './bilingualStepNote.ts';
 
 function gcd(a: number, b: number): number {
   let x = Math.abs(Math.round(a));
@@ -1282,6 +1284,90 @@ export function solveMathLocally(query: string): MathSolution[] | null {
       return null;
     }
 
+    // Split inline sub-parts on the same line (e.g. "Q1. Solve: (a) 2x + 4 = 10  (b) 3y - 1 = 8")
+    const parentInlineMatch = line.match(
+      /^(?:Q(?:uestion)?\.?\s*(\d+)[.):]?\s+|(\d+)[.):]\s+)(.+)$/i,
+    );
+    const currentParent: string | null = activeParent;
+    const inlineTarget: { parent: string; body: string } = parentInlineMatch
+      ? {
+          parent: `Q${parentInlineMatch[1] || parentInlineMatch[2]}`,
+          body: parentInlineMatch[3].trim(),
+        }
+      : { parent: currentParent || `Q${plainIndex}`, body: line };
+    const inlineSplit = splitInlineSubParts(inlineTarget.body);
+    if (inlineSplit && inlineSplit.parts.length >= 2) {
+      const isGenericStem =
+        !inlineSplit.stem ||
+        /^(?:solve|evaluate|calculate|compute|simplify|find|answer)(?:\s+the\s+following)?\s*[:.\-]?$/i.test(
+          inlineSplit.stem.trim(),
+        );
+      if (!isGenericStem) {
+        return null;
+      }
+      activeParent = inlineTarget.parent;
+      for (const part of inlineSplit.parts) {
+        if (exerciseOnlyMode && isTheoreticalExerciseQuestion(part.body)) {
+          return null;
+        }
+        const partRes = solveSingleMathLocally(part.body);
+        if (!partRes) return null;
+        const sanitizedPart =
+          exerciseOnlyMode && !asksForExampleOrDefinition(part.body)
+            ? {
+                ...partRes,
+                kind: 'problem' as const,
+                definition: undefined,
+                definitionUr: undefined,
+                explanation: undefined,
+                explanationUr: undefined,
+                keyFormula: undefined,
+              }
+            : partRes;
+        solved.push({
+          ...sanitizedPart,
+          ...(activeExercise ? { exercise: activeExercise } : {}),
+          questionNumber: `${inlineTarget.parent} ${part.partLabel}`,
+        });
+      }
+      if (!parentInlineMatch) plainIndex++;
+      continue;
+    }
+
+    if (parentInlineMatch) {
+      const singleSub = inlineTarget.body.match(/^\(([a-z]|[ivxlc]{1,6})\)\s+(.+)$/i);
+      if (singleSub) {
+        const subToken = singleSub[1].toLowerCase();
+        const subBody = singleSub[2].trim();
+        if (subBody && !/^[+\-*/×÷^=]/.test(subBody)) {
+          if (exerciseOnlyMode && isTheoreticalExerciseQuestion(subBody)) {
+            return null;
+          }
+          const subRes = solveSingleMathLocally(subBody);
+          if (!subRes) return null;
+          const sanitizedSub =
+            exerciseOnlyMode && !asksForExampleOrDefinition(subBody)
+              ? {
+                  ...subRes,
+                  kind: 'problem' as const,
+                  definition: undefined,
+                  definitionUr: undefined,
+                  explanation: undefined,
+                  explanationUr: undefined,
+                  keyFormula: undefined,
+                }
+              : subRes;
+          activeParent = inlineTarget.parent;
+          solved.push({
+            ...sanitizedSub,
+            ...(activeExercise ? { exercise: activeExercise } : {}),
+            questionNumber: `${inlineTarget.parent} (${subToken})`,
+          });
+          continue;
+        }
+      }
+    }
+
     const res = solveSingleMathLocally(line);
     if (!res) return null;
 
@@ -1320,12 +1406,10 @@ export function solveMathLocally(query: string): MathSolution[] | null {
   }
 
   if (solved.length === 0) return null;
-  if (exerciseOnlyMode) {
-    return sortExerciseProblemsByQuestionAndPart(
-      solved,
-      (p) => p.exercise,
-      (p) => p.questionNumber,
-    );
-  }
-  return solved;
+  const ordered = sortExerciseProblemsByQuestionAndPart(
+    solved,
+    (p) => p.exercise,
+    (p) => p.questionNumber,
+  );
+  return ordered.map(ensureBilingualSolution);
 }

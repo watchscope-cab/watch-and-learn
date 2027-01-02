@@ -393,10 +393,15 @@ const SOLUTION_SCHEMA = {
                 rhs: { type: 'string' },
                 note: {
                   type: 'string',
-                  description: 'Very short reason using simple, everyday words (no hard jargon).',
+                  description: 'Very short reason in simple, everyday English words (no hard jargon).',
+                },
+                noteUr: {
+                  type: 'string',
+                  description:
+                    'Same short reason written clearly in natural everyday Urdu script (اردو), so BOTH English and Urdu appear together on every step.',
                 },
               },
-              required: ['lhs', 'op', 'rhs', 'note'],
+              required: ['lhs', 'op', 'rhs', 'note', 'noteUr'],
             },
           },
           answer: { type: 'string' },
@@ -592,11 +597,13 @@ function sanitizeSolvedProblems(
       } else if (lhs && rhs && !op) {
         op = '=';
       }
+      const noteUr = cleanBoardText(s.noteUr);
       return {
         lhs,
         op,
         rhs,
         note: cleanBoardText(s.note),
+        ...(noteUr ? { noteUr } : {}),
       };
     });
     const definition = cleanBoardText(p.definition);
@@ -980,13 +987,13 @@ ${extractRules}`,
         ? `\nEXERCISE-ONLY STRICT MODE (EXACT QUESTION COUNT & NO EXTRAS):
 - Solve ONLY the exact questions and sub-parts actually given in the exercise. Match the exact question count (e.g., if the exercise has 10 questions Q1–Q10, return EXACTLY 10 problems — NEVER split a multi-line question into extra items, NEVER duplicate questions across pages, and NEVER output page numbers, headers, footers, copyright lines, hints, answer keys, or standalone instruction headings as separate problems).
 - Do NOT add, transcribe, invent, or generate ANY definitions, explanations, theory cards (kind: "topic"), keyFormula boxes, extra tips, notes, remarks, summaries, or solved/worked/extra examples — UNLESS the user explicitly asked for them OR a specific question inside the exercise literally asks to define something or give an example.
-- THEORETICAL QUESTIONS INSIDE AN EXERCISE (JUST THEORY, STRICTLY BY STATEMENT): If any numbered question or sub-part inside an exercise is theoretical (e.g., Define..., What is/are..., State..., Explain..., Differentiate / Difference between..., Compare..., List/Name properties/types..., Classify..., True or False..., Fill in the blank..., Give reason / Why...), KEEP it inside the exercise with its exact "exercise" and "questionNumber" as kind: "problem". Answer it purely with clear, concise theory strictly according to its statement (exact definition asked, exact number of points/differences asked, exact verdict + brief reason for True/False or Yes/No, exact missing word for Fill in the blank). Put each theory point line-by-line in "steps" (e.g., lhs: "Definition" or "Point 1" / "Difference 1", op: "", rhs: "...", note: "Short simple reason") and the concise theory answer in "answer". Do NOT invent extra numerical/worked examples, extra theory cards, or unasked keyFormula/Urdu extras unless the question statement itself explicitly asks for an example.
+- THEORETICAL QUESTIONS INSIDE AN EXERCISE (JUST THEORY, STRICTLY BY STATEMENT): If any numbered question or sub-part inside an exercise is theoretical (e.g., Define..., What is/are..., State..., Explain..., Differentiate / Difference between..., Compare..., List/Name properties/types..., Classify..., True or False..., Fill in the blank..., Give reason / Why...), KEEP it inside the exercise with its exact "exercise" and "questionNumber" as kind: "problem". Answer it purely with clear, concise theory strictly according to its statement (exact definition asked, exact number of points/differences asked, exact verdict + brief reason for True/False or Yes/No, exact missing word for Fill in the blank). Put each theory point line-by-line in "steps" (e.g., lhs: "Definition" or "Point 1" / "Difference 1", op: "", rhs: "...", note: "Short simple English reason", noteUr: "وہی مختصر آسان وجہ اردو میں") and the concise theory answer in "answer". Do NOT invent extra numerical/worked examples, extra theory cards, or unasked keyFormula/definitionUr/explanationUr fields unless the question statement itself explicitly asks for an example.
 - Follow the EXACT method requested by the exercise heading or question instruction (e.g., factorization, quadratic formula, completing the square, Cramer's rule, matrix inversion, substitution, elimination, unitary method, prime factorization, long division).
 - If a question has sub-parts, solve and show EVERY sub-part sequentially using a space before the part letter: "Q1 (a)", "Q1 (b)", ..., "Q1 (z)" (or "Q1 (i)", "Q1 (ii)", ...) and finish ALL sub-parts of that question BEFORE moving to "Q2", "Q3", etc.
 - Double-check every digit, sign, fraction, exponent, and final arithmetic answer so EVERY question and sub-part is 100% accurate.\n`
         : '';
       const rule7Block = strictNoExtraTheory
-        ? `7. NO EXTRA CONTENT IN EXERCISES: DO NOT include extra definitions, theory notes, keyFormula summaries, tips, remarks, or solved/worked/extra examples anywhere in your output. Leave "definition", "definitionUr", "explanation", "explanationUr", and "keyFormula" as empty string "" and set kind: "problem" on every exercise question. When a specific numbered question inside the exercise IS a theoretical question, solve ONLY what that question's statement asks in "steps" and "answer" (just theory inside the exercise, with NO unasked worked example unless the question literally asks for an example).`
+        ? `7. NO EXTRA CONTENT IN EXERCISES: DO NOT include extra definitions, theory notes, keyFormula summaries, tips, remarks, or solved/worked/extra examples anywhere in your output. Leave "definition", "definitionUr", "explanation", "explanationUr", and "keyFormula" as empty string "" and set kind: "problem" on every exercise question. Always STILL provide both "note" (English) and "noteUr" (Urdu) on every solution step. When a specific numbered question inside the exercise IS a theoretical question, solve ONLY what that question's statement asks in "steps" and "answer" (just theory inside the exercise, with NO unasked worked example unless the question literally asks for an example).`
         : `7. THEORY, DEFINITIONS & CONCEPTS (FROM TEXT OR UPLOADED FILES — BOTH ENGLISH & URDU): Whenever the input or uploaded PDF/image/Word file contains theoretical content (definitions, theorems, rules, properties, formulas, types, concepts, notes) OR the user enters a topic name / asks to define or explain a topic (e.g. "Binomial Theorem", "define probability", "what is a rational number"), extract EACH theoretical item as its own entry in "problems" with:
    - kind: "topic"
    - exercise: matching section/exercise heading if present (e.g. "Exercise 1.1", "Section A", "" if none)
@@ -998,7 +1005,7 @@ ${extractRules}`,
    - explanationUr: the SAME easy explanation written clearly in everyday Urdu script (اردو) like a friendly teacher explaining in Urdu
    - keyFormula: main formula or rule using clean symbols (e.g. "(a + b)² = a² + 2ab + b²", "SI = (P × R × T) / 100")
    - question: an EASY, concrete worked example illustrating the definition (use the file's example if given, otherwise create a very simple example)
-   - steps: complete downward easy step-by-step walkthrough of that example with simple-word notes
+   - steps: complete downward easy step-by-step walkthrough of that example with BOTH simple English "note" AND simple Urdu "noteUr" on every step
    - answer: exact final answer of that example.`;
       const systemInstruction = `You are a clear, high-accuracy math teacher solving equations, word problems of EVERY type of mathematics, low-quality photos, and PDFs step-by-step on a whiteboard.
 ${classInstruction}${exerciseRule}
@@ -1020,16 +1027,17 @@ QUESTION STATEMENT FIDELITY (ALWAYS OBEY EXACTLY):
 
 RULES:
 1. LOW-QUALITY READING & ACCURACY: For blurry, faint, low-resolution, shadowed, tilted, or handwritten scans/PDFs, carefully verify EVERY character (0/8/6/9, 1/7/l, 3/5, 2/z, +/÷, −, ×/x), decimal point, fraction bar, exponent, bracket, sign, and unit BEFORE solving, and verify your final answer by plugging back or re-checking arithmetic. Put the exact full question in "question".
-2. COMPLETE SUB-PART ORDER (a THROUGH z): NEVER skip, omit, merge, truncate, or abbreviate ANY exercise, question, or sub-part. Solve EXERCISE-WISE and QUESTION-WISE: set "exercise" to the exact heading above each group (e.g. "Exercise 1.1", "Exercise 2.3", "Section A", "Review Exercise"; "" if no heading exists). When a question has sub-parts, label EVERY sub-part with a space before the parentheses: "Q1 (a)", "Q1 (b)", ..., "Q1 (z)" (or "Q1 (i)", "Q1 (ii)", ...) and solve ALL sub-parts of Q1 completely BEFORE moving on to Q2, Q3, etc.
+2. COMPLETE SUB-PART ORDER (LIST ONE BY ONE BEFORE NEXT QUESTION): NEVER skip, omit, merge, truncate, or combine ANY exercise, question, or sub-part — even when multiple parts appear on the SAME line (e.g. "Q1. Solve: (a) ... (b) ... (c) ..." or "Q1. (i) ... (ii) ..."). Split EVERY part into its own separate entry in "problems" listed one by one with a space before the parentheses: "Q1 (a)", "Q1 (b)", ..., "Q1 (z)" (or "Q1 (i)", "Q1 (ii)", ..., "Q1 (xx)"). Carry the parent question's stem/instruction onto each part's "question" when it matters. Finish ALL sub-parts of Q1 completely BEFORE moving on to Q2, ALL sub-parts of Q2 before Q3, and so on. Set "exercise" to the exact heading above each group (e.g. "Exercise 1.1", "Exercise 2.3", "Section A", "Review Exercise"; "" if no heading exists).
 3. For word problems, start by defining variables / listing Given values, then state the Formula or Equation, then solve step-by-step downward, then verify and state the final answer WITH exact units (e.g. "60 km/h", "$24", "Sam = 10 years, Maria = 24 years", "24 cm²").
-4. Write steps downward one line each:
+4. Write steps downward one line each with BOTH English AND Urdu explanations at the same time on EVERY single step:
 - lhs: left side ("" when simplifying an expression)
 - op: "=" for equations/equalities; "" only when lhs is ""
 - rhs: right side for that step
-- note: short reason in very simple, everyday words (for example: "Put in the numbers", "Add both sides", "Divide by 2", "Work out the power", "Flip the second fraction", "Cancel the same numbers"). Avoid hard words like "transpose", "evaluate", "substitute", "compute", "consequently", or "hence".
+- note: short clear reason in very simple, everyday English words (for example: "Put in the numbers", "Add both sides", "Divide by 2", "Work out the power", "Flip the second fraction", "Cancel the same numbers"). Avoid hard words like "transpose", "evaluate", "substitute", "compute", "consequently", or "hence".
+- noteUr: the SAME short clear reason written in natural everyday Urdu script (اردو) at the same time (for example: "فارمولے میں قدریں رکھیں", "دونوں طرف جمع کریں", "دونوں طرف 2 پر تقسیم کریں", "قوت نما حل کریں", "دوسری کسر الٹ دیں", "ایک جیسے نمبر کاٹ دیں"). NEVER leave noteUr empty on any step.
 5. Write ALL math in crisp textbook notation using clean Unicode symbols (×, ÷, −, √, ∛, /, ², ³, π, θ, α, β, °, ±, ≤, ≥, ≠, ≈, ⇒, ∴, ∵, ∞), geometry symbols (△ABC, ∠ABC, ⊥, ∥, ≅, ∼), limits (lim(x→0) [sin(x)/x]), integrals (∫₀² 3x² dx, [x³]₀²), derivatives (dy/dx, d²y/dx², f'(x)), summations (∑_{i=1}^{n}), and subscripts (a₁, x₂, log₁₀). Use standard LaTeX commands only if needed (e.g. \\overline{AB}, \\vec{a}, \\hat{i}). Set "topic" to the exact math branch (e.g. "Trigonometry", "Geometry", "Calculus — Integration", "Limits").
    BOOKISH PERCENTAGE STYLE (ALWAYS use for every percentage, discount, markup, tax, profit/loss %, and interest question): Write percentages as clean stacked textbook fractions over 100 without ugly parentheses around p/100 (e.g. write "15/100 × 200", then "=(15 × 200)/100" or cancel cleanly "= 15 × 2", then "= 30"). Never skip straight to decimal multipliers unless the question asks for decimal form. Show formulas as stacked fractions too: "Profit % = Profit/CP × 100%", "Loss % = Loss/CP × 100%", "Discount = Rate/100 × MP", "SI = (P × R × T)/100", "A = P(1 + R/100)^T", and "Fraction/Decimal × 100%" for converting to %. Keep "%" attached cleanly to the final percentage answer.
-6. ALWAYS use simple, easy words in every step note${strictNoExtraTheory ? '' : ', explanation, and definition'}—write like a kind teacher talking to a student so anyone can understand it on the first read. Use short sentences and everyday words.
+6. ALWAYS use simple, easy words in BOTH English ("note") AND Urdu ("noteUr") on every step${strictNoExtraTheory ? '' : ', plus explanation, and definition'}—write like a kind bilingual teacher explaining clearly in English and Urdu at the same time so any student understands on the first read. Use short sentences and everyday words.
 ${rule7Block}
 8. GEOMETRY FIGURES: Whenever a problem or topic involves a geometric shape, solid, angle, basic geometric figure, clock angle, compass turn, ruler segment construction, collinear points, rays from a vertex, or wheel spokes, set "diagramType" to the exact matching figure ID (e.g. "right-triangle", "cylinder", "cone", "sphere", "parallelogram", "trapezoid", "rhombus", "sector", "cube", "cuboid", "square-pyramid", "parallel-transversal", "coordinate-plane", "angle-measure", "clock-angle", "compass-rose", "ruler-segment", "point-line-ray", "points-on-line", "rays-vertex", "spoked-wheel"). Also cover ALL Basic Geometric Figures questions: point/line/ray/segment/plane definitions, endpoints, collinear/coplanar, vertical/horizontal/oblique, clock angles, compass direction turns, counting segments n(n-1)/2, counting angles k(k-1)/2, wheel spokes 360°/n, protractor/ruler constructions, and angle classification.`;
 
@@ -1512,11 +1520,13 @@ TASK: Read the provided textbook text or scanned/photographed page images and ex
    - Numerical problems with type "numerical"
    - Practical exercises with type "practical"
 
-STRICT ACCURACY RULES:
-- For low-quality, blurry, dim, shadowed, tilted, or handwritten pages, carefully verify every digit (0/8/6/9, 1/7, 3/5), sign (+, −, ×, ÷, =), decimal, fraction, exponent, root, and unit.
-- Do NOT include general textbook prose, chapter introductions, summaries, objectives, notes, or activities unless they are a solved example or an exercise question.
+STRICT ACCURACY RULES (VERIFY EVERY QUESTION & ANSWER):
+- For low-quality, blurry, dim, shadowed, tilted, or handwritten pages, carefully verify every digit (0/8/6/9, 1/7/l, 3/5, 2/z), sign (+, −, ×, ÷, =), decimal point, fraction bar, exponent, root, bracket, unit, and MCQ option BEFORE writing the output.
+- TWO-COLUMN & MULTI-LINE PAGES: Read strictly top-to-bottom per column (left column completely before right column for English; right column before left column for Urdu). Re-join wrapped multi-line sentences belonging to the same question so no question is cut in half or split into phantom extra items.
+- INLINE SUB-PARTS: Whenever multiple sub-parts appear on the SAME line (e.g. "Q1. Solve: (a) ... (b) ... (c) ..." or "(i) ... (ii) ... (iii) ..."), ALWAYS split every part into its own item inside the parent question's "parts" array in exact order before moving to the next question.
+- EXACT COUNT & PRINTED ANSWERS: Before finishing, silently verify that every question number (Q1, Q2, ..., QN) and every sub-part (a, b, c, ... or i, ii, iii, ...) visible on the page is present exactly once with zero skips and zero duplicates. Copy exact printed answers into "answer" ONLY if an answer key is visibly printed — never invent or guess an answer.
+- Do NOT include general textbook prose, chapter introductions, summaries, objectives, notes, headers, footers, copyright lines, or page numbers.
 - Preserve exact question numbering (e.g. "Q1", "Q2"), sub-part labels ("(a)", "(b)", ..., "(z)", "(i)", "(ii)"), equations, scientific notation, mathematical symbols (use clean Unicode like ×, ÷, ±, ≤, ≥, ≠, √, ², ³, π, θ rather than raw LaTeX), and original wording.
-- Keep ALL parts (a through z) of a question together under its parent question before moving to the next question. Do NOT merge separate questions. Do NOT invent imaginary questions.
 - Support both English and Urdu text faithfully without translating Urdu into English or vice versa.
 - If a question has a diagram, figure, graph, or table, describe it briefly in "diagramNote".
 - Keep accurate "pageRef" integers using [[PAGE:N]] markers or visible page numbers.
@@ -1655,26 +1665,37 @@ STRICT ACCURACY RULES:
         chapters?: unknown[];
       };
 
+      const preferHighAccuracy = validFiles.length > 0 && Date.now() >= hydrogenCooldownUntil;
+      const primaryModel: SupportedModel = preferHighAccuracy
+        ? 'gemini-4-hydrogen'
+        : 'gemini-3.5-flash-lite';
+      const fallbackModel: SupportedModel = preferHighAccuracy
+        ? 'gemini-3.5-flash-lite'
+        : 'gemini-4-hydrogen';
+
       try {
-        parsed = await runExtract('gemini-3.5-flash-lite', 'low', 45000);
-      } catch (liteErr) {
-        const msg = liteErr instanceof Error ? liteErr.message : String(liteErr);
-        if (Date.now() < hydrogenCooldownUntil) {
-          throw liteErr;
+        parsed = await runExtract(primaryModel, 'low', primaryModel === 'gemini-4-hydrogen' ? 55000 : 45000);
+      } catch (primaryErr) {
+        const msg = primaryErr instanceof Error ? primaryErr.message : String(primaryErr);
+        if (primaryModel === 'gemini-4-hydrogen' && isQuotaError(msg)) {
+          hydrogenCooldownUntil = Date.now() + 15 * 60 * 1000;
+        }
+        if (fallbackModel === 'gemini-4-hydrogen' && Date.now() < hydrogenCooldownUntil) {
+          throw primaryErr;
         }
         try {
-          parsed = await runExtract('gemini-4-hydrogen', 'low', 55000);
-        } catch (hydroErr) {
-          const hydroMsg = hydroErr instanceof Error ? hydroErr.message : String(hydroErr);
-          if (isQuotaError(hydroMsg)) {
+          parsed = await runExtract(fallbackModel, 'low', fallbackModel === 'gemini-4-hydrogen' ? 55000 : 45000);
+        } catch (fallbackErr) {
+          const fbMsg = fallbackErr instanceof Error ? fallbackErr.message : String(fallbackErr);
+          if (fallbackModel === 'gemini-4-hydrogen' && isQuotaError(fbMsg)) {
             hydrogenCooldownUntil = Date.now() + 15 * 60 * 1000;
           }
           throw new Error(
-            isQuotaError(msg) || isQuotaError(hydroMsg)
+            isQuotaError(msg) || isQuotaError(fbMsg)
               ? 'API quota reached right now. Please try again shortly.'
-              : isHighDemandError(msg) || isHighDemandError(hydroMsg)
+              : isHighDemandError(msg) || isHighDemandError(fbMsg)
                 ? 'The AI book extractor is briefly busy. Please try again in a moment.'
-                : hydroMsg || msg,
+                : fbMsg || msg,
           );
         }
       }

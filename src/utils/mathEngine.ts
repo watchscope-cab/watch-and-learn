@@ -13,8 +13,11 @@ import {
   isNonQuestionNoiseLine,
   isParentInstructionOnlyText,
   isPassiveTheoryOrExampleLine,
+  sortExerciseProblemsByQuestionAndPart,
+  splitInlineSubParts,
 } from './exerciseHelpers.ts';
 import { looksLikeTheoryLine } from './localTopicExplainer.ts';
+import { getStepNoteUrdu } from './bilingualStepNote.ts';
 
 export function escapeHtml(str: unknown): string {
   return String(str ?? '')
@@ -195,7 +198,9 @@ export function formatSolutionPlainText(solutions: MathSolution[]): string {
     lines.push('Solution:');
     (prob.steps || []).forEach((step) => {
       const eq = [step.lhs, step.op, step.rhs].filter(Boolean).join(' ');
-      const note = step.note ? `   (${step.note})` : '';
+      const noteUr = getStepNoteUrdu(step);
+      const noteParts = [step.note, noteUr && noteUr !== step.note ? noteUr : ''].filter(Boolean);
+      const note = noteParts.length > 0 ? `   (${noteParts.join(' | ')})` : '';
       lines.push(`  ${eq}${note}`);
     });
     lines.push('');
@@ -481,10 +486,15 @@ export function buildWordDocumentHtml(solutions: MathSolution[]): string {
       const stepsHtml = (prob.steps || [])
         .map((step) => {
           const eq = [step.lhs, step.op, step.rhs].filter(Boolean).join(' ');
-          const note = step.note
-            ? `<span style="color:#1e3a8a; font-size:10.5pt; margin-left:14px;">(${fmt(step.note)})</span>`
+          const noteUr = getStepNoteUrdu(step);
+          const noteEnHtml = step.note
+            ? `<div style="color:#1e3a8a; font-size:10.5pt; margin-left:14px;">${fmt(step.note)}</div>`
             : '';
-          return `<div style="margin:8px 0 8px 18px; font-size:12.5pt; font-weight:600; color:#0b3a82;">${fmt(eq)}${note}</div>`;
+          const noteUrHtml =
+            noteUr && noteUr !== step.note
+              ? `<div dir="rtl" lang="ur" style="color:#1e3a8a; font-family:'Noto Nastaliq Urdu','Jameel Noori Nastaleeq',serif; font-size:11pt; line-height:2; text-align:right; margin-right:14px;">${escapeHtml(noteUr)}</div>`
+              : '';
+          return `<div style="margin:8px 0 8px 18px; font-size:12.5pt; font-weight:600; color:#0b3a82;">${fmt(eq)}${noteEnHtml}${noteUrHtml}</div>`;
         })
         .join('');
 
@@ -677,6 +687,30 @@ export function parseUnsolvedQuestionList(
     if (parentMatch) {
       const qNum = parentMatch[1] || parentMatch[2];
       const body = parentMatch[3].trim();
+      const inlineParts = splitInlineSubParts(body);
+      if (inlineParts && inlineParts.parts.length >= 2) {
+        currentParentQ = `Q${qNum}`;
+        const cleanedStem = inlineParts.stem;
+        currentParentInstruction =
+          cleanedStem && !isGenericParentVerb(cleanedStem)
+            ? cleanedStem.replace(/\s+/g, ' ').trim()
+            : '';
+        lastWasNumberedOrSub = true;
+        for (const part of inlineParts.parts) {
+          const fullSubQuestion = currentParentInstruction
+            ? `${currentParentInstruction.endsWith(':') ? currentParentInstruction : `${currentParentInstruction}:`} ${part.body}`
+            : part.body;
+          items.push({
+            ...(currentExercise ? { exercise: currentExercise } : {}),
+            questionNumber: `Q${qNum} ${part.partLabel}`,
+            topic: fallbackTopic,
+            question: fullSubQuestion,
+            steps: [],
+            answer: '',
+          });
+        }
+        continue;
+      }
       const looksLikeNumericInstructionHeading =
         /^(?:round|give|express|write|estimate|approximate|correct|convert|state|show|find|solve|evaluate|simplify|calculate|factor(?:is|iz)e|expand|divide|multiply)\b.{0,100}:\s*$/i.test(
           body,
@@ -689,6 +723,25 @@ export function parseUnsolvedQuestionList(
         lastWasNumberedOrSub = false;
         continue;
       }
+      const singleSubMatch = body.match(/^\(([a-z]|[ivxlc]{1,6})\)\s+(.+)$/i);
+      if (singleSubMatch) {
+        const subToken = singleSubMatch[1].toLowerCase();
+        const subBody = singleSubMatch[2].trim();
+        if (subBody && !/^[+\-*/×÷^=]/.test(subBody)) {
+          currentParentQ = `Q${qNum}`;
+          currentParentInstruction = '';
+          lastWasNumberedOrSub = true;
+          items.push({
+            ...(currentExercise ? { exercise: currentExercise } : {}),
+            questionNumber: `Q${qNum} (${subToken})`,
+            topic: fallbackTopic,
+            question: subBody,
+            steps: [],
+            answer: '',
+          });
+          continue;
+        }
+      }
       currentParentQ = `Q${qNum}`;
       currentParentInstruction = '';
       lastWasNumberedOrSub = true;
@@ -700,6 +753,35 @@ export function parseUnsolvedQuestionList(
         steps: [],
         answer: '',
       });
+      continue;
+    }
+
+    const standaloneInline = splitInlineSubParts(line);
+    if (standaloneInline && standaloneInline.parts.length >= 2) {
+      const targetParent = currentParentQ || `Q${currentExercise ? exercisePlainIdx++ : items.length + 1}`;
+      currentParentQ = targetParent;
+      const cleanedStem = standaloneInline.stem;
+      const activeInst =
+        cleanedStem && !isGenericParentVerb(cleanedStem)
+          ? cleanedStem.replace(/\s+/g, ' ').trim()
+          : currentParentInstruction;
+      if (cleanedStem && !isGenericParentVerb(cleanedStem)) {
+        currentParentInstruction = activeInst;
+      }
+      lastWasNumberedOrSub = true;
+      for (const part of standaloneInline.parts) {
+        const fullSubQuestion = activeInst
+          ? `${activeInst.endsWith(':') ? activeInst : `${activeInst}:`} ${part.body}`
+          : part.body;
+        items.push({
+          ...(currentExercise ? { exercise: currentExercise } : {}),
+          questionNumber: `${targetParent} ${part.partLabel}`,
+          topic: fallbackTopic,
+          question: fullSubQuestion,
+          steps: [],
+          answer: '',
+        });
+      }
       continue;
     }
 
@@ -802,6 +884,39 @@ export function parseUnsolvedQuestionList(
     exercisePlainIdx++;
   }
 
-  return deduplicateExerciseProblems(items);
+  const deduped = deduplicateExerciseProblems(items);
+  const seenParentByEx = new Map<string, string>();
+  const finishedParentsByEx = new Set<string>();
+  let hasInterleavedParent = false;
+  for (let i = 0; i < deduped.length; i++) {
+    const p = deduped[i];
+    const exKey = (p.exercise || '').trim().toLowerCase();
+    const match = (p.questionNumber || '').match(/^(Q\d+)\s*\(/i);
+    if (!match) {
+      const prev = seenParentByEx.get(exKey);
+      if (prev) finishedParentsByEx.add(`${exKey}||${prev}`);
+      seenParentByEx.delete(exKey);
+      continue;
+    }
+    const parentKey = match[1].toUpperCase();
+    if (finishedParentsByEx.has(`${exKey}||${parentKey}`)) {
+      hasInterleavedParent = true;
+      break;
+    }
+    const prev = seenParentByEx.get(exKey);
+    if (prev && prev !== parentKey) {
+      finishedParentsByEx.add(`${exKey}||${prev}`);
+    }
+    seenParentByEx.set(exKey, parentKey);
+  }
+  const hasExplicitExercise = deduped.some((p) => Boolean(p.exercise));
+  if (hasExplicitExercise || hasInterleavedParent) {
+    return sortExerciseProblemsByQuestionAndPart(
+      deduped,
+      (p) => p.exercise,
+      (p) => p.questionNumber,
+    );
+  }
+  return deduped;
 }
 

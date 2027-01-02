@@ -330,6 +330,7 @@ export default function App() {
   const [ownerWhatsAppOpen, setOwnerWhatsAppOpen] = useState<boolean>(false);
   const [ownerShareDocsOpen, setOwnerShareDocsOpen] = useState<boolean>(false);
   const [myDocumentsOpen, setMyDocumentsOpen] = useState<boolean>(false);
+  const [selectedReaderBookId, setSelectedReaderBookId] = useState<string | null>(null);
   const [quickGuideOpen, setQuickGuideOpen] = useState<boolean>(false);
   const [isFileDragging, setIsFileDragging] = useState<boolean>(false);
   const fileDragDepthRef = useRef<number>(0);
@@ -1471,6 +1472,18 @@ export default function App() {
     [currentUser?.uid],
   );
 
+  const handleSaveCurrentBoardToMyDocuments = useCallback((): boolean => {
+    if (boardProblems.length === 0) return false;
+    const autoDoc = buildAutoSavedMyDocumentFromWork({
+      previousLabel: boardSourceLabel || 'Saved Board Notes',
+      previousProblems: boardProblems,
+      classLevel: selectedClass,
+    });
+    if (!autoDoc) return false;
+    handleSaveReaderBook(autoDoc);
+    return true;
+  }, [boardProblems, boardSourceLabel, selectedClass, handleSaveReaderBook]);
+
   const handleDeleteReaderBook = useCallback(
     (bookId: string) => {
       setReaderBooks((prev) => prev.filter((b) => b.id !== bookId));
@@ -1850,6 +1863,7 @@ export default function App() {
               key={currentUser?.uid || 'signed-out'}
               selectedClass={selectedClass}
               books={readerBooks}
+              initialActiveBookId={selectedReaderBookId}
               onSaveBook={handleSaveReaderBook}
               onDeleteBook={handleDeleteReaderBook}
               onChangeClass={(lvl) => setSelectedClass(lvl)}
@@ -2021,6 +2035,7 @@ export default function App() {
             onFullscreenChange={setBoardFullscreen}
             onUnsolvedIndicesChange={setBoardUnsolvedIndices}
             myDocsCount={readerBooks.length}
+            onSaveToMyDocuments={handleSaveCurrentBoardToMyDocuments}
             onQuickAction={(action) => {
               if (action === 'upload') {
                 (document.querySelector('[data-testid="file-menu-upload-input"]') as HTMLInputElement | null)?.click();
@@ -2109,6 +2124,10 @@ export default function App() {
         isSyncing={myDocumentsSyncing}
         onClose={() => setMyDocumentsOpen(false)}
         onOpenReaderTab={() => setActiveTab('reader')}
+        onOpenBookInReader={(bookId) => {
+          setSelectedReaderBookId(bookId);
+          setActiveTab('reader');
+        }}
         onUpdateBook={handleSaveReaderBook}
         onDeleteBook={handleDeleteReaderBook}
         onDeleteAllBooks={handleDeleteAllReaderBooks}

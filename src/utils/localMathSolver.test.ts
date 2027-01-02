@@ -169,3 +169,24 @@ test('solveMathLocally routes specific-method, rounding, check, and rich parent 
   assert.equal(solveMathLocally('15% of 200')?.[0].answer, '30');
   assert.equal(solveMathLocally('Express 35% as a decimal')?.[0].answer, '0.35');
 });
+
+test('solveMathLocally splits and solves inline sub-parts one by one before moving to the next question', () => {
+  const inline = solveMathLocally(
+    'Q1. Solve: (a) 2x + 4 = 10  (b) 3y - 1 = 8\nQ2. Evaluate: (i) 3 + 4 * 2  (ii) 25% of 80',
+  );
+  assert.ok(inline);
+  assert.deepEqual(
+    inline.map((p) => p.questionNumber),
+    ['Q1 (a)', 'Q1 (b)', 'Q2 (i)', 'Q2 (ii)'],
+  );
+  assert.deepEqual(
+    inline.map((p) => p.answer),
+    ['x = 3', 'y = 3', '11', '20'],
+  );
+
+  // Rich parent instruction on inline parts routes to /api/solve intact
+  assert.equal(
+    solveMathLocally('Q1. Solve by factorisation: (a) x^2 - 5x + 6 = 0  (b) x^2 - 9 = 0'),
+    null,
+  );
+});

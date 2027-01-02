@@ -65,6 +65,7 @@ export interface SolutionStep {
   op: string;
   rhs: string;
   note: string;
+  noteUr?: string;
 }
 
 export interface MathSolution {

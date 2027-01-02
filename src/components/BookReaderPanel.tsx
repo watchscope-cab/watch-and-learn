@@ -57,6 +57,7 @@ import { MathText } from './MathText';
 interface BookReaderPanelProps {
   selectedClass: number;
   books: ExtractedReaderBook[];
+  initialActiveBookId?: string | null;
   onSaveBook: (book: ExtractedReaderBook) => void;
   onDeleteBook: (bookId: string) => void;
   onChangeClass?: (classLevel: number) => void;
@@ -120,6 +121,7 @@ function questionTypeLabel(type: BookQuestionType): string {
 export function BookReaderPanel({
   selectedClass,
   books,
+  initialActiveBookId = null,
   onSaveBook,
   onDeleteBook,
   onChangeClass,
@@ -166,6 +168,13 @@ export function BookReaderPanel({
       setClassChoice(selectedClass);
     }
   }, [selectedClass]);
+
+  useEffect(() => {
+    if (initialActiveBookId && books.some((b) => b.id === initialActiveBookId)) {
+      setActiveBookId(initialActiveBookId);
+      setUploadClearedView(false);
+    }
+  }, [initialActiveBookId, books]);
 
   const activeBook = useMemo(() => {
     if (uploadClearedView && !activeBookId) return null;

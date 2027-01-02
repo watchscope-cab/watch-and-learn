@@ -286,6 +286,154 @@ function romanToNumber(token: string): number | null {
   return total > 0 ? total : null;
 }
 
+export interface InlineSubPart {
+  token: string;
+  partLabel: string;
+  body: string;
+}
+
+export interface SplitInlineSubPartsResult {
+  stem: string;
+  parts: InlineSubPart[];
+}
+
+const INLINE_SUB_PART_TOKEN_RE =
+  /(?:^|[\s:;,.\n])(\((?:xx|xix|xviii|xvii|xvi|xv|xiv|xiii|xii|xi|x|ix|viii|vii|vi|v|iv|iii|ii|i|[a-zA-Z])\)|(?:xx|xix|xviii|xvii|xvi|xv|xiv|xiii|xii|xi|x|ix|viii|vii|vi|v|iv|iii|ii|i|[a-zA-Z])\)|(?:xx|xix|xviii|xvii|xvi|xv|xiv|xiii|xii|xi|x|ix|viii|vii|vi|v|iv|iii|ii|i|[a-zA-Z])\.)\s+/g;
+
+function getSubPartStyle(rawToken: string): 'paren' | 'rparen' | 'dot' {
+  if (rawToken.startsWith('(')) return 'paren';
+  if (rawToken.endsWith(')')) return 'rparen';
+  return 'dot';
+}
+
+function matchesSequentialProgression(tokens: string[]): boolean {
+  if (tokens.length < 2) return false;
+  // Test Roman progression first when starting with "i" (e.g. i, ii, iii, iv, v)
+  const asRomans = tokens.map((t) => romanToNumber(t));
+  if (asRomans.every((n): n is number => n !== null && n >= 1 && n <= 20)) {
+    const romanSequential = asRomans.every((n, idx) => idx === 0 || n === asRomans[idx - 1] + 1);
+    if (romanSequential) return true;
+  }
+  // Test alphabetical progression (a, b, c, ..., z)
+  if (tokens.every((t) => /^[a-z]$/.test(t))) {
+    const codes = tokens.map((t) => t.charCodeAt(0));
+    if (codes.every((c, idx) => idx === 0 || c === codes[idx - 1] + 1)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Splits a single line containing 2 or more inline sub-parts (e.g.
+ * "Solve: (a) 2x + 4 = 10  (b) 3y - 1 = 8" or "(i) 3 + 4  (ii) 5 * 6")
+ * into its parent stem and ordered individual sub-parts.
+ * Requires matching delimiter style and sequential progression to avoid false positives.
+ */
+export function splitInlineSubParts(rawText: string): SplitInlineSubPartsResult | null {
+  const text = String(rawText ?? '').trim();
+  if (!text) return null;
+
+  const hits: Array<{
+    start: number;
+    end: number;
+    rawToken: string;
+    bare: string;
+    style: 'paren' | 'rparen' | 'dot';
+    isUpper: boolean;
+  }> = [];
+
+  INLINE_SUB_PART_TOKEN_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = INLINE_SUB_PART_TOKEN_RE.exec(text)) !== null) {
+    const rawToken = m[1].trim();
+    const offset = m[0].indexOf(rawToken);
+    const start = m.index + offset;
+    const end = m.index + m[0].length;
+    const bareRaw = rawToken.replace(/^[(\s]+|[).\s]+$/g, '');
+    const bare = bareRaw.toLowerCase();
+
+    // Ignore Latin abbreviations like "e.g." and "i.e."
+    if ((bare === 'e' && /^g\./i.test(text.slice(end))) || (bare === 'i' && /^e\./i.test(text.slice(end)))) {
+      continue;
+    }
+    // Ignore function calls or multiplication glued directly like "f(a)" or "2(a)"
+    if (rawToken.startsWith('(') && start > 0 && /[A-Za-z0-9]/.test(text[start - 1])) {
+      continue;
+    }
+    // Ignore dot labels glued to a preceding character like "Fig.a."
+    if (rawToken.endsWith('.') && start > 0 && !/[\s\n:;,;]/.test(text[start - 1])) {
+      continue;
+    }
+
+    hits.push({
+      start,
+      end,
+      rawToken,
+      bare,
+      style: getSubPartStyle(rawToken),
+      isUpper: /[A-Z]/.test(bareRaw),
+    });
+  }
+
+  if (hits.length < 2) return null;
+
+  // Prefer the first contiguous sequential run sharing the same delimiter style
+  let chosen: typeof hits | null = null;
+  for (let i = 0; i < hits.length; i++) {
+    const run = [hits[i]];
+    for (let j = i + 1; j < hits.length; j++) {
+      if (hits[j].style !== hits[i].style) continue;
+      if (hits[j].isUpper !== hits[i].isUpper) continue;
+      const candidateTokens = [...run.map((h) => h.bare), hits[j].bare];
+      if (matchesSequentialProgression(candidateTokens)) {
+        run.push(hits[j]);
+      }
+    }
+    if (run.length >= 2) {
+      chosen = run;
+      break;
+    }
+  }
+
+  if (!chosen || chosen.length < 2) return null;
+
+  const stem = text.slice(0, chosen[0].start).trim().replace(/[:;,\s]+$/, '').trim();
+  const parts: InlineSubPart[] = [];
+  for (let i = 0; i < chosen.length; i++) {
+    const nextStart = i + 1 < chosen.length ? chosen[i + 1].start : text.length;
+    const body = text
+      .slice(chosen[i].end, nextStart)
+      .trim()
+      .replace(/[;,]+$/, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!body) continue;
+    parts.push({
+      token: chosen[i].bare,
+      partLabel: `(${chosen[i].bare})`,
+      body,
+    });
+  }
+
+  if (parts.length < 2) return null;
+
+  // Do not split multiple-choice questions like "Which is prime? (A) 4 (B) 6 (C) 7 (D) 9"
+  const looksLikeMcq =
+    /\?$/.test(stem) &&
+    chosen[0].isUpper &&
+    chosen[0].bare === 'a' &&
+    parts.length >= 3 &&
+    parts.length <= 5 &&
+    parts.every((p) => p.body.length <= 45);
+  if (looksLikeMcq) return null;
+
+  return {
+    stem,
+    parts,
+  };
+}
+
 function getSubPartSortRank(partLabel: string | null): { kind: number; num: number; text: string } {
   if (!partLabel) return { kind: 0, num: 0, text: '' };
   const token = partLabel.replace(/[()]/g, '').trim().toLowerCase();
@@ -646,7 +794,10 @@ export function isNonQuestionNoiseLine(rawLine: string): boolean {
   // Pure punctuation / divider lines
   if (/^[\s\-–—_=*~•·.|:;/\\()[\]{}]+$/.test(line)) return true;
   // Copyright / publisher footers / metadata rows
-  if (/^(?:©|\(c\)|copyright\b|all rights reserved\b|printed\s+(?:in|at|by)\b|isbn\b|oxford\b|cambridge\b|punjab\s+textbook\b|sindh\s+textbook\b|national\s+book\s+foundation\b)/i.test(line)) {
+  if (/^(?:©|copyright\b|all rights reserved\b|printed\s+(?:in|at|by)\b|isbn\b|oxford\b|cambridge\b|punjab\s+textbook\b|sindh\s+textbook\b|national\s+book\s+foundation\b)/i.test(line)) {
+    return true;
+  }
+  if (/^\(c\)\s*(?:(?:19|20)\d{2}\b|copyright\b|all rights reserved\b|.{0,60}\b(?:press|publish\w*|inc\.?|ltd\.?|pvt\.?|llc|university|foundation|textbook)\b)/i.test(line)) {
     return true;
   }
   if (/^(?:name|date|roll\s*no\.?|class|section|subject|time(?:\s+allowed)?|max\.?\s*marks|total\s+marks|marks|teacher'?s?\s+sign(?:ature)?|student'?s?\s+name)\s*[:_]/i.test(line)) {

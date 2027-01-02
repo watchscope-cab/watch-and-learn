@@ -2,6 +2,7 @@ import { createRoot } from 'react-dom/client';
 import html2canvas from 'html2canvas-pro';
 import { jsPDF } from 'jspdf';
 import { MathText } from '../components/MathText';
+import StepNoteBilingual from '../components/StepNoteBilingual';
 import { GeometryFigure } from '../components/GeometryFigure';
 import { inferGeometryDiagram } from './geometryMatcher';
 import type { MathSolution } from '../types/math';
@@ -274,15 +275,16 @@ function PdfSheetContent({ problems }: { problems: MathSolution[] }) {
                       </>
                     )}
                   </div>
-                  <div
+                  <StepNoteBilingual
+                    step={step}
+                    compact
+                    className="text-[12px]"
                     style={{
                       fontSize: '12px',
                       color: '#475569',
                       lineHeight: 1.5,
                     }}
-                  >
-                    <MathText text={step.note} />
-                  </div>
+                  />
                 </div>
               ))}
             </div>

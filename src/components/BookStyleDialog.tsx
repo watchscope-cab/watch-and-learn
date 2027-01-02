@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import type { BookQuestionType, ExtractedReaderBook } from '../types/bookReader';
 import type { MathSolution, SolutionStep } from '../types/math';
+import StepNoteBilingual from './StepNoteBilingual';
 import {
   applySolvedStepsToBook,
   containsUrduText,
@@ -202,10 +203,12 @@ function StepByStepBox({
                       <MathText text={formatBookStyleWriting(expr)} />
                     </div>
                   )}
-                  {st.note && (
-                    <div className="font-sans text-[11px] text-[#1e3a8a] italic leading-snug">
-                      {st.note}
-                    </div>
+                  {(st.note || st.noteUr) && (
+                    <StepNoteBilingual
+                      step={st}
+                      compact
+                      className="font-sans text-[11px] text-[#1e3a8a] leading-snug"
+                    />
                   )}
                 </div>
               </li>

@@ -1,4 +1,5 @@
 import type { MathSolution, SolutionStep } from '../types/math';
+import { getStepNoteUrdu } from './bilingualStepNote.ts';
 
 export type VoiceLanguage = 'en' | 'ur';
 
@@ -255,7 +256,8 @@ export function formatStepForSpeech(
     const lhsSpoken = step.lhs ? mathTextToSpeechUr(step.lhs) : '';
     const rhsSpoken = step.rhs ? mathTextToSpeechUr(step.rhs) : '';
     const eq = [lhsSpoken, opSpoken, rhsSpoken].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
-    const note = step.note ? mathTextToSpeechUr(step.note) : '';
+    const urNote = getStepNoteUrdu(step) || step.note;
+    const note = urNote ? mathTextToSpeechUr(urNote) : '';
     const parts: string[] = [`مرحلہ ${index + 1}۔`];
     if (eq) parts.push(`${eq}۔`);
     if (note) parts.push(`${note}۔`);

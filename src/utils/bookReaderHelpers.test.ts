@@ -317,4 +317,42 @@ test('parseReaderBookFromText keeps distinct questions that share the same stem 
   assert.ok(qs[2].statement.length > 2000);
 });
 
+test('expandExtractedBookToBoardSolutions expands saved documents onto board with bilingual steps', async () => {
+  const { expandExtractedBookToBoardSolutions, applySolvedStepsToBook } = await import(
+    './bookReaderHelpers.ts'
+  );
+  const { hasUrduScript } = await import('./bilingualStepNote.ts');
 
+  const book = parseReaderBookFromText(
+    [
+      'Chapter 2: Linear Equations',
+      'Exercise 2.1',
+      'Q1. Solve:',
+      '(a) 2x + 4 = 10',
+      '(b) 3x = 12',
+    ].join('\n'),
+    { fileName: 'Ch2.txt' },
+  );
+  const ch = book.chapters[0];
+  const ex = ch.exercises[0];
+  const q1 = ex.questions[0];
+
+  const solvedBook = applySolvedStepsToBook(book, [
+    {
+      chapterId: ch.id,
+      exerciseId: ex.id,
+      questionId: q1.id,
+      partId: q1.parts[0].id,
+      steps: [{ lhs: 'x', op: '=', rhs: '3', note: 'Divide both sides by 2' }],
+      answer: 'x = 3',
+    },
+  ]);
+
+  const boardItems = expandExtractedBookToBoardSolutions(solvedBook);
+  assert.deepEqual(
+    boardItems.map((b) => b.questionNumber),
+    ['Question 1 (a)', 'Question 1 (b)'],
+  );
+  assert.equal(boardItems[0].answer, 'x = 3');
+  assert.ok(boardItems[0].steps[0].noteUr && hasUrduScript(boardItems[0].steps[0].noteUr));
+});

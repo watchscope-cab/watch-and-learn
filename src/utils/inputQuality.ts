@@ -3,6 +3,7 @@ import {
   isExerciseOnlyText,
   isNonQuestionNoiseLine,
   isPassiveTheoryOrExampleLine,
+  splitInlineSubParts,
 } from './exerciseHelpers.ts';
 
 export interface InputQualityAssessment {
@@ -186,6 +187,31 @@ export function parseRawTextIntoEditableRows(rawText: string): EditableQuestionR
       !rows.some((r) => r.kind === 'question')
     ) {
       return;
+    }
+
+    const parentInlineMatch = line.match(
+      /^(?:Q(?:uestion)?\.?\s*(\d+)[.):]?\s+|(\d+)[.):]\s+)(.+)$/i,
+    );
+    if (parentInlineMatch) {
+      const qNum = parentInlineMatch[1] || parentInlineMatch[2];
+      const body = parentInlineMatch[3].trim();
+      const split = splitInlineSubParts(body);
+      if (split && split.parts.length >= 2) {
+        const isGeneric = /^(?:solve|evaluate|calculate|compute|simplify|find|answer)(?:\s+the\s+following)?\s*[:.\-]?$/i.test(
+          split.stem.trim(),
+        );
+        const prefix = split.stem && !isGeneric ? `${split.stem.replace(/[:\s]+$/, '')}: ` : '';
+        lastWasQuestion = true;
+        split.parts.forEach((part, pIdx) => {
+          rows.push({
+            id: `eq-q-${idx}-${pIdx}-${Date.now()}`,
+            text: `Q${qNum} ${part.partLabel} ${prefix}${part.body}`.trim(),
+            kind: 'question',
+            ...(currentExercise ? { exerciseLabel: currentExercise } : {}),
+          });
+        });
+        return;
+      }
     }
 
     lastWasQuestion = true;
