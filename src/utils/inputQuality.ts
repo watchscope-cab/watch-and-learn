@@ -204,15 +204,19 @@ function parseSingleSectionIntoRows(
       const body = parentInlineMatch[3].trim();
       const split = splitInlineSubParts(body);
       if (split && split.parts.length >= 2) {
+        const stemTrimmed = split.stem.trim();
+        const nestedParentMatch = stemTrimmed.match(/^(.*?)\s*\(\s*([a-z])\s*\)\s*[:.\-]?$/i);
+        const outerPart = nestedParentMatch ? `(${nestedParentMatch[2].toLowerCase()})` : '';
+        const baseStem = nestedParentMatch ? nestedParentMatch[1].trim() : stemTrimmed;
         const isGeneric = /^(?:solve|evaluate|calculate|compute|simplify|find|answer)(?:\s+the\s+following)?\s*[:.\-]?$/i.test(
-          split.stem.trim(),
+          baseStem,
         );
-        const prefix = split.stem && !isGeneric ? `${split.stem.replace(/[:\s]+$/, '')}: ` : '';
+        const prefix = baseStem && !isGeneric ? `${baseStem.replace(/[:\s]+$/, '')}: ` : '';
         lastWasQuestion = true;
         split.parts.forEach((part, pIdx) => {
           rows.push({
             id: `eq-q-${sectionKey}-${idx}-${pIdx}-${Date.now()}`,
-            text: `Q${qNum} ${part.partLabel} ${prefix}${part.body}`.trim(),
+            text: `Q${qNum} ${outerPart}${part.partLabel} ${prefix}${part.body}`.trim(),
             kind: 'question',
             ...(currentExercise ? { exerciseLabel: currentExercise } : {}),
             ...(fileName ? { fileName } : {}),

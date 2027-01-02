@@ -154,3 +154,39 @@ test('buildAutoSavedMyDocumentFromWork archives previous work cleanly and skips 
   assert.equal(fromText.chapters[0].exercises[0].questions.length, 1);
   assert.equal(fromText.chapters[0].exercises[0].questions[0].statement, 'Solve 3x = 12');
 });
+
+test('buildAutoSavedMyDocumentFromWork saves unworked uploaded files and isolates multi-file banners', async () => {
+  const { buildAutoSavedMyDocumentFromWork } = await import('./myDocumentsConstants.ts');
+
+  const unworkedFile = buildAutoSavedMyDocumentFromWork({
+    previousFileNames: ['8A.pdf'],
+    previousQuery: '',
+    previousProblems: [],
+    classLevel: 7,
+    now: new Date('2027-01-02T07:00:00.000Z'),
+  });
+  assert.ok(unworkedFile);
+  assert.equal(unworkedFile.bookName, '8A.pdf');
+  assert.deepEqual(unworkedFile.sourceFiles, ['8A.pdf']);
+  assert.equal(unworkedFile.chapters[0].exercises[0].questions.length, 1);
+
+  const multiFileQuery = buildAutoSavedMyDocumentFromWork({
+    previousQuery: [
+      '--- 8A.pdf ---',
+      'Self Practice 8A',
+      'Q1 (a)(i): 2 9/10',
+      '--- 9B.pdf ---',
+      'Exercise 9B',
+      'Q1: 5/8 □ 70%',
+    ].join('\n'),
+    classLevel: 7,
+    now: new Date('2027-01-02T07:05:00.000Z'),
+  });
+  assert.ok(multiFileQuery);
+  assert.equal(multiFileQuery.chapters[0].exercises.length, 2);
+  assert.equal(multiFileQuery.chapters[0].exercises[0].title, '8A.pdf - Self Practice 8A');
+  assert.equal(multiFileQuery.chapters[0].exercises[0].questions[0].number, 'Q1 (a)(i)');
+  assert.equal(multiFileQuery.chapters[0].exercises[0].questions[0].statement, '2 9/10');
+  assert.equal(multiFileQuery.chapters[0].exercises[1].title, '9B.pdf - Exercise 9B');
+  assert.equal(multiFileQuery.chapters[0].exercises[1].questions[0].statement, '5/8 □ 70%');
+});

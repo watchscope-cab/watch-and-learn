@@ -5,25 +5,33 @@ export interface ExerciseGroup<T> {
 }
 
 const STANDALONE_HEADING_RE =
-  /^(?:((?:chapter|unit)\s+(?:no\.?\s*)?\d+(?:\.\d+)?)\s*[-:·,]?\s*)?(exercise|ex\.?|practice\s+set|practice\s+exercise|review\s+exercise|revision\s+exercise|miscellaneous\s+exercise|chapter\s+test|worksheet|section|part)(?:\s*(?:no\.?|[-:])?\s*([0-9]+(?:\.[0-9]+)*[A-Za-z]?|\d+\s*\([A-Za-z]\)|[A-Z]|[IVX]{1,4}))?(?:\s*[-:–—]\s*(.+))?$/i;
+  /^(?:((?:chapter|unit)\s+(?:no\.?\s*)?\d+(?:\.\d+)?)\s*[-:·,]?\s*)?(exercise|ex\.?|self\s+practice|practice\s+set|practice\s+exercise|quick\s+practice|mental\s+math|review\s+exercise|revision\s+exercise|miscellaneous\s+exercise|chapter\s+test|test\s+yourself|assessment|drill|worksheet|section|part)(?:\s*(?:no\.?|[-:])?\s*([0-9]+(?:\.[0-9]+)*[A-Za-z]?|\d+\s*\([A-Za-z]\)|[A-Z]|[IVX]{1,4}))?(?:\s*[-:–—]\s*(.+))?$/i;
 
 const NO_NUMBER_ALLOWED = new Set([
   'review exercise',
   'revision exercise',
   'miscellaneous exercise',
   'chapter test',
+  'test yourself',
+  'mental math',
 ]);
 
 function normalizeHeadingPrefix(rawPrefix: string): string {
   const lower = rawPrefix.trim().replace(/\s+/g, ' ').toLowerCase();
   if (lower === 'ex' || lower === 'ex.') return 'Exercise';
   if (lower === 'exercise') return 'Exercise';
+  if (lower === 'self practice') return 'Self Practice';
   if (lower === 'practice set') return 'Practice Set';
   if (lower === 'practice exercise') return 'Practice Exercise';
+  if (lower === 'quick practice') return 'Quick Practice';
+  if (lower === 'mental math') return 'Mental Math';
   if (lower === 'review exercise') return 'Review Exercise';
   if (lower === 'revision exercise') return 'Revision Exercise';
   if (lower === 'miscellaneous exercise') return 'Miscellaneous Exercise';
   if (lower === 'chapter test') return 'Chapter Test';
+  if (lower === 'test yourself') return 'Test Yourself';
+  if (lower === 'assessment') return 'Assessment';
+  if (lower === 'drill') return 'Drill';
   if (lower === 'worksheet') return 'Worksheet';
   if (lower === 'section') return 'Section';
   if (lower === 'part') return 'Part';
@@ -187,6 +195,25 @@ export function parseQuestionPartLabel(
     };
   }
 
+  // Match nested sub-parts like "Q1 (a)(i)", "Q1 (a) (ii)", "Question 1. (b)(x)", "1(a)(iii)"
+  const qNestedPartMatch = clean.match(
+    /^(?:Q(?:uestion)?\.?\s*)?(\d+)[.:]?\s*\(\s*([a-z]|[ivxlc]{1,6}|\d+)\s*\)\s*\(\s*([a-z]|[ivxlc]{1,6}|\d+)\s*\)[.:]?$/i,
+  );
+  if (qNestedPartMatch) {
+    const num = qNestedPartMatch[1];
+    const outerToken = qNestedPartMatch[2].toLowerCase();
+    const innerToken = qNestedPartMatch[3].toLowerCase();
+    const parentLabel = `Q${num}`;
+    const partLabel = `(${outerToken})(${innerToken})`;
+    return {
+      parentKey: parentLabel,
+      parentLabel,
+      partLabel,
+      displayLabel: `${parentLabel} ${partLabel}`,
+      isPart: true,
+    };
+  }
+
   // Match "Q1 (a)", "Q1(a)", "Question 1.(b)", "Q2 (ii)", "1(a)", "Q1a" through "Q1z"
   const qPartMatch = clean.match(
     /^(?:Q(?:uestion)?\.?\s*)?(\d+)[.:]?\s*(?:\(\s*([a-z]|[ivxlc]{1,6}|\d+)\s*\)|([a-z])\s*)$/i,
@@ -281,10 +308,24 @@ export function stripLeadingQuestionPartPrefix(
   const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
   let cleaned = raw;
-  // Remove leading full label like "Q1 (a)" or "Question 1. (a)"
+  // Remove leading full label like "Q1 (a)", "Q1 (a)(i)", or "Question 1. (a) (ii)"
   if (parsed.isPart && parsed.partLabel) {
+    const nestedTokens = Array.from(parsed.partLabel.matchAll(/\(([^)]+)\)/g)).map((m) => m[1]);
     const qNumMatch = parsed.parentLabel.match(/^Q(\d+)$/i);
-    if (qNumMatch) {
+    if (qNumMatch && nestedTokens.length > 1) {
+      const num = qNumMatch[1];
+      const tokenPattern = nestedTokens.map((t) => `\\(\\s*${esc(t)}\\s*\\)`).join('\\s*');
+      const fullNestedRe = new RegExp(
+        `^(?:Q(?:uestion)?\\.?\\s*)?${esc(num)}[.:]?\\s*${tokenPattern}[.:]?\\s*`,
+        'i',
+      );
+      cleaned = cleaned.replace(fullNestedRe, '').trim();
+      const directNestedRe = new RegExp(`^${tokenPattern}[.:]?\\s+`, 'i');
+      cleaned = cleaned.replace(directNestedRe, '').trim();
+      const lastToken = nestedTokens[nestedTokens.length - 1];
+      const trailingLeafRe = new RegExp(`^\\(\\s*${esc(lastToken)}\\s*\\)[.:]?\\s+`, 'i');
+      cleaned = cleaned.replace(trailingLeafRe, '').trim();
+    } else if (qNumMatch) {
       const num = qNumMatch[1];
       const partToken = parsed.partLabel.replace(/[()]/g, '');
       const fullRe = new RegExp(
@@ -293,13 +334,15 @@ export function stripLeadingQuestionPartPrefix(
       );
       cleaned = cleaned.replace(fullRe, '').trim();
     }
-    const bareToken = parsed.partLabel.replace(/[()]/g, '');
-    // Also strip leading "(a) " directly on single-line body
-    const directPartRe = new RegExp(`^\\(\\s*${esc(bareToken)}\\s*\\)[.:]?\\s+`, 'i');
-    cleaned = cleaned.replace(directPartRe, '').trim();
-    // Or on a second line after a short stem like "Solve:\n(a) 2+3" -> "Solve: 2+3"
-    const multilinePartRe = new RegExp(`\\n\\s*\\(\\s*${esc(bareToken)}\\s*\\)[.:]?\\s+`, 'i');
-    cleaned = cleaned.replace(multilinePartRe, ' ').trim();
+    if (nestedTokens.length === 1) {
+      const bareToken = nestedTokens[0];
+      // Also strip leading "(a) " directly on single-line body
+      const directPartRe = new RegExp(`^\\(\\s*${esc(bareToken)}\\s*\\)[.:]?\\s+`, 'i');
+      cleaned = cleaned.replace(directPartRe, '').trim();
+      // Or on a second line after a short stem like "Solve:\n(a) 2+3" -> "Solve: 2+3"
+      const multilinePartRe = new RegExp(`\\n\\s*\\(\\s*${esc(bareToken)}\\s*\\)[.:]?\\s+`, 'i');
+      cleaned = cleaned.replace(multilinePartRe, ' ').trim();
+    }
   } else {
     const qNumMatch = parsed.parentLabel.match(/^Q(\d+)$/i);
     if (qNumMatch) {
@@ -358,7 +401,7 @@ export interface SplitInlineSubPartsResult {
 }
 
 const INLINE_SUB_PART_TOKEN_RE =
-  /(?:^|[\s:;,.\n])(\((?:xx|xix|xviii|xvii|xvi|xv|xiv|xiii|xii|xi|x|ix|viii|vii|vi|v|iv|iii|ii|i|[a-zA-Z])\)|(?:xx|xix|xviii|xvii|xvi|xv|xiv|xiii|xii|xi|x|ix|viii|vii|vi|v|iv|iii|ii|i|[a-zA-Z])\)|(?:xx|xix|xviii|xvii|xvi|xv|xiv|xiii|xii|xi|x|ix|viii|vii|vi|v|iv|iii|ii|i|[a-zA-Z])\.)\s+/g;
+  /(?:^|(?<=[\s:;,.\n]))(\((?:xx|xix|xviii|xvii|xvi|xv|xiv|xiii|xii|xi|x|ix|viii|vii|vi|v|iv|iii|ii|i|[a-zA-Z])\)|(?:xx|xix|xviii|xvii|xvi|xv|xiv|xiii|xii|xi|x|ix|viii|vii|vi|v|iv|iii|ii|i|[a-zA-Z])\)|(?:xx|xix|xviii|xvii|xvi|xv|xiv|xiii|xii|xi|x|ix|viii|vii|vi|v|iv|iii|ii|i|[a-zA-Z])\.)(?=\s+)/g;
 
 function getSubPartStyle(rawToken: string): 'paren' | 'rparen' | 'dot' {
   if (rawToken.startsWith('(')) return 'paren';
@@ -414,7 +457,8 @@ export function splitInlineSubParts(rawText: string): SplitInlineSubPartsResult 
     const bare = bareRaw.toLowerCase();
 
     // Ignore Latin abbreviations like "e.g." and "i.e."
-    if ((bare === 'e' && /^g\./i.test(text.slice(end))) || (bare === 'i' && /^e\./i.test(text.slice(end)))) {
+    const afterToken = text.slice(end).trimStart();
+    if ((bare === 'e' && /^g\./i.test(afterToken)) || (bare === 'i' && /^e\./i.test(afterToken))) {
       continue;
     }
     // Ignore function calls or multiplication glued directly like "f(a)" or "2(a)"
@@ -582,6 +626,32 @@ export function sortExerciseProblemsByQuestionAndPart<T>(
         const firstA = parentFirstPos.get(a.parsed.parentKey) ?? a.originalIdx;
         const firstB = parentFirstPos.get(b.parsed.parentKey) ?? b.originalIdx;
         return firstA - firstB;
+      }
+
+      const aSegments = a.parsed.partLabel
+        ? Array.from(a.parsed.partLabel.matchAll(/\(([^)]+)\)/g)).map((m) => `(${m[1]})`)
+        : [];
+      const bSegments = b.parsed.partLabel
+        ? Array.from(b.parsed.partLabel.matchAll(/\(([^)]+)\)/g)).map((m) => `(${m[1]})`)
+        : [];
+
+      if (aSegments.length > 1 || bSegments.length > 1) {
+        const minLen = Math.min(aSegments.length, bSegments.length);
+        for (let i = 0; i < minLen; i++) {
+          const rA = getSubPartSortRank(aSegments[i]);
+          const rB = getSubPartSortRank(bSegments[i]);
+          if (i > 0) {
+            const aRom = romanToNumber(aSegments[i].replace(/[()]/g, ''));
+            const bRom = romanToNumber(bSegments[i].replace(/[()]/g, ''));
+            if (aRom !== null && bRom !== null && aRom !== bRom) {
+              return aRom - bRom;
+            }
+          }
+          if (rA.kind !== rB.kind) return rA.kind - rB.kind;
+          if (rA.num !== rB.num) return rA.num - rB.num;
+        }
+        if (aSegments.length !== bSegments.length) return aSegments.length - bSegments.length;
+        return a.originalIdx - b.originalIdx;
       }
 
       if (parentUsesRoman.get(a.parsed.parentKey)) {

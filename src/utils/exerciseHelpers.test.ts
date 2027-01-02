@@ -523,4 +523,46 @@ test('formatFullQuestionText and stripLeadingQuestionPartPrefix output full Q1 (
   assert.equal(stripLeadingQuestionPartPrefix('Q1 (a)', 'Q1. (a) 2+3'), '2+3');
 });
 
+test('detectExerciseHeading recognizes Self Practice 8A and nested sub-parts sort and format cleanly', async () => {
+  const {
+    detectExerciseHeading,
+    parseQuestionPartLabel,
+    formatFullQuestionText,
+    sortExerciseProblemsByQuestionAndPart,
+  } = await import('./exerciseHelpers.ts');
 
+  assert.equal(detectExerciseHeading('Self Practice 8A'), 'Self Practice 8A');
+  assert.equal(detectExerciseHeading('self practice 12'), 'Self Practice 12');
+  assert.equal(detectExerciseHeading('Quick Practice 3'), 'Quick Practice 3');
+  assert.equal(detectExerciseHeading('Mental Math'), 'Mental Math');
+  assert.equal(detectExerciseHeading('Test Yourself'), 'Test Yourself');
+
+  const pA1 = parseQuestionPartLabel('Q1 (a)(i)', 0);
+  assert.equal(pA1.parentLabel, 'Q1');
+  assert.equal(pA1.partLabel, '(a)(i)');
+  assert.equal(pA1.displayLabel, 'Q1 (a)(i)');
+  assert.equal(pA1.isPart, true);
+
+  const pB10 = parseQuestionPartLabel('Question 1. (b) (x)', 1);
+  assert.equal(pB10.displayLabel, 'Q1 (b)(x)');
+  assert.equal(pB10.isPart, true);
+
+  assert.equal(formatFullQuestionText('Q1 (a)(i)', '(a)(i) 2 9/10'), 'Q1 (a)(i) 2 9/10');
+  assert.equal(formatFullQuestionText('Q1 (b)(x)', 'Q1 (b)(x) 0.75'), 'Q1 (b)(x) 0.75');
+
+  const scrambled = [
+    { exercise: 'Self Practice 8A', questionNumber: 'Q1 (b)(x)', value: '0.75' },
+    { exercise: 'Self Practice 8A', questionNumber: 'Q1 (a)(vi)', value: '2 8/25' },
+    { exercise: 'Self Practice 8A', questionNumber: 'Q1 (b)(ii)', value: '0.47' },
+    { exercise: 'Self Practice 8A', questionNumber: 'Q1 (a)(i)', value: '1/5' },
+  ];
+  const sorted = sortExerciseProblemsByQuestionAndPart(
+    scrambled,
+    (x) => x.exercise,
+    (x) => x.questionNumber,
+  );
+  assert.deepEqual(
+    sorted.map((x) => x.questionNumber),
+    ['Q1 (a)(i)', 'Q1 (a)(vi)', 'Q1 (b)(ii)', 'Q1 (b)(x)'],
+  );
+});

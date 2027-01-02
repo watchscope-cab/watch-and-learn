@@ -898,7 +898,7 @@ export default function App() {
   const handleStartNewUpload = useCallback(
     (
       fileLabel: string,
-      options?: { savePrevious?: boolean; previousQuery?: string },
+      options?: { savePrevious?: boolean; previousQuery?: string; previousFileNames?: string[] },
     ) => {
       let autoSavedPrevious = false;
       if (options?.savePrevious) {
@@ -906,10 +906,20 @@ export default function App() {
           boardProblems.length > 0
             ? boardProblems
             : solverHistory[0]?.problems ?? [];
+        const incomingPrevFiles = Array.isArray(options.previousFileNames)
+          ? options.previousFileNames.filter(Boolean)
+          : [];
+        const previousFileNames =
+          incomingPrevFiles.length > 0
+            ? incomingPrevFiles
+            : previousProblems.length === 0 && !options.previousQuery?.trim() && boardSourceLabel
+              ? [boardSourceLabel]
+              : [];
         const autoDoc = buildAutoSavedMyDocumentFromWork({
           previousLabel: boardSourceLabel,
           previousQuery: options.previousQuery,
           previousProblems,
+          previousFileNames,
           classLevel: selectedClass,
         });
         if (autoDoc) {

@@ -334,15 +334,16 @@ export interface AutoSavePreviousWorkInput {
   previousLabel?: string | null;
   previousQuery?: string | null;
   previousProblems?: ReadonlyArray<MathSolution> | null;
+  previousFileNames?: ReadonlyArray<string> | null;
   classLevel?: number;
   now?: Date;
 }
 
 /**
  * Builds a properly formatted My Documents record from the user's previous
- * active input text and/or solved board problems so it can be auto-saved
- * before a new file upload replaces the workspace.
- * Returns null when there is no meaningful previous work to save.
+ * active input text, solved/unsolved board problems, or unworked uploaded files
+ * so it can be auto-saved before a new file upload replaces the workspace.
+ * Returns null only when there is no previous work or file to save.
  * When the previous work is an exercise, passive definitions and examples are omitted.
  */
 export function buildAutoSavedMyDocumentFromWork(
@@ -354,8 +355,11 @@ export function buildAutoSavedMyDocumentFromWork(
   const rawProblems = Array.isArray(input.previousProblems)
     ? input.previousProblems.filter((p) => Boolean(p && (p.question?.trim() || p.answer?.trim())))
     : [];
+  const rawFileNames = Array.isArray(input.previousFileNames)
+    ? Array.from(new Set(input.previousFileNames.map((n) => String(n ?? '').trim()).filter(Boolean)))
+    : [];
 
-  if (rawProblems.length === 0 && rawQuery.length === 0) {
+  if (rawProblems.length === 0 && rawQuery.length === 0 && rawFileNames.length === 0) {
     return null;
   }
 
@@ -403,25 +407,37 @@ export function buildAutoSavedMyDocumentFromWork(
       });
     });
   } else if (rawQuery) {
-    const lines = rawQuery
+    const rawLines = rawQuery
       .split(/\r?\n/)
       .map((l) => l.trim())
-      .filter((l) => l && !/^---\s+.+?\s+---$/.test(l));
+      .filter(Boolean);
+    let activeFileSection = '';
     let activeEx = rawLabel || 'Saved Input';
     let qIdx = 0;
-    for (const line of lines) {
+    for (const line of rawLines) {
+      const fileBanner = line.match(/^---\s+(.+?)\s+---$/);
+      if (fileBanner) {
+        activeFileSection = fileBanner[1].trim();
+        activeEx = activeFileSection || rawLabel || 'Saved Input';
+        continue;
+      }
       const heading = detectExerciseHeading(line);
       if (heading) {
-        activeEx = heading;
+        activeEx = activeFileSection ? `${activeFileSection} — ${heading}` : heading;
         continue;
       }
       if (queryHasExercise && !queryAskedTheory && isPassiveTheoryOrExampleLine(line)) {
         continue;
       }
       qIdx += 1;
-      const numMatch = line.match(/^(?:q(?:uestion)?\.?\s*\d+(?:\s*\([a-zivx]+\))?|\d+[.)])/i);
+      const numMatch = line.match(
+        /^(?:q(?:uestion)?\.?\s*\d+(?:\s*\([a-zivxlc0-9]+\)){0,2}|\d+[.)])/i,
+      );
+      const rawMatched = numMatch ? numMatch[0] : '';
       const qLabel = numMatch
-        ? numMatch[0].replace(/[.:)\s]+$/, '')
+        ? rawMatched.includes('(')
+          ? rawMatched.replace(/[:.\s]+$/, '')
+          : rawMatched.replace(/[.:)\s]+$/, '')
         : `Q${qIdx}`;
       const qBody = numMatch
         ? line.slice(numMatch[0].length).replace(/^[:.\-\s]+/, '').trim() || line
@@ -434,6 +450,16 @@ export function buildAutoSavedMyDocumentFromWork(
         parts: [],
       });
     }
+  } else if (rawFileNames.length > 0) {
+    rawFileNames.forEach((fName, idx) => {
+      pushQuestion(fName, {
+        id: sanitizeFirestoreDocId(`auto_${stampMs}_file_${idx + 1}`, 'q'),
+        number: `File ${idx + 1}`,
+        type: 'exercise',
+        statement: `Uploaded file saved before opening a new file: ${fName}`,
+        parts: [],
+      });
+    });
   }
 
   if (exerciseBuckets.length === 0) {
@@ -449,8 +475,11 @@ export function buildAutoSavedMyDocumentFromWork(
 
   const firstExerciseTitle = exerciseBuckets[0]?.title || '';
   const fallbackTitle = `Saved Work · ${now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
-  const bookName = rawLabel || firstExerciseTitle || fallbackTitle;
-  const sourceLabel = rawLabel || firstExerciseTitle || 'Previous Input';
+  const bookName = rawLabel || rawFileNames[0] || firstExerciseTitle || fallbackTitle;
+  const sourceFiles =
+    rawFileNames.length > 0
+      ? rawFileNames
+      : [rawLabel || firstExerciseTitle || 'Previous Input'];
 
   const doc: ExtractedReaderBook = {
     id: sanitizeFirestoreDocId(`auto_${stampMs}_${Math.random().toString(36).slice(2, 7)}`, 'auto'),
@@ -459,7 +488,7 @@ export function buildAutoSavedMyDocumentFromWork(
     classLevel,
     curriculum: 'Auto-saved before new upload',
     pageCount: 1,
-    sourceFiles: [sourceLabel],
+    sourceFiles,
     usedAi: false,
     usedOcr: false,
     extractedAt: now.toISOString(),

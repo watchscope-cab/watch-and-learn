@@ -93,3 +93,24 @@ test('parseRawTextIntoEditableRows and serializeEditableRows keep two files stri
   assert.equal((serialized.match(/Q1: 2x \+ 3 = 11/g) || []).length, 2);
 });
 
+test('parseRawTextIntoEditableRows preserves Self Practice 8A, nested Q1 (a)(i), mixed fractions, and compare boxes', () => {
+  const sample = [
+    'Self Practice 8A',
+    '1. (a) (i) 1/5 (ii) 3/4 (iii) 2 9/10',
+    '2. (e) 62 1/2% (f) 133 1/3%',
+    '4. (a) 5/8 □ 70% (b) 64% □ 3/5',
+  ].join('\n');
+
+  const rows = parseRawTextIntoEditableRows(sample);
+  assert.equal(rows[0].kind, 'exercise');
+  assert.equal(rows[0].text, 'Self Practice 8A');
+
+  const qTexts = rows.filter((r) => r.kind === 'question').map((r) => r.text);
+  assert.ok(qTexts.some((t) => t.startsWith('Q1 (a)(i)') && t.includes('1/5')));
+  assert.ok(qTexts.some((t) => t.startsWith('Q1 (a)(ii)') && t.includes('3/4')));
+  assert.ok(qTexts.some((t) => t.startsWith('Q1 (a)(iii)') && t.includes('2 9/10')));
+  assert.ok(qTexts.some((t) => t.startsWith('Q2 (e)') && t.includes('62 1/2%')));
+  assert.ok(qTexts.some((t) => t.startsWith('Q2 (f)') && t.includes('133 1/3%')));
+  assert.ok(qTexts.some((t) => t.startsWith('Q4 (a)') && t.includes('5/8 □ 70%')));
+  assert.ok(qTexts.some((t) => t.startsWith('Q4 (b)') && t.includes('64% □ 3/5')));
+});

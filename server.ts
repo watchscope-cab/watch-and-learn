@@ -495,7 +495,25 @@ async function callWithFastFallback<T>(
     reqOptions: InteractionRequestOptions,
   ) => Promise<T>,
   preferLowThinkingForLite = false,
+  preferHighAccuracy = false,
 ): Promise<T> {
+  // High-accuracy route for scanned PDFs/photos: try gemini-4-hydrogen first (when not cooling down),
+  // then fall back cleanly to gemini-3.5-flash-lite so mixed fractions, nested parts, and tables stay accurate.
+  if (preferHighAccuracy && Date.now() >= hydrogenCooldownUntil) {
+    try {
+      return await run('gemini-4-hydrogen', 'low', {
+        timeout: 55000,
+        maxRetries: 0,
+      });
+    } catch (hydroErr) {
+      const hydroMsg = hydroErr instanceof Error ? hydroErr.message : String(hydroErr);
+      if (isQuotaError(hydroMsg)) {
+        hydrogenCooldownUntil = Date.now() + 15 * 60 * 1000;
+      }
+      // Fall through to gemini-3.5-flash-lite fallback below
+    }
+  }
+
   const liteThinking: 'minimal' | 'low' = preferLowThinkingForLite ? 'low' : 'minimal';
   const liteOpts: InteractionRequestOptions = {
     timeout: preferLowThinkingForLite ? 40000 : 20000,
@@ -521,7 +539,7 @@ async function callWithFastFallback<T>(
   }
 
   const liteMsg = lastErr instanceof Error ? lastErr.message : String(lastErr);
-  if (Date.now() < hydrogenCooldownUntil) {
+  if (preferHighAccuracy || Date.now() < hydrogenCooldownUntil) {
     if (isQuotaError(liteMsg)) {
       throw new Error(
         'Daily free scan limit reached right now. Type an equation above to solve instantly offline, or try scanning again shortly.',
@@ -855,30 +873,34 @@ async function createServer() {
 
         const extractRules = includeTheory
           ? `RULES:
-1. Read EVERY page in order (if a page has 2 columns, read the FULL left column top-to-bottom first, then the FULL right column top-to-bottom), including blurry, faint, low-resolution, shadowed, tilted, or handwritten text. Double-check easily confused characters: 0/8/6/9, 1/7/l, 3/5, 2/z, +/÷/t, −/–, ×/x, decimals, fraction bars "(a)/(b)", exponents "x^2", roots "√(...)", and subscripts.
-2. Copy EVERY word, digit, operator, unit, bracket, Urdu/English sentence, and math expression VERBATIM exactly as printed in the uploaded file — NEVER paraphrase, rewrite, simplify, guess, alter numbers, or invent missing text.
-3. Preserve exercise/section headings on their own line (e.g. "Exercise 1.1", "Exercise 2.3", "Practice Set 1.2", "Review Exercise", "Worksheet 1", "Section A").
-4. ALSO transcribe theoretical content verbatim on its own line with clear labels (e.g. "Definition: ...", "Theorem: ...", "Rule: ...", "Property: ...", "Formula: ...", "Example: ..."). Do NOT skip definitions or theory!
-5. Put EVERY question and sub-part on its own line starting with its exact label: "Q1 (a): ...", "Q1 (b): ...", ..., "Q1 (z): ...", then "Q2: ...". Finish ALL sub-parts of one question before moving to the next question. NEVER drop a single part.
-6. Output ONLY the clean verbatim transcribed headings, definitions/theory, examples, and math problems—no solving or commentary.`
+1. Read EVERY page in order — including partially cropped continuation pages (extract every complete readable question on cropped pages, and ignore cut-off page-edge headings, spine/margin fragments, and page number badges). If a page has 2 columns, read the FULL left column top-to-bottom first, then the FULL right column top-to-bottom. Double-check easily confused characters: 0/8/6/9, 1/7/l, 3/5, 2/z, +/÷/t, −/–, ×/x, decimals, fraction bars, exponents "x^2", roots "√(...)", and subscripts.
+2. MIXED FRACTIONS & SYMBOLS: ALWAYS keep a SINGLE SPACE between the whole number and the fraction in every mixed number (write "2 9/10", NEVER "29/10"; "62 1/2%", NEVER "621/2%"; "133 1/3%", NEVER "1331/3%"; "1 2/3", NEVER "12/3"; "205 2/5%", NEVER "2052/5%"). Keep empty comparison boxes as "□" (e.g. "5/8 □ 70%", never drop or replace with 0/o/D). Keep "%" attached right after numbers/fractions.
+3. Copy EVERY word, digit, operator, unit, bracket, Urdu/English sentence, and math expression VERBATIM exactly as printed in the uploaded file — NEVER paraphrase, rewrite, simplify, guess, alter numbers, or invent missing text.
+4. Preserve exercise/section headings on their own line (e.g. "Self Practice 8A", "Exercise 1.1", "Exercise 2.3", "Practice Set 1.2", "Review Exercise", "Worksheet 1", "Section A").
+5. ALSO transcribe theoretical content verbatim on its own line with clear labels (e.g. "Definition: ...", "Theorem: ...", "Rule: ...", "Property: ...", "Formula: ...", "Example: ..."). Do NOT skip definitions or theory!
+6. Put EVERY question and sub-part on its own line starting with its exact full label: "Q1 (a): ...", "Q1 (b): ...", ..., "Q1 (z): ...". For NESTED sub-parts (e.g. 1. (a) (i) 1/5 (ii) 3/4 ... (b) (i) 0.3 ... (x) 0.75), output EVERY nested item on its OWN line preserving BOTH levels: "Q1 (a)(i): Express each of the following as a percentage: 1/5", ..., "Q1 (b)(x): Express each of the following as a percentage: 0.75". Finish ALL sub-parts of one question before moving to the next question. NEVER drop a single part.
+7. DIAGRAMS & TABLES: For diagram/table questions, carefully count total equal divisions and shaded parts (including half-shaded diagonal triangles) and transcribe the table column headers and each row label verbatim.
+8. Output ONLY the clean verbatim transcribed headings, definitions/theory, examples, and math problems—no solving or commentary.`
           : `RULES:
-1. Read EVERY page in order (if a page has 2 columns, read the FULL left column top-to-bottom first, then the FULL right column top-to-bottom), including blurry, faint, low-resolution, shadowed, tilted, or handwritten text. Double-check easily confused characters: 0/8/6/9, 1/7/l, 3/5, 2/z, +/÷/t, −/–, ×/x, decimals, fraction bars "(a)/(b)", exponents "x^2", roots "√(...)", and subscripts.
-2. Copy EVERY heading, question, sub-part, word, digit, operator, fraction, exponent, root, decimal, unit, and bracket VERBATIM EXACTLY as printed in the uploaded PDF/file ("as it is") — NEVER paraphrase, rewrite, simplify, alter wording, change numbers, drop conditions, or invent anything.
-3. Preserve exercise/section headings on their own line (e.g. "Exercise 1.1", "Exercise 6B", "Practice Set 1.2", "Review Exercise", "Worksheet 1", "Section A").
-4. STRICTLY SKIP ONLY non-question clutter: page numbers, running headers/footers, copyright lines, marks/time metadata, answer keys, hints, definitions, theorems, rules, properties, formulas, notes, tips, remarks, summaries, and solved/worked/illustrative examples — transcribe EVERY exercise heading, actual question, and sub-part verbatim.
-5. Put EACH complete question or sub-part on ONE single line starting with its exact label: "Q1: ...", "Q2: ...", or "Q1 (a): ...", "Q1 (b): ...", ..., "Q1 (z): ...". If a single word problem wraps across 2-3 printed lines in the PDF/photo, JOIN those lines onto ONE line verbatim under the same Q label — NEVER split one question into multiple Q lines, and NEVER output duplicates across pages. Match the EXACT number of questions in the exercise (e.g., if the exercise has 10 questions Q1–Q10, output EXACTLY 10 question lines).
-6. Output ONLY the clean verbatim transcribed headings and exercise questions—no page numbers, no instructions, no definitions, no examples, no solving, and no commentary.`;
+1. Read EVERY page in order — including partially cropped continuation pages (extract every complete readable question on cropped pages, and ignore cut-off page-edge headings, spine/margin fragments, and page number badges). If a page has 2 columns, read the FULL left column top-to-bottom first, then the FULL right column top-to-bottom. Double-check easily confused characters: 0/8/6/9, 1/7/l, 3/5, 2/z, +/÷/t, −/–, ×/x, decimals, fraction bars, exponents "x^2", roots "√(...)", and subscripts.
+2. MIXED FRACTIONS & SYMBOLS: ALWAYS keep a SINGLE SPACE between the whole number and the fraction in every mixed number (write "2 9/10", NEVER "29/10"; "62 1/2%", NEVER "621/2%"; "133 1/3%", NEVER "1331/3%"; "1 2/3", NEVER "12/3"; "205 2/5%", NEVER "2052/5%"). Keep empty comparison boxes as "□" (e.g. "5/8 □ 70%", never drop or replace with 0/o/D). Keep "%" attached right after numbers/fractions.
+3. Copy EVERY heading, question, sub-part, word, digit, operator, fraction, exponent, root, decimal, unit, and bracket VERBATIM EXACTLY as printed in the uploaded PDF/file ("as it is") — NEVER paraphrase, rewrite, simplify, alter wording, change numbers, drop conditions, or invent anything.
+4. Preserve exercise/section headings on their own line (e.g. "Self Practice 8A", "Exercise 1.1", "Exercise 6B", "Practice Set 1.2", "Review Exercise", "Worksheet 1", "Section A").
+5. STRICTLY SKIP ONLY non-question clutter: page numbers, circular/green page badges, running headers/footers, cropped edge titles, spine/margin fragments, copyright lines, marks/time metadata, answer keys, hints, definitions, theorems, rules, properties, formulas, notes, tips, remarks, summaries, and solved/worked/illustrative examples — transcribe EVERY exercise heading, actual question, and sub-part verbatim.
+6. Put EACH complete question or sub-part on ONE single line starting with its exact full label: "Q1: ...", "Q2: ...", or "Q1 (a): ...", "Q1 (b): ...". For NESTED sub-parts (e.g. 1. (a) (i) 1/5 (ii) 3/4 ... (b) (i) 0.3 ... (x) 0.75), output EVERY single nested item on its OWN line preserving BOTH labels AND the parent question instruction verbatim: "Q1 (a)(i): Express each of the following as a percentage: 1/5", ..., "Q1 (b)(x): Express each of the following as a percentage: 0.75". If a single word problem wraps across 2-3 printed lines, JOIN those lines onto ONE line verbatim under the same Q label — NEVER split one question into multiple Q lines, and NEVER output duplicates across pages. Match the EXACT count of questions and sub-parts printed on the page(s) with ZERO skips.
+7. DIAGRAMS & TABLES: For diagram/table questions, carefully count total equal divisions and shaded parts (including half-shaded diagonal triangles where each half triangle = 1/2 of that cell) and include exact table column headers (e.g. "Fraction shaded | Percentage shaded | Percentage unshaded") and every part label (a), (b), (c), (d).
+8. Output ONLY the clean verbatim transcribed headings and exercise questions—no page numbers, no instructions, no definitions, no examples, no solving, and no commentary.`;
 
         const extractPromptText = includeTheory
-          ? 'Read this uploaded file EXACTLY AS IT IS. Verbatim transcribe every exercise heading, definition/theorem/rule/formula, example, math question, and EVERY sub-part (a through z) across all pages in exact order without changing any words, numbers, or symbols—one complete question per line with labels like "Q1 (a): ...".'
-          : 'Read this uploaded file EXACTLY AS IT IS. Verbatim transcribe ONLY the exercise headings and the EXACT numbered questions and sub-parts without changing any words, numbers, fractions, signs, or units (join multi-line wrapped questions onto ONE line each; e.g. if there are 10 questions Q1–Q10, output exactly 10 lines). Strictly skip page numbers, headers/footers, instructions, definitions, theory boxes, notes, remarks, formulas, and solved/worked examples.';
+          ? 'Read this uploaded file EXACTLY AS IT IS across ALL pages (including cropped continuation pages). Verbatim transcribe every heading (like "Self Practice 8A"), definition/theorem/rule/formula, example, math question, diagram/table description, and EVERY sub-part including nested "(a)(i)".."(b)(x)" in exact order. Always keep a space inside mixed fractions (e.g. "2 9/10", "62 1/2%") and keep comparison boxes as "□". One complete item per line.'
+          : 'Read this uploaded file EXACTLY AS IT IS across ALL pages (including cropped continuation pages). Verbatim transcribe ONLY the exercise headings (like "Self Practice 8A") and EVERY numbered question, diagram/table question, and sub-part (including nested "(a)(i)".."(b)(x)") with its parent instruction verbatim on one line each. ALWAYS keep a space inside mixed fractions (e.g. "2 9/10", "62 1/2%", "133 1/3%"), keep comparison boxes as "□", and skip page numbers, cropped edge headings, margin text, definitions, notes, and worked examples. Double-check every single digit and fraction against the image.';
 
         const interaction = await callWithFastFallback(
           (model, thinkingLevel, reqOptions) =>
             ai.interactions.create(
               {
                 model,
-                system_instruction: `You are an exact, high-accuracy mathematical OCR specialist reading PDFs, typed sheets, textbooks, and low-quality/blurry/dim/tilted/handwritten photos. Transcribe the uploaded PDF data verbatim as it is printed—never paraphrase, rewrite, or guess carelessly. Verify every digit, operator, fraction, exponent, root, unit, decimal, and sub-part label against the page.
+                system_instruction: `You are an exact, high-accuracy mathematical OCR specialist reading PDFs, typed sheets, textbooks, and low-quality/blurry/dim/tilted/cropped/handwritten photos. Transcribe the uploaded PDF data verbatim as it is printed—never paraphrase, rewrite, or guess carelessly. Verify every digit, mixed-fraction space, operator, compare box (□), fraction, exponent, root, unit, decimal, diagram shading count, and nested sub-part label against the page.
 ${extractRules}`,
                 input: [
                   contentBlock,
@@ -892,6 +914,7 @@ ${extractRules}`,
               },
               reqOptions,
             ),
+          true,
           true,
         );
 
@@ -1026,8 +1049,8 @@ QUESTION STATEMENT FIDELITY (ALWAYS OBEY EXACTLY):
 - If the statement asks to "verify", "check your answer", "prove", or "show that", include that explicit checking/proof step at the end. If it asks True/False, Yes/No, or to compare two quantities, state that explicit verdict backed by your working.
 
 RULES:
-1. LOW-QUALITY READING & ACCURACY: For blurry, faint, low-resolution, shadowed, tilted, or handwritten scans/PDFs, carefully verify EVERY character (0/8/6/9, 1/7/l, 3/5, 2/z, +/÷, −, ×/x), decimal point, fraction bar, exponent, bracket, sign, and unit BEFORE solving, and verify your final answer by plugging back or re-checking arithmetic. Put the exact full question in "question".
-2. COMPLETE SUB-PART ORDER (LIST ONE BY ONE BEFORE NEXT QUESTION): NEVER skip, omit, merge, truncate, or combine ANY exercise, question, or sub-part — even when multiple parts appear on the SAME line (e.g. "Q1. Solve: (a) ... (b) ... (c) ..." or "Q1. (i) ... (ii) ..."). Split EVERY part into its own separate entry in "problems" listed one by one with a space before the parentheses: "Q1 (a)", "Q1 (b)", ..., "Q1 (z)" (or "Q1 (i)", "Q1 (ii)", ..., "Q1 (xx)"). Carry the parent question's stem/instruction onto each part's "question" when it matters. Finish ALL sub-parts of Q1 completely BEFORE moving on to Q2, ALL sub-parts of Q2 before Q3, and so on. Set "exercise" to the exact heading above each group (e.g. "Exercise 1.1", "Exercise 2.3", "Section A", "Review Exercise"; "" if no heading exists).
+1. LOW-QUALITY READING & ACCURACY: For blurry, faint, low-resolution, shadowed, tilted, cropped, or handwritten scans/PDFs, carefully verify EVERY character (0/8/6/9, 1/7/l, 3/5, 2/z, +/÷, −, ×/x), decimal point, fraction bar, mixed-fraction space (ALWAYS keep "2 9/10", "62 1/2%", "133 1/3%" — NEVER fuse into "29/10" or "621/2%"), compare box ("□"), exponent, bracket, sign, and unit BEFORE solving, and verify your final answer by plugging back or re-checking arithmetic. Put the exact full question in "question".
+2. COMPLETE SUB-PART ORDER (LIST ONE BY ONE BEFORE NEXT QUESTION): NEVER skip, omit, merge, truncate, or combine ANY exercise, question, or sub-part — even when multiple parts appear on the SAME line (e.g. "Q1. Solve: (a) ... (b) ... (c) ..." or nested "1. (a) (i) 1/5 (ii) 3/4 ... (b) (i) 0.3 ... (x) 0.75"). Split EVERY part into its own separate entry in "problems" listed one by one with a space before the parentheses: "Q1 (a)", "Q1 (b)", ..., "Q1 (z)" (or nested "Q1 (a)(i)", "Q1 (a)(ii)", ..., "Q1 (b)(x)"). Carry the parent question's stem/instruction onto each part's "question" when it matters. Finish ALL sub-parts of Q1 completely BEFORE moving on to Q2, ALL sub-parts of Q2 before Q3, and so on. Set "exercise" to the exact heading above each group (e.g. "Self Practice 8A", "Exercise 1.1", "Exercise 2.3", "Section A", "Review Exercise"; "" if no heading exists).
 3. For word problems, start by defining variables / listing Given values, then state the Formula or Equation, then solve step-by-step downward, then verify and state the final answer WITH exact units (e.g. "60 km/h", "$24", "Sam = 10 years, Maria = 24 years", "24 cm²").
 4. Write steps downward one line each with BOTH English AND Urdu explanations at the same time on EVERY single step:
 - lhs: left side ("" when simplifying an expression)
@@ -1063,6 +1086,7 @@ ${rule7Block}
           | { type: 'document'; mime_type: string; data: string }
         >,
         preferLowThinking: boolean,
+        preferHighAccuracy = false,
       ) => {
         const interaction = await callWithFastFallback(
           (model, thinkingLevel, reqOptions) =>
@@ -1082,6 +1106,7 @@ ${rule7Block}
               reqOptions,
             ),
           preferLowThinking,
+          preferHighAccuracy,
         );
 
         const raw = interaction.output_text?.trim();
@@ -1155,7 +1180,7 @@ ${rule7Block}
                 ? `Carefully read ALL pages of this math photo/PDF including any low-quality, dim, blurry, or handwritten text (note: ${trimmed}). Double-check every digit, sign, fraction, exponent, and unit. Solve strictly at Class ${validClass} level, EXERCISE-WISE and QUESTION-WISE. When a question has sub-parts, label them "Q1 (a)", "Q1 (b)", ..., "Q1 (z)" and finish ALL sub-parts of one question before moving to the next question. ${mediaRule} Present complete accurate downward textbook steps.`
                 : `Carefully read ALL pages of ${doc.fileName || `document ${idx + 1}`} including any low-quality, dim, blurry, or handwritten text. Double-check every digit, sign, fraction, exponent, and unit. Solve strictly at Class ${validClass} level, EXERCISE-WISE and QUESTION-WISE. When a question has sub-parts, label them "Q1 (a)", "Q1 (b)", ..., "Q1 (z)" and finish ALL sub-parts of one question before moving to the next question. ${mediaRule} Present complete accurate downward textbook steps.`;
 
-            return runSolveCall([mediaPart, { type: 'text', text: noteText }], true).then(
+            return runSolveCall([mediaPart, { type: 'text', text: noteText }], true, true).then(
               (probs) => probs as Array<Record<string, unknown>>,
             );
           }),
@@ -1521,14 +1546,15 @@ TASK: Read the provided textbook text or scanned/photographed page images and ex
    - Practical exercises with type "practical"
 
 STRICT ACCURACY RULES (VERIFY EVERY QUESTION & ANSWER):
-- For low-quality, blurry, dim, shadowed, tilted, or handwritten pages, carefully verify every digit (0/8/6/9, 1/7/l, 3/5, 2/z), sign (+, −, ×, ÷, =), decimal point, fraction bar, exponent, root, bracket, unit, and MCQ option BEFORE writing the output.
-- TWO-COLUMN & MULTI-LINE PAGES: Read strictly top-to-bottom per column (left column completely before right column for English; right column before left column for Urdu). Re-join wrapped multi-line sentences belonging to the same question so no question is cut in half or split into phantom extra items.
-- INLINE SUB-PARTS: Whenever multiple sub-parts appear on the SAME line (e.g. "Q1. Solve: (a) ... (b) ... (c) ..." or "(i) ... (ii) ... (iii) ..."), ALWAYS split every part into its own item inside the parent question's "parts" array in exact order before moving to the next question.
-- EXACT COUNT & PRINTED ANSWERS: Before finishing, silently verify that every question number (Q1, Q2, ..., QN) and every sub-part (a, b, c, ... or i, ii, iii, ...) visible on the page is present exactly once with zero skips and zero duplicates. Copy exact printed answers into "answer" ONLY if an answer key is visibly printed — never invent or guess an answer.
-- Do NOT include general textbook prose, chapter introductions, summaries, objectives, notes, headers, footers, copyright lines, or page numbers.
-- Preserve exact question numbering (e.g. "Q1", "Q2"), sub-part labels ("(a)", "(b)", ..., "(z)", "(i)", "(ii)"), equations, scientific notation, mathematical symbols (use clean Unicode like ×, ÷, ±, ≤, ≥, ≠, √, ², ³, π, θ rather than raw LaTeX), and original wording.
+- For low-quality, blurry, dim, shadowed, tilted, cropped, or handwritten pages, carefully verify every digit (0/8/6/9, 1/7/l, 3/5, 2/z), sign (+, −, ×, ÷, =), decimal point, fraction bar, exponent, root, bracket, unit, compare box (□), and MCQ option BEFORE writing the output.
+- MIXED FRACTIONS: ALWAYS keep a single space between the whole number and the fraction (write "2 9/10", NEVER "29/10"; "62 1/2%", NEVER "621/2%"; "133 1/3%", NEVER "1331/3%"; "1 2/3", NEVER "12/3"; "205 2/5%", NEVER "2052/5%"). Keep empty comparison boxes as "□" (e.g. "5/8 □ 70%").
+- TWO-COLUMN, CROPPED & MULTI-LINE PAGES: Read strictly top-to-bottom per column (left column completely before right column for English; right column before left column for Urdu). On partially cropped continuation pages, extract every complete readable question and ignore cut-off edge titles, spine/margin fragments, and page badges. Re-join wrapped multi-line sentences belonging to the same question so no question is cut in half or split into phantom extra items.
+- INLINE & NESTED SUB-PARTS: Whenever multiple sub-parts appear on the SAME line (e.g. "Q1. Solve: (a) ... (b) ... (c) ..." or "(a) (i) 1/5 (ii) 3/4 ... (b) (i) 0.3 ... (x) 0.75"), ALWAYS split every part into its own item inside the parent question's "parts" array in exact order using nested labels like "(a)(i)", "(a)(ii)", ..., "(b)(x)" when two levels exist.
+- EXACT COUNT & PRINTED ANSWERS: Before finishing, silently verify that every question number (Q1, Q2, ..., QN) and every sub-part (a, b, c, ... or i, ii, iii, ... or (a)(i), (b)(x)) visible on the page is present exactly once with zero skips and zero duplicates. Copy exact printed answers into "answer" ONLY if an answer key is visibly printed — never invent or guess an answer.
+- Preserve exact exercise/section headings verbatim (including "Self Practice 8A", "Exercise 1.1", "Practice Set 1.2", "Review Exercise", etc.). Do NOT include general textbook prose, chapter introductions, summaries, objectives, notes, headers, footers, cropped edge headings, copyright lines, or page numbers.
+- Preserve exact question numbering (e.g. "Q1", "Q2"), sub-part labels ("(a)", "(b)", ..., "(z)", "(i)", "(ii)", "(a)(i)"), equations, scientific notation, mathematical symbols (use clean Unicode like ×, ÷, ±, ≤, ≥, ≠, √, ², ³, π, θ, □ rather than raw LaTeX), and original wording.
 - Support both English and Urdu text faithfully without translating Urdu into English or vice versa.
-- If a question has a diagram, figure, graph, or table, describe it briefly in "diagramNote".
+- If a question has a diagram, figure, graph, or table, count equal divisions and shaded parts carefully (including half-shaded diagonal triangles) and describe the diagram and table column headers accurately in "diagramNote".
 - Keep accurate "pageRef" integers using [[PAGE:N]] markers or visible page numbers.
 - NEVER silently omit unreadable or blurry content: mark it with unclear: true and write "[Text unclear – check original page]" in its text.
 - Detect accurate bookName, subject (e.g. Mathematics, Physics, Chemistry, Biology, General Science, Computer Science, English, Urdu, Islamiat, Pakistan Studies), and classLevel (1–12).`;

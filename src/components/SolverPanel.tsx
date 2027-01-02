@@ -88,7 +88,7 @@ interface SolverPanelProps {
   ) => void;
   onStartUpload: (
     fileLabel: string,
-    options?: { savePrevious?: boolean; previousQuery?: string },
+    options?: { savePrevious?: boolean; previousQuery?: string; previousFileNames?: string[] },
   ) => void;
   onUploadFailed: () => void;
   history: SolverHistoryEntry[];
@@ -377,8 +377,20 @@ export function SolverPanel({
             .map((f) => f.name || 'file')
             .join(', ')}${acceptedFiles.length > 2 ? '…' : ''}`;
 
-    // Auto-save previous input data to My Documents, then immediately wipe state for the new file only
-    const previousQuerySnapshot = query;
+    // Auto-save previous input data, extracted list, or unworked uploaded file(s) to My Documents,
+    // then immediately wipe state for the new file only so two files never mix
+    const previousQuerySnapshot = query.trim()
+      ? query
+      : editableQuestions.length > 0
+        ? serializeEditableRows(editableQuestions)
+        : '';
+    const previousFileNamesSnapshot = attachments
+      .map((a) => (a.fileName || '').trim())
+      .filter(Boolean);
+    const hasPreviousWork =
+      Boolean(previousQuerySnapshot.trim()) ||
+      editableQuestions.length > 0 ||
+      previousFileNamesSnapshot.length > 0;
     setQuery('');
     setExtractedFromFile(false);
     setAttachments([]);
@@ -391,14 +403,15 @@ export function SolverPanel({
     onStartUpload(incomingLabel, {
       savePrevious: true,
       previousQuery: previousQuerySnapshot,
+      previousFileNames: previousFileNamesSnapshot,
     });
 
     setBanner({
       type: 'info',
-      text: previousQuerySnapshot.trim()
+      text: hasPreviousWork
         ? totalAccepted > 1
-          ? `Previous work saved to My Documents. Reading ${totalAccepted} new files...`
-          : `Previous work saved to My Documents. Reading ${acceptedFiles[0].name || 'new file'}...`
+          ? `Previous file saved to My Documents. Reading ${totalAccepted} new files...`
+          : `Previous file saved to My Documents. Reading ${acceptedFiles[0].name || 'new file'}...`
         : totalAccepted > 1
           ? `Reading ${totalAccepted} documents in parallel...`
           : `Reading ${acceptedFiles[0].name || 'document'} fast...`,
