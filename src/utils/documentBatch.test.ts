@@ -9,6 +9,7 @@ import {
   relabelBatchProblems,
   formatDurationLabel,
   runWithConcurrency,
+  splitMergedFileTexts,
 } from './documentBatch.ts';
 
 test('classifyDocumentFile recognizes text, docx, pdf, images, and rejects unsupported types', () => {
@@ -98,4 +99,20 @@ test('runWithConcurrency preserves order, caps parallelism, and isolates failure
   assert.equal(settled[2].status, 'rejected');
   assert.deepEqual(settled[3], { status: 'fulfilled', value: 80 });
   assert.deepEqual(settled[4], { status: 'fulfilled', value: 100 });
+});
+
+test('splitMergedFileTexts separates multi-file text cleanly without mixing data', () => {
+  assert.deepEqual(splitMergedFileTexts(''), []);
+  assert.deepEqual(splitMergedFileTexts('Q1: 2+3', 'solo.pdf'), [
+    { fileName: 'solo.pdf', text: 'Q1: 2+3' },
+  ]);
+
+  const merged = mergeExtractedTexts([
+    { fileName: 'first.pdf', text: 'Exercise 1.1\nQ1: 2x + 3 = 11' },
+    { fileName: 'second.pdf', text: 'Exercise 1.1\nQ1: 5x = 25' },
+  ]);
+  assert.deepEqual(splitMergedFileTexts(merged), [
+    { fileName: 'first.pdf', text: 'Exercise 1.1\nQ1: 2x + 3 = 11' },
+    { fileName: 'second.pdf', text: 'Exercise 1.1\nQ1: 5x = 25' },
+  ]);
 });

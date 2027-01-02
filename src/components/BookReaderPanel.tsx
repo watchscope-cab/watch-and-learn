@@ -46,7 +46,7 @@ import {
   exportExtractedBookToWord,
 } from '../utils/bookReaderExport';
 import {
-  extractEducationalBookFiles,
+  extractEducationalBookFilesBatch,
   extractEducationalBookFromText,
 } from '../utils/bookReaderPipeline';
 import { formatBookStyleWriting } from '../utils/bookStyleFormat';
@@ -261,19 +261,21 @@ export function BookReaderPanel({
             }
           : undefined;
 
-      const result =
+      const rawBooks =
         hasPaste && filesSnapshot.length === 0
-          ? await extractEducationalBookFromText(pastedText, {
-              bookName: pastedTitle.trim() || undefined,
-              classHint: classChoice >= 1 && classChoice <= 12 ? classChoice : undefined,
-              subjectHint: subjectChoice !== 'Auto-detect' ? subjectChoice : undefined,
-              onProgress: ({ stage, percent }) => {
-                if (runId !== extractRunIdRef.current) return;
-                setProgressStage(stage);
-                setProgressPct(percent);
-              },
-            })
-          : await extractEducationalBookFiles(filesSnapshot, {
+          ? [
+              await extractEducationalBookFromText(pastedText, {
+                bookName: pastedTitle.trim() || undefined,
+                classHint: classChoice >= 1 && classChoice <= 12 ? classChoice : undefined,
+                subjectHint: subjectChoice !== 'Auto-detect' ? subjectChoice : undefined,
+                onProgress: ({ stage, percent }) => {
+                  if (runId !== extractRunIdRef.current) return;
+                  setProgressStage(stage);
+                  setProgressPct(percent);
+                },
+              }),
+            ]
+          : await extractEducationalBookFilesBatch(filesSnapshot, {
               classHint: classChoice >= 1 && classChoice <= 12 ? classChoice : undefined,
               subjectHint: subjectChoice !== 'Auto-detect' ? subjectChoice : undefined,
               pageRange,
@@ -284,7 +286,8 @@ export function BookReaderPanel({
               },
             });
       if (runId !== extractRunIdRef.current) return;
-      if (result.chapters.length === 0) {
+      const nonEmptyBooks = rawBooks.filter((b) => b.chapters.length > 0);
+      if (nonEmptyBooks.length === 0) {
         setErrorMsg(
           'No solved examples or exercise questions were detected. Try clearer pages, another page range, or paste text directly.',
         );
@@ -294,20 +297,25 @@ export function BookReaderPanel({
         hasPaste &&
         filesSnapshot.length === 0 &&
         explicitlyRequestsDefinitionsOrExamples(pastedText);
-      const hasAnyExercise = result.chapters.some((ch) =>
-        ch.exercises.some((ex) => ex.questions.length > 0),
-      );
-      const cleanedResult =
-        hasAnyExercise && !userAskedTheory
+      const cleanedBooks = nonEmptyBooks.map((book) => {
+        const hasAnyExercise = book.chapters.some((ch) =>
+          ch.exercises.some((ex) => ex.questions.length > 0),
+        );
+        return hasAnyExercise && !userAskedTheory
           ? {
-              ...result,
-              chapters: result.chapters.map((ch) => ({
+              ...book,
+              chapters: book.chapters.map((ch) => ({
                 ...ch,
                 examples: [],
               })),
             }
-          : result;
-      onSaveBook(cleanedResult);
+          : book;
+      });
+      // Save each file as its own separate book so files never mix into one another
+      for (let i = cleanedBooks.length - 1; i >= 0; i--) {
+        onSaveBook(cleanedBooks[i]);
+      }
+      const cleanedResult = cleanedBooks[0];
       setUploadClearedView(false);
       setActiveBookId(cleanedResult.id);
       setOpenChapterIds(new Set(cleanedResult.chapters.slice(0, 2).map((ch) => ch.id)));

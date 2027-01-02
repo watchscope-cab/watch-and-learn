@@ -705,6 +705,54 @@ export async function extractEducationalBookFiles(
 }
 
 /**
+ * Extracts each uploaded file independently into its own ExtractedReaderBook so
+ * chapters, exercises, questions, and page numbers from one file NEVER mix into another.
+ */
+export async function extractEducationalBookFilesBatch(
+  files: File[],
+  options: {
+    classHint?: number;
+    subjectHint?: string;
+    pageRange?: BookPageRange;
+    onProgress?: (p: ExtractionProgress) => void;
+  } = {},
+): Promise<ExtractedReaderBook[]> {
+  if (!files.length) {
+    throw new Error('Please upload at least one PDF, Word document, or book page photo.');
+  }
+  if (files.length === 1) {
+    const single = await extractEducationalBookFiles(files, options);
+    return [single];
+  }
+
+  const books: ExtractedReaderBook[] = [];
+  const baseStamp = Date.now();
+  for (let i = 0; i < files.length; i++) {
+    const file = files[i];
+    const startPct = Math.round((i / files.length) * 100);
+    const spanPct = Math.max(1, Math.round(100 / files.length));
+    const book = await extractEducationalBookFiles([file], {
+      classHint: options.classHint,
+      subjectHint: options.subjectHint,
+      pageRange: options.pageRange,
+      onProgress: (p) => {
+        options.onProgress?.({
+          stage: `[${i + 1}/${files.length}] ${p.stage}`,
+          percent: Math.min(99, startPct + Math.round((p.percent / 100) * spanPct)),
+        });
+      },
+    });
+    books.push({
+      ...book,
+      id: `reader_${baseStamp}_${i}`,
+      sourceFiles: [file.name],
+    });
+  }
+  options.onProgress?.({ stage: 'Done!', percent: 100 });
+  return books;
+}
+
+/**
  * Extracts chapters, solved examples, and exercises directly from pasted textbook text.
  */
 export async function extractEducationalBookFromText(

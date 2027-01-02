@@ -54,6 +54,54 @@ export function mergeExtractedTexts(
   return valid.map((e) => `--- ${e.fileName} ---\n${e.text}`).join('\n\n');
 }
 
+const FILE_SECTION_HEADER_RE = /^---\s+(.+?)\s+---\s*$/;
+
+/**
+ * Splits text created by mergeExtractedTexts back into isolated per-file sections
+ * so one file's headings, numbering, or deduplication never bleed into another file.
+ */
+export function splitMergedFileTexts(
+  rawText: string,
+  fallbackFileName = 'Document',
+): Array<{ fileName: string; text: string }> {
+  const input = String(rawText ?? '').replace(/\r\n/g, '\n');
+  if (!input.trim()) return [];
+
+  const lines = input.split('\n');
+  const sections: Array<{ fileName: string; lines: string[] }> = [];
+  let current: { fileName: string; lines: string[] } | null = null;
+  let sawBanner = false;
+
+  for (const line of lines) {
+    const match = line.trim().match(FILE_SECTION_HEADER_RE);
+    if (match) {
+      sawBanner = true;
+      if (current) {
+        sections.push(current);
+      }
+      current = { fileName: match[1].trim() || fallbackFileName, lines: [] };
+      continue;
+    }
+    if (!current) {
+      current = { fileName: fallbackFileName, lines: [] };
+    }
+    current.lines.push(line);
+  }
+  if (current) sections.push(current);
+
+  if (!sawBanner) {
+    const trimmed = input.trim();
+    return trimmed ? [{ fileName: fallbackFileName, text: trimmed }] : [];
+  }
+
+  return sections
+    .map((sec) => ({
+      fileName: sec.fileName,
+      text: sec.lines.join('\n').trim(),
+    }))
+    .filter((sec) => sec.text.length > 0);
+}
+
 export function relabelBatchProblems<T extends { questionNumber?: string }>(
   groups: Array<{ fileName?: string; problems: T[] }>,
 ): T[] {

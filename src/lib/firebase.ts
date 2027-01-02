@@ -2,6 +2,7 @@ import { getApps, initializeApp } from 'firebase/app';
 import { getAuth } from 'firebase/auth';
 import {
   doc,
+  enableNetwork,
   getDocFromServer,
   getFirestore,
   initializeFirestore,
@@ -17,7 +18,7 @@ function initDb(): Firestore {
     return initializeFirestore(
       app,
       {
-        experimentalForceLongPolling: true,
+        experimentalAutoDetectLongPolling: true,
         ignoreUndefinedProperties: true,
       },
       firebaseConfig.firestoreDatabaseId,
@@ -120,7 +121,11 @@ function scheduleRetryWhenOnline(): void {
   const handleOnline = () => {
     window.removeEventListener('online', handleOnline);
     onlineListenerRegistered = false;
-    void testConnection();
+    void enableNetwork(db)
+      .catch(() => {})
+      .finally(() => {
+        void testConnection();
+      });
   };
   window.addEventListener('online', handleOnline, { once: true });
 }

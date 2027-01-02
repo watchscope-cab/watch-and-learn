@@ -29,6 +29,7 @@ import {
   mergeExtractedTexts,
   relabelBatchProblems,
   runWithConcurrency,
+  splitMergedFileTexts,
 } from '../utils/documentBatch';
 import { extractDocxTextOffline } from '../utils/offlineDocx';
 import { extractPdfTextLayerFast, extractPdfTextOffline } from '../utils/offlinePdf';
@@ -122,6 +123,54 @@ function readFileAsBase64(file: File): Promise<string> {
 
 function makeAttachmentId(name: string) {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}-${name}`;
+}
+
+function partitionTextByFileSections(
+  rawText: string,
+  classLabel?: string,
+) {
+  const sections = splitMergedFileTexts(rawText);
+  if (sections.length <= 1) {
+    return partitionLocalSolveList(sections[0]?.text ?? rawText, classLabel);
+  }
+  const combinedItems: MathSolution[] = [];
+  const unresolvedIndices: number[] = [];
+  let solvedCount = 0;
+
+  sections.forEach((sec, docIdx) => {
+    const part = partitionLocalSolveList(sec.text, classLabel);
+    const offset = combinedItems.length;
+    const docPrefix = `D${docIdx + 1}`;
+    part.items.forEach((item, idx) => {
+      const qLabel = (item.questionNumber || '').trim() || `Q${idx + 1}`;
+      const exLabel = (item.exercise || '').trim();
+      combinedItems.push({
+        ...item,
+        questionNumber: qLabel.startsWith('D') ? qLabel : `${docPrefix}·${qLabel}`,
+        exercise: exLabel ? `${sec.fileName} — ${exLabel}` : sec.fileName,
+      });
+    });
+    part.unresolvedIndices.forEach((uIdx) => unresolvedIndices.push(offset + uIdx));
+    solvedCount += part.solvedCount;
+  });
+
+  return { items: combinedItems, unresolvedIndices, solvedCount };
+}
+
+function tagGroupsWithFileName(
+  groups: Array<{ fileName: string; problems: MathSolution[] }>,
+): Array<{ fileName: string; problems: MathSolution[] }> {
+  if (groups.length <= 1) return groups;
+  return groups.map((g) => ({
+    fileName: g.fileName,
+    problems: g.problems.map((p) => {
+      const ex = (p.exercise || '').trim();
+      return {
+        ...p,
+        exercise: ex ? `${g.fileName} — ${ex}` : g.fileName,
+      };
+    }),
+  }));
 }
 
 async function extractAttachmentsOffline(
@@ -619,7 +668,7 @@ export function SolverPanel({
           solvedGroups.push({ fileName: entry.fileName, problems: solved });
         }
         if (allLocallySolved && solvedGroups.length > 0) {
-          const mergedSolved = relabelBatchProblems(solvedGroups);
+          const mergedSolved = relabelBatchProblems(tagGroupsWithFileName(solvedGroups));
           onSolved(mergedSolved, uploadLabel, {
             replaceHistory: true,
             sourceLabel: uploadLabel,
@@ -630,14 +679,13 @@ export function SolverPanel({
           });
           return;
         }
-        // If there are multiple questions in clean text/DOCX/PDF, solve locally + batch unresolved in chunks of 6
-        const strippedUpload = mergedText.replace(/^---\s+.+?\s+---\s*$/gm, '').trim();
-        const parsedUpload = partitionLocalSolveList(strippedUpload || mergedText, selectedClassLabel);
+        // If there are multiple questions in clean text/DOCX/PDF, keep file sections isolated while solving
+        const parsedUpload = partitionTextByFileSections(mergedText, selectedClassLabel);
         if (
           parsedUpload.items.length >= 2 &&
           (typeof navigator === 'undefined' || navigator.onLine !== false)
         ) {
-          await handleSolveGivenList(strippedUpload || mergedText, uploadLabel, true, runId);
+          await handleSolveGivenList(mergedText, uploadLabel, true, runId);
           return;
         }
       }
@@ -938,7 +986,7 @@ export function SolverPanel({
                 base64: item.base64,
                 mimeType: item.mimeType,
                 fileName: item.fileName,
-                includeTheory: explicitlyRequestsDefinitionsOrExamples(query),
+                includeTheory: false,
               }),
             });
             const data = (await res.json()) as {
@@ -1159,7 +1207,7 @@ export function SolverPanel({
               base64: item.base64,
               mimeType: item.mimeType,
               fileName: item.fileName,
-              includeTheory: explicitlyRequestsDefinitionsOrExamples(query),
+              includeTheory: !extractedFromFile && explicitlyRequestsDefinitionsOrExamples(query),
             }),
           });
           const data = (await res.json()) as {
@@ -1359,7 +1407,7 @@ export function SolverPanel({
       solvedGroups.push({ fileName: entry.fileName, problems: solved });
     }
     if (allLocallySolved && solvedGroups.length > 0) {
-      const mergedSolved = relabelBatchProblems(solvedGroups);
+      const mergedSolved = relabelBatchProblems(tagGroupsWithFileName(solvedGroups));
       onSolved(mergedSolved, opts.sourceLabel, {
         replaceHistory: opts.replaceHistory,
         sourceLabel: opts.sourceLabel,
@@ -1371,9 +1419,9 @@ export function SolverPanel({
       return;
     }
 
-    // 2. Hybrid local solve: solve every supported question (plus per-item offline cache), keep remaining on left list
+    // 2. Hybrid local solve: keep each file section isolated so data never mixes
     const strippedMerged = merged.replace(/^---\s+.+?\s+---\s*$/gm, '').trim();
-    const parsed = partitionLocalSolveList(strippedMerged || merged, selectedClassLabel);
+    const parsed = partitionTextByFileSections(merged, selectedClassLabel);
     let offlineSolvedCount = parsed.solvedCount;
     const offlineItems = [...parsed.items];
     const offlineUnresolved: number[] = [];
@@ -1474,85 +1522,197 @@ export function SolverPanel({
     });
 
     try {
-      const res = await fetch('/api/solve', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: controller.signal,
-        body: JSON.stringify({
-          query: queryText,
-          selectedClass,
-          exerciseOnly: queryText
-            ? isExerciseOnlyText(queryText)
-            : hasMedia,
-          includeTheory: queryText ? explicitlyRequestsDefinitionsOrExamples(queryText) : false,
-          attachments: hasMedia
-            ? mediaItems.map((a) => ({
-                base64: a.base64,
-                mimeType: a.mimeType,
-                fileName: a.fileName,
-              }))
-            : [],
-        }),
-      });
-      const data = (await res.json()) as {
-        problems?: MathSolution[];
-        warnings?: string[];
-        error?: string;
-      };
-      if (opts.runId !== activeRunIdRef.current) return;
-      if (!res.ok || !data.problems?.length) {
-        throw new Error(data.error || 'Could not solve this problem.');
-      }
       const userExplicitlyAskedTheory = queryText
         ? explicitlyRequestsDefinitionsOrExamples(queryText)
         : false;
-      const sanitizedProblems = deduplicateExerciseProblems(
-        userExplicitlyAskedTheory
-          ? data.problems
-          : stripUnrequestedExerciseTheory(data.problems, {
-              forceExerciseStrict: hasMedia || isExerciseOnlyText(queryText),
-            }),
-      );
-      const timingLabel = formatDurationLabel(performance.now() - solveStartedAt);
-      const mergedWarnings = [...(opts.extraWarnings || []), ...(data.warnings || [])];
-      if (!hasMedia && queryText.trim()) {
-        saveCachedSolution(queryText, sanitizedProblems, undefined, undefined, selectedClass);
-      }
-      const orderedProblems = sanitizedProblems.some((p) => Boolean((p.exercise || '').trim()))
-        ? sortExerciseProblemsByQuestionAndPart(
-            sanitizedProblems,
-            (p) => p.exercise,
-            (p) => p.questionNumber,
-          ).map((p, idx) => ({
-            ...p,
-            questionNumber: p.questionNumber
-              ? parseQuestionPartLabel(p.questionNumber, idx).displayLabel
-              : p.questionNumber,
-          }))
-        : sanitizedProblems;
+      const mergedWarnings: string[] = [...(opts.extraWarnings || [])];
+      let orderedProblems: MathSolution[] = [];
 
-      if (!queryText.trim() && hasMedia && orderedProblems.length > 0) {
-        const outLines: string[] = [];
-        let lastEx = '';
-        orderedProblems.forEach((p, idx) => {
-          const ex = (p.exercise || '').trim();
-          if (ex && ex !== lastEx) {
-            if (outLines.length > 0) outLines.push('');
-            outLines.push(ex);
-            lastEx = ex;
+      if (hasMedia && mediaItems.length > 1) {
+        // Solve each file separately in isolation so File A and File B questions NEVER mix
+        const perFileResults = await runWithConcurrency(mediaItems, 2, async (item) => {
+          if (opts.runId !== activeRunIdRef.current || controller.signal.aborted) {
+            throw new DOMException('Aborted', 'AbortError');
           }
-          const qText = (p.question || '').trim();
-          if (!qText) return;
-          const label = parseQuestionPartLabel(p.questionNumber, idx).displayLabel;
-          const prefix = /^Q\d+/i.test(label) ? `${label}:` : `${idx + 1}.`;
-          outLines.push(`${prefix} ${qText}`);
+          const singleRes = await fetch('/api/solve', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal: controller.signal,
+            body: JSON.stringify({
+              query: '',
+              selectedClass,
+              exerciseOnly: true,
+              includeTheory: userExplicitlyAskedTheory,
+              attachments: [
+                {
+                  base64: item.base64,
+                  mimeType: item.mimeType,
+                  fileName: item.fileName,
+                },
+              ],
+            }),
+          });
+          const singleData = (await singleRes.json()) as {
+            problems?: MathSolution[];
+            warnings?: string[];
+            error?: string;
+          };
+          if (!singleRes.ok || !singleData.problems?.length) {
+            throw new Error(singleData.error || `Could not solve ${item.fileName}.`);
+          }
+          if (singleData.warnings?.length) mergedWarnings.push(...singleData.warnings);
+          const cleaned = deduplicateExerciseProblems(
+            userExplicitlyAskedTheory
+              ? singleData.problems
+              : stripUnrequestedExerciseTheory(singleData.problems, {
+                  forceExerciseStrict: true,
+                }),
+          );
+          const sorted = cleaned.some((p) => Boolean((p.exercise || '').trim()))
+            ? sortExerciseProblemsByQuestionAndPart(
+                cleaned,
+                (p) => p.exercise,
+                (p) => p.questionNumber,
+              ).map((p, idx) => ({
+                ...p,
+                questionNumber: p.questionNumber
+                  ? parseQuestionPartLabel(p.questionNumber, idx).displayLabel
+                  : p.questionNumber,
+              }))
+            : cleaned;
+          return { fileName: item.fileName, problems: sorted };
         });
-        const extractedLines = outLines.join('\n');
-        if (extractedLines) {
-          setQuery(extractedLines);
-          setExtractedFromFile(true);
+        if (opts.runId !== activeRunIdRef.current) return;
+
+        const solvedGroups: Array<{ fileName: string; problems: MathSolution[] }> = [];
+        perFileResults.forEach((r, idx) => {
+          if (r.status === 'fulfilled' && r.value.problems.length > 0) {
+            solvedGroups.push(r.value);
+          } else if (r.status === 'rejected') {
+            mergedWarnings.push(
+              r.reason instanceof Error
+                ? r.reason.message
+                : `Could not read ${mediaItems[idx].fileName}.`,
+            );
+          }
+        });
+        if (opts.textEntries && opts.textEntries.length > 0) {
+          for (const te of opts.textEntries) {
+            const localSolved = solveMathLocally(te.text);
+            if (localSolved && localSolved.length > 0) {
+              solvedGroups.unshift({ fileName: te.fileName, problems: localSolved });
+            }
+          }
+        }
+        if (solvedGroups.length === 0) {
+          throw new Error(mergedWarnings[0] || 'Could not solve the uploaded files.');
+        }
+        orderedProblems = relabelBatchProblems(tagGroupsWithFileName(solvedGroups));
+        if (!queryText.trim()) {
+          const perFileExtracted = solvedGroups.map((g) => {
+            const outLines: string[] = [];
+            let lastEx = '';
+            g.problems.forEach((p, idx) => {
+              const ex = (p.exercise || '').trim();
+              if (ex && ex !== lastEx) {
+                if (outLines.length > 0) outLines.push('');
+                outLines.push(ex);
+                lastEx = ex;
+              }
+              const qText = (p.question || '').trim();
+              if (!qText) return;
+              const label = parseQuestionPartLabel(p.questionNumber, idx).displayLabel;
+              const prefix = /^Q\d+/i.test(label) ? `${label}:` : `${idx + 1}.`;
+              outLines.push(`${prefix} ${qText}`);
+            });
+            return { fileName: g.fileName, text: outLines.join('\n') };
+          });
+          const mergedBack = mergeExtractedTexts(perFileExtracted);
+          if (mergedBack) {
+            setQuery(mergedBack);
+            setExtractedFromFile(true);
+          }
+        }
+      } else {
+        const res = await fetch('/api/solve', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            query: queryText,
+            selectedClass,
+            exerciseOnly: queryText
+              ? isExerciseOnlyText(queryText)
+              : hasMedia,
+            includeTheory: userExplicitlyAskedTheory,
+            attachments: hasMedia
+              ? mediaItems.map((a) => ({
+                  base64: a.base64,
+                  mimeType: a.mimeType,
+                  fileName: a.fileName,
+                }))
+              : [],
+          }),
+        });
+        const data = (await res.json()) as {
+          problems?: MathSolution[];
+          warnings?: string[];
+          error?: string;
+        };
+        if (opts.runId !== activeRunIdRef.current) return;
+        if (!res.ok || !data.problems?.length) {
+          throw new Error(data.error || 'Could not solve this problem.');
+        }
+        const sanitizedProblems = deduplicateExerciseProblems(
+          userExplicitlyAskedTheory
+            ? data.problems
+            : stripUnrequestedExerciseTheory(data.problems, {
+                forceExerciseStrict: hasMedia || isExerciseOnlyText(queryText),
+              }),
+        );
+        if (data.warnings?.length) mergedWarnings.push(...data.warnings);
+        if (!hasMedia && queryText.trim()) {
+          saveCachedSolution(queryText, sanitizedProblems, undefined, undefined, selectedClass);
+        }
+        orderedProblems = sanitizedProblems.some((p) => Boolean((p.exercise || '').trim()))
+          ? sortExerciseProblemsByQuestionAndPart(
+              sanitizedProblems,
+              (p) => p.exercise,
+              (p) => p.questionNumber,
+            ).map((p, idx) => ({
+              ...p,
+              questionNumber: p.questionNumber
+                ? parseQuestionPartLabel(p.questionNumber, idx).displayLabel
+                : p.questionNumber,
+            }))
+          : sanitizedProblems;
+
+        if (!queryText.trim() && hasMedia && orderedProblems.length > 0) {
+          const outLines: string[] = [];
+          let lastEx = '';
+          orderedProblems.forEach((p, idx) => {
+            const ex = (p.exercise || '').trim();
+            if (ex && ex !== lastEx) {
+              if (outLines.length > 0) outLines.push('');
+              outLines.push(ex);
+              lastEx = ex;
+            }
+            const qText = (p.question || '').trim();
+            if (!qText) return;
+            const label = parseQuestionPartLabel(p.questionNumber, idx).displayLabel;
+            const prefix = /^Q\d+/i.test(label) ? `${label}:` : `${idx + 1}.`;
+            outLines.push(`${prefix} ${qText}`);
+          });
+          const extractedLines = outLines.join('\n');
+          if (extractedLines) {
+            setQuery(extractedLines);
+            setExtractedFromFile(true);
+          }
         }
       }
+
+      const timingLabel = formatDurationLabel(performance.now() - solveStartedAt);
+      const data = { problems: orderedProblems };
       onSolved(orderedProblems, opts.sourceLabel, {
         replaceHistory: opts.replaceHistory,
         sourceLabel: opts.sourceLabel,
@@ -1616,29 +1776,32 @@ export function SolverPanel({
     }
 
     if (!hasMedia) {
-      const strippedQuery = query.replace(/^---\s+.+?\s+---\s*$/gm, '').trim();
-      const localSolved = solveMathLocally(strippedQuery || query);
-      if (localSolved && localSolved.length > 0) {
-        onSolved(localSolved, localSolved.length > 1 ? `Solved Output (${localSolved.length})` : query.trim().slice(0, 60));
-        const isSingleTopic = localSolved.length === 1 && localSolved[0].kind === 'topic';
-        setBanner({
-          type: 'success',
-          text: isSingleTopic
-            ? `Showing definition, explanation & example for ${localSolved[0].topic} instantly (offline mode).`
-            : localSolved.length > 1
-              ? `Solved all ${localSolved.length} of ${localSolved.length} questions — see full steps on the whiteboard and list on the left.`
-              : 'Solved instantly on the whiteboard (offline mode).',
-        });
-        return;
+      const fileSections = splitMergedFileTexts(query);
+      if (fileSections.length <= 1) {
+        const strippedQuery = fileSections[0]?.text ?? query;
+        const localSolved = solveMathLocally(strippedQuery || query);
+        if (localSolved && localSolved.length > 0) {
+          onSolved(localSolved, localSolved.length > 1 ? `Solved Output (${localSolved.length})` : query.trim().slice(0, 60));
+          const isSingleTopic = localSolved.length === 1 && localSolved[0].kind === 'topic';
+          setBanner({
+            type: 'success',
+            text: isSingleTopic
+              ? `Showing definition, explanation & example for ${localSolved[0].topic} instantly (offline mode).`
+              : localSolved.length > 1
+                ? `Solved all ${localSolved.length} of ${localSolved.length} questions — see full steps on the whiteboard and list on the left.`
+                : 'Solved instantly on the whiteboard (offline mode).',
+          });
+          return;
+        }
       }
 
-      // Hybrid mode for multi-question lists: solve every supported question offline
-      // immediately and only send unresolved ones to /api/solve.
-      const parsedCheck = partitionLocalSolveList(strippedQuery || query, selectedClassLabel);
-      if (parsedCheck.items.length > 1) {
+      // Hybrid mode for multi-question or multi-file lists: keep every file section isolated
+      const parsedCheck = partitionTextByFileSections(query, selectedClassLabel);
+      if (fileSections.length > 1 || parsedCheck.items.length > 1) {
         await handleSolveGivenList();
         return;
       }
+      const strippedQuery = fileSections[0]?.text ?? query;
 
       // Check offline cache of previously solved problems/topics
       const cached = lookupCachedSolution(
@@ -1718,7 +1881,7 @@ export function SolverPanel({
     runIdOverride?: number,
   ) => {
     if (!ensureClassSelected()) return;
-    const clean = (overrideText ?? query).replace(/^---\s+.+?\s+---\s*$/gm, '').trim();
+    const clean = (overrideText ?? query).trim();
     if (!clean) {
       setBanner({
         type: 'error',
@@ -1728,7 +1891,7 @@ export function SolverPanel({
     }
 
     const { items: rawItems, unresolvedIndices: rawUnresolved, solvedCount: rawSolvedCount } =
-      partitionLocalSolveList(clean, selectedClassLabel);
+      partitionTextByFileSections(clean, selectedClassLabel);
 
     if (rawItems.length === 0) {
       setBanner({

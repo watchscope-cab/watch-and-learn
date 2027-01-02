@@ -66,3 +66,30 @@ test('remapUnsolvedIndicesAfterDelete drops deleted index and shifts higher ones
   const afterDelete2 = remapUnsolvedIndicesAfterDelete(prev, 2);
   assert.deepEqual([...afterDelete2].sort((a, b) => a - b), [0, 3]);
 });
+
+test('parseRawTextIntoEditableRows and serializeEditableRows keep two files strictly isolated', () => {
+  const twoFiles = [
+    '--- fileA.pdf ---',
+    'Exercise 1.1',
+    'Q1: 2x + 3 = 11',
+    '',
+    '--- fileB.pdf ---',
+    'Q1: 2x + 3 = 11',
+    'Q2: 5x = 25',
+  ].join('\n');
+
+  const rows = parseRawTextIntoEditableRows(twoFiles);
+  const qRows = rows.filter((r) => r.kind === 'question');
+  assert.equal(qRows.length, 3);
+  assert.equal(qRows[0].fileName, 'fileA.pdf');
+  assert.equal(qRows[0].exerciseLabel, 'Exercise 1.1');
+  assert.equal(qRows[1].fileName, 'fileB.pdf');
+  assert.equal(qRows[1].exerciseLabel, undefined);
+  assert.equal(qRows[2].fileName, 'fileB.pdf');
+
+  const serialized = serializeEditableRows(rows);
+  assert.match(serialized, /--- fileA\.pdf ---/);
+  assert.match(serialized, /--- fileB\.pdf ---/);
+  assert.equal((serialized.match(/Q1: 2x \+ 3 = 11/g) || []).length, 2);
+});
+

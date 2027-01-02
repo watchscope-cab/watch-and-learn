@@ -5,6 +5,7 @@ import {
   isPassiveTheoryOrExampleLine,
   splitInlineSubParts,
 } from './exerciseHelpers.ts';
+import { splitMergedFileTexts } from './documentBatch.ts';
 
 export interface InputQualityAssessment {
   isLowQuality: boolean;
@@ -28,6 +29,7 @@ export interface EditableQuestionRow {
   text: string;
   kind: 'question' | 'exercise';
   exerciseLabel?: string;
+  fileName?: string;
 }
 
 const JUNK_SYMBOL_REGEX = /[\uFFFD|~`¤§¶†‡•◊■□◆◇★☆«»]/g;
@@ -121,7 +123,11 @@ export function assessInputQuality(params: InputQualityCheckParams): InputQualit
  * Splits raw extracted text into clean, editable rows (preserving exercise headers)
  * so the user can edit OCR typos or delete bad lines before solving.
  */
-export function parseRawTextIntoEditableRows(rawText: string): EditableQuestionRow[] {
+function parseSingleSectionIntoRows(
+  rawText: string,
+  sectionKey: string,
+  fileName?: string,
+): EditableQuestionRow[] {
   const lines = (rawText || '')
     .split(/\r?\n/)
     .map((line) => line.trim())
@@ -142,10 +148,11 @@ export function parseRawTextIntoEditableRows(rawText: string): EditableQuestionR
       currentExercise = heading;
       lastWasQuestion = false;
       rows.push({
-        id: `eq-ex-${idx}-${Date.now()}`,
+        id: `eq-ex-${sectionKey}-${idx}-${Date.now()}`,
         text: heading,
         kind: 'exercise',
         exerciseLabel: heading,
+        ...(fileName ? { fileName } : {}),
       });
       return;
     }
@@ -204,10 +211,11 @@ export function parseRawTextIntoEditableRows(rawText: string): EditableQuestionR
         lastWasQuestion = true;
         split.parts.forEach((part, pIdx) => {
           rows.push({
-            id: `eq-q-${idx}-${pIdx}-${Date.now()}`,
+            id: `eq-q-${sectionKey}-${idx}-${pIdx}-${Date.now()}`,
             text: `Q${qNum} ${part.partLabel} ${prefix}${part.body}`.trim(),
             kind: 'question',
             ...(currentExercise ? { exerciseLabel: currentExercise } : {}),
+            ...(fileName ? { fileName } : {}),
           });
         });
         return;
@@ -216,10 +224,11 @@ export function parseRawTextIntoEditableRows(rawText: string): EditableQuestionR
 
     lastWasQuestion = true;
     rows.push({
-      id: `eq-q-${idx}-${Date.now()}`,
+      id: `eq-q-${sectionKey}-${idx}-${Date.now()}`,
       text: line,
       kind: 'question',
       ...(currentExercise ? { exerciseLabel: currentExercise } : {}),
+      ...(fileName ? { fileName } : {}),
     });
   });
 
@@ -257,15 +266,46 @@ export function parseRawTextIntoEditableRows(rawText: string): EditableQuestionR
   return dedupedRows;
 }
 
+export function parseRawTextIntoEditableRows(rawText: string): EditableQuestionRow[] {
+  const sections = splitMergedFileTexts(rawText);
+  if (sections.length <= 1) {
+    return parseSingleSectionIntoRows(rawText, 's0');
+  }
+  const combined: EditableQuestionRow[] = [];
+  sections.forEach((sec, sIdx) => {
+    combined.push(...parseSingleSectionIntoRows(sec.text, `s${sIdx}`, sec.fileName));
+  });
+  return combined;
+}
+
 /**
  * Converts editable Question List rows back into normalized multi-line text
  * ready for the solver or for loading onto the whiteboard.
  */
 export function serializeEditableRows(rows: EditableQuestionRow[]): string {
-  return rows
-    .map((row) => row.text.trim())
-    .filter(Boolean)
-    .join('\n');
+  const distinctFiles = new Set(
+    rows.map((r) => (r.fileName || '').trim()).filter(Boolean),
+  );
+  if (distinctFiles.size <= 1) {
+    return rows
+      .map((row) => row.text.trim())
+      .filter(Boolean)
+      .join('\n');
+  }
+  const out: string[] = [];
+  let lastFile = '';
+  for (const row of rows) {
+    const text = row.text.trim();
+    if (!text) continue;
+    const fName = (row.fileName || '').trim();
+    if (fName && fName !== lastFile) {
+      if (out.length > 0) out.push('');
+      out.push(`--- ${fName} ---`);
+      lastFile = fName;
+    }
+    out.push(text);
+  }
+  return out.join('\n');
 }
 
 /**

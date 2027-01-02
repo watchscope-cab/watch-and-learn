@@ -272,6 +272,14 @@ export function assessPdfTextLayerQuality(
     reasons.push('Multiple columns or questions merged on the same line');
   }
 
+  // Flag dangling or broken operators typical when a PDF drops graphic fractions/radicals
+  const brokenMathRows = lines.filter((l) =>
+    /(?:[=×÷]\s*[=+×÷]|[+\-−×÷*/]\s*$|^\s*[×÷*/])/.test(l) && !/^\s*[-*]\s+/.test(l),
+  );
+  if (brokenMathRows.length >= 2) {
+    reasons.push('Broken math operators or missing fraction parts in PDF text layer');
+  }
+
   return {
     reliable: reasons.length === 0,
     reasons,
@@ -402,6 +410,7 @@ export async function extractPdfTextLayerFast(
         allReasons.push(`PDF page ${p} contains embedded images or scanned math`);
       }
     }
+    page.cleanup?.();
   }
 
   const combinedText = normalizeNativePdfText(pageTexts.join('\n\n'));
@@ -452,8 +461,10 @@ export async function extractPdfTextOffline(
     await page.render({ canvas, canvasContext: ctx, viewport }).promise;
     enhanceCanvasForOcr(canvas, true);
     const pageOcr = await recognizeImageTextOffline(canvas);
+    page.cleanup?.();
     if (pageOcr) ocrTexts.push(pageOcr);
   }
+  pdf.cleanup?.();
 
   const ocrCombined = cleanOfflineOcrText(ocrTexts.join('\n\n'));
   return {

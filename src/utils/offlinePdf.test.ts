@@ -80,6 +80,12 @@ test('assessPdfTextLayerQuality accepts clean PDFs and flags sparse, garbled, or
     1,
   );
   assert.equal(missingGlyphs.reliable, false);
+
+  const brokenOps = assessPdfTextLayerQuality(
+    'Exercise 2.1\n1. Find x = +\n2. Evaluate 5 ×\n3. Solve 2x + 4 = 10',
+    1,
+  );
+  assert.equal(brokenOps.reliable, false);
 });
 
 
