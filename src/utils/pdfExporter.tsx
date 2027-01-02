@@ -5,6 +5,10 @@ import { MathText } from '../components/MathText';
 import StepNoteBilingual from '../components/StepNoteBilingual';
 import { GeometryFigure } from '../components/GeometryFigure';
 import { inferGeometryDiagram } from './geometryMatcher';
+import {
+  normalizeQuestionPartLabel,
+  stripLeadingQuestionPartPrefix,
+} from './exerciseHelpers';
 import type { MathSolution } from '../types/math';
 
 const A4_WIDTH_MM = 210;
@@ -148,7 +152,7 @@ function PdfSheetContent({ problems }: { problems: MathSolution[] }) {
                   whiteSpace: 'nowrap',
                 }}
               >
-                {prob.questionNumber || `Q${idx + 1}`}
+                {normalizeQuestionPartLabel(prob.questionNumber, idx)}
               </span>
               <span style={{ fontSize: '12px', fontWeight: 600, color: '#475569' }}>
                 {prob.topic}
@@ -201,9 +205,15 @@ function PdfSheetContent({ problems }: { problems: MathSolution[] }) {
               }}
             >
               <span style={{ fontFamily: "'DM Sans', sans-serif", fontWeight: 700, marginRight: '6px', fontSize: '14px', color: '#334155' }}>
-                {prob.kind === 'topic' ? 'Easy Example:' : 'Question:'}
+                {prob.kind === 'topic' ? 'Easy Example:' : normalizeQuestionPartLabel(prob.questionNumber, idx)}
               </span>
-              <MathText text={questionText} />
+              <MathText
+                text={
+                  prob.kind === 'topic'
+                    ? questionText
+                    : stripLeadingQuestionPartPrefix(prob.questionNumber, questionText, idx)
+                }
+              />
             </div>
 
             {fig && (

@@ -510,3 +510,17 @@ test('Exercise 6B with noise, wrapped lines, passive theory, and duplicate parse
   assert.equal(deduped[0].answer, 'x = 3');
 });
 
+test('formatFullQuestionText and stripLeadingQuestionPartPrefix output full Q1 (a) 2+3 form without duplicates', async () => {
+  const { formatFullQuestionText, stripLeadingQuestionPartPrefix } = await import('./exerciseHelpers.ts');
+
+  assert.equal(formatFullQuestionText('Q1 (a)', '2+3'), 'Q1 (a) 2+3');
+  assert.equal(formatFullQuestionText('Q1 (a)', '(a) 2+3'), 'Q1 (a) 2+3');
+  assert.equal(formatFullQuestionText('Question 1 (a)', 'Q1 (a) 2+3'), 'Q1 (a) 2+3');
+  assert.equal(formatFullQuestionText('Q1 (b)', 'Solve:\n(b) 5+7'), 'Q1 (b) Solve: 5+7');
+  assert.equal(formatFullQuestionText('Question 2', 'Q2. 8-3'), 'Q2 8-3');
+  assert.equal(formatFullQuestionText(undefined, '4+6', 1), 'Q2 4+6');
+  assert.equal(stripLeadingQuestionPartPrefix('Q1 (a)', '(a) 2+3'), '2+3');
+  assert.equal(stripLeadingQuestionPartPrefix('Q1 (a)', 'Q1. (a) 2+3'), '2+3');
+});
+
+

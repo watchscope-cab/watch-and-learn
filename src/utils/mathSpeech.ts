@@ -1,5 +1,9 @@
 import type { MathSolution, SolutionStep } from '../types/math';
 import { getStepNoteUrdu } from './bilingualStepNote.ts';
+import {
+  parseQuestionPartLabel,
+  stripLeadingQuestionPartPrefix,
+} from './exerciseHelpers.ts';
 
 export type VoiceLanguage = 'en' | 'ur';
 
@@ -280,16 +284,44 @@ export function formatQuestionForSpeech(
   problem: MathSolution,
   voiceLang: VoiceLanguage = 'en',
 ): string {
-  const cleanedQ =
-    problem.kind === 'topic'
-      ? problem.question.replace(/^(?:for\s+example|example|ex|e\.g\.)\s*[:\-–]?\s*/i, '')
-      : problem.question;
-  if (voiceLang === 'ur') {
-    const label = problem.kind === 'topic' ? 'مثال' : 'سوال';
-    return `${label}۔ ${mathTextToSpeechUr(cleanedQ)}۔`.replace(/\s+/g, ' ').trim();
+  if (problem.kind === 'topic') {
+    const cleanedExample = problem.question.replace(
+      /^(?:for\s+example|example|ex|e\.g\.)\s*[:\-–]?\s*/i,
+      '',
+    );
+    if (voiceLang === 'ur') {
+      return `مثال۔ ${mathTextToSpeechUr(cleanedExample)}۔`.replace(/\s+/g, ' ').trim();
+    }
+    return `Example. ${mathTextToSpeech(cleanedExample)}.`.replace(/\s+/g, ' ').trim();
   }
-  const label = problem.kind === 'topic' ? 'Example' : 'Question';
-  return `${label}. ${mathTextToSpeech(cleanedQ)}.`.replace(/\s+/g, ' ').trim();
+
+  const parsed = parseQuestionPartLabel(problem.questionNumber, 0);
+  const body = stripLeadingQuestionPartPrefix(problem.questionNumber, problem.question, 0);
+  const qNumMatch = parsed.parentLabel.match(/^Q(\d+)$/i);
+  const hasExplicitLabel = Boolean(problem.questionNumber?.trim());
+  const partToken = parsed.partLabel ? parsed.partLabel.replace(/[()]/g, '').trim() : '';
+
+  if (voiceLang === 'ur') {
+    let label = 'سوال';
+    if (hasExplicitLabel && qNumMatch && parsed.isPart && partToken) {
+      label = `سوال ${qNumMatch[1]} حصہ ${partToken}`;
+    } else if (hasExplicitLabel && qNumMatch) {
+      label = `سوال ${qNumMatch[1]}`;
+    } else if (hasExplicitLabel) {
+      label = parsed.displayLabel;
+    }
+    return `${label}۔ ${mathTextToSpeechUr(body)}۔`.replace(/\s+/g, ' ').trim();
+  }
+
+  let label = 'Question';
+  if (hasExplicitLabel && qNumMatch && parsed.isPart && partToken) {
+    label = `Q${qNumMatch[1]} part ${partToken}`;
+  } else if (hasExplicitLabel && qNumMatch) {
+    label = `Q${qNumMatch[1]}`;
+  } else if (hasExplicitLabel) {
+    label = parsed.displayLabel;
+  }
+  return `${label}. ${mathTextToSpeech(body)}.`.replace(/\s+/g, ' ').trim();
 }
 
 export function formatExplanationForSpeech(

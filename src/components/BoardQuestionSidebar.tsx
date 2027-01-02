@@ -15,6 +15,7 @@ import {
   groupByExercise,
   groupByQuestionParent,
   hasExerciseGroups,
+  stripLeadingQuestionPartPrefix,
 } from '../utils/exerciseHelpers';
 import { resolveDisplayedTopicLabel } from '../utils/curriculumFilters';
 import type { QuestionListFilter, QuestionListItem } from '../utils/mathEngine';
@@ -209,7 +210,13 @@ export function BoardQuestionSidebar({
                     </span>
                   </div>
                   <div className="text-xs font-medium text-slate-800 leading-relaxed py-0.5 break-words">
-                    <MathText text={prob.question} />
+                    <MathText
+                      text={
+                        prob.kind === 'topic'
+                          ? prob.question
+                          : stripLeadingQuestionPartPrefix(prob.questionNumber, prob.question, index)
+                      }
+                    />
                   </div>
                   {solved && prob.answer && (
                     <div

@@ -15,6 +15,7 @@ import {
   groupByQuestionParent,
   hasExerciseGroups,
   parseQuestionPartLabel,
+  stripLeadingQuestionPartPrefix,
 } from '../utils/exerciseHelpers';
 import type { MathSolution } from '../types/math';
 
@@ -169,12 +170,11 @@ export function QuestionDropdown({
     const isActive = !showAllQuestions && idx === activeProblemIndex;
     const isSolved = isItemSolved(prob, idx);
 
-    // Trim repeated parent prompt prefix for nested part preview so the part expression stands out clearly
-    const previewRaw = isTopic ? prob.topic || prob.question : prob.question;
-    const previewText =
-      isNestedPart && previewRaw.includes('\n')
-        ? previewRaw.split('\n').slice(1).join(' ').trim() || previewRaw
-        : previewRaw;
+    // Trim repeated parent/part prefix so the badge "Q1 (a)" + body "2+3" reads cleanly
+    const previewRaw = isTopic
+      ? prob.topic || prob.question
+      : stripLeadingQuestionPartPrefix(prob.questionNumber, prob.question, idx);
+    const previewText = previewRaw;
 
     return (
       <button

@@ -351,7 +351,7 @@ test('expandExtractedBookToBoardSolutions expands saved documents onto board wit
   const boardItems = expandExtractedBookToBoardSolutions(solvedBook);
   assert.deepEqual(
     boardItems.map((b) => b.questionNumber),
-    ['Question 1 (a)', 'Question 1 (b)'],
+    ['Q1 (a)', 'Q1 (b)'],
   );
   assert.equal(boardItems[0].answer, 'x = 3');
   assert.ok(boardItems[0].steps[0].noteUr && hasUrduScript(boardItems[0].steps[0].noteUr));

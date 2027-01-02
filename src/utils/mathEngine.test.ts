@@ -94,11 +94,12 @@ test('formatSolutionPlainText and buildWordDocumentHtml escape HTML and preserve
     answer: 'x = 4',
   };
   const plain = formatSolutionPlainText([sol]);
-  assert.match(plain, /Question: 2x \+ 3 = 11/);
+  assert.match(plain, /Q1 2x \+ 3 = 11/);
   assert.match(plain, /x = 4\s+\(Divide by 2\)/);
 
   const html = buildWordDocumentHtml([sol]);
   assert.match(html, /Linear &lt;Equations&gt;/);
+  assert.match(html, /Q1 2x \+ 3 = 11/);
   assert.match(html, /Final Answer: x = 4/);
 
   const expSol: MathSolution = {

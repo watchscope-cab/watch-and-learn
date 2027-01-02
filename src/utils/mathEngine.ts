@@ -6,6 +6,7 @@ import { parseBookMath, parseBookSubscripts } from './bookMathParser';
 import {
   deduplicateExerciseProblems,
   detectExerciseHeading,
+  formatFullQuestionText,
   groupByExercise,
   hasExerciseContent,
   hasExerciseGroups,
@@ -193,7 +194,11 @@ export function formatSolutionPlainText(solutions: MathSolution[]): string {
     if (prob.keyFormula) {
       lines.push(`Key Formula: ${prob.keyFormula}`);
     }
-    lines.push(`${prob.kind === 'topic' ? 'Example' : 'Question'}: ${prob.question}`);
+    lines.push(
+      prob.kind === 'topic'
+        ? `Example: ${prob.question}`
+        : formatFullQuestionText(prob.questionNumber, prob.question, idx),
+    );
     lines.push('');
     lines.push('Solution:');
     (prob.steps || []).forEach((step) => {
@@ -526,7 +531,11 @@ export function buildWordDocumentHtml(solutions: MathSolution[]): string {
           </div>
           ${topicBlock}
           <div style="font-size:13pt; font-weight:700; color:#c81e1e; margin-bottom:12px; padding-bottom:8px; border-bottom:2px solid #c81e1e;">
-            ${prob.kind === 'topic' ? 'Worked Example' : 'Question'}: ${fmt(prob.question)}
+            ${
+              prob.kind === 'topic'
+                ? `Worked Example: ${fmt(prob.question)}`
+                : fmt(formatFullQuestionText(prob.questionNumber, prob.question, idx))
+            }
           </div>
           <div style="font-size:12pt; font-weight:700; color:#0b3a82; text-decoration:underline; margin-bottom:8px;">
             Solution:

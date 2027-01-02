@@ -5,6 +5,7 @@ import {
   detectSpeechLang,
   formatAnswerForSpeech,
   formatExplanationForSpeech,
+  formatQuestionForSpeech,
   formatStepForSpeech,
   hasUrduVoice,
   mathTextToSpeech,
@@ -125,3 +126,39 @@ test('detectSpeechLang, hasUrduVoice, and pickPreferredVoice handle English and 
   assert.equal(hasUrduVoice(namedVoices), true);
   assert.equal(pickPreferredVoice(namedVoices, 'ur-PK')?.voiceURI, 'ur1');
 });
+
+test('formatQuestionForSpeech reads full question number and sub-part label in English and Urdu', () => {
+  const partProblem: MathSolution = {
+    kind: 'problem',
+    questionNumber: 'Q1 (a)',
+    topic: 'Addition',
+    question: '(a) 2+3',
+    steps: [],
+    answer: '5',
+  };
+  assert.equal(formatQuestionForSpeech(partProblem, 'en'), 'Q1 part a. 2 plus 3.');
+  assert.equal(formatQuestionForSpeech(partProblem, 'ur'), 'سوال 1 حصہ a۔ 2 جمع 3۔');
+
+  const normalizedProblem: MathSolution = {
+    kind: 'problem',
+    questionNumber: 'Question 2 (i)',
+    topic: 'Addition',
+    question: 'Q2 (i) 4+5',
+    steps: [],
+    answer: '9',
+  };
+  assert.equal(formatQuestionForSpeech(normalizedProblem, 'en'), 'Q2 part i. 4 plus 5.');
+  assert.equal(formatQuestionForSpeech(normalizedProblem, 'ur'), 'سوال 2 حصہ i۔ 4 جمع 5۔');
+
+  const singleProblem: MathSolution = {
+    kind: 'problem',
+    questionNumber: 'Question 3',
+    topic: 'Subtraction',
+    question: '3. 9-4',
+    steps: [],
+    answer: '5',
+  };
+  assert.equal(formatQuestionForSpeech(singleProblem, 'en'), 'Q3. 9 minus 4.');
+  assert.equal(formatQuestionForSpeech(singleProblem, 'ur'), 'سوال 3۔ 9 منفی 4۔');
+});
+

@@ -266,6 +266,66 @@ export function normalizeQuestionPartLabel(
   return parseQuestionPartLabel(rawLabel, fallbackIndex).displayLabel;
 }
 
+/**
+ * Strips any redundant leading "Q1 (a)", "Question 1 (a)", or "(a)" prefix from a
+ * question body so combining the label with the body never produces "Q1 (a) (a) 2+3".
+ */
+export function stripLeadingQuestionPartPrefix(
+  rawLabel: string | undefined | null,
+  question: string,
+  fallbackIndex = 0,
+): string {
+  const raw = String(question ?? '').trim();
+  if (!raw) return '';
+  const parsed = parseQuestionPartLabel(rawLabel, fallbackIndex);
+  const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+  let cleaned = raw;
+  // Remove leading full label like "Q1 (a)" or "Question 1. (a)"
+  if (parsed.isPart && parsed.partLabel) {
+    const qNumMatch = parsed.parentLabel.match(/^Q(\d+)$/i);
+    if (qNumMatch) {
+      const num = qNumMatch[1];
+      const partToken = parsed.partLabel.replace(/[()]/g, '');
+      const fullRe = new RegExp(
+        `^(?:Q(?:uestion)?\\.?\\s*)?${esc(num)}[.:]?\\s*\\(\\s*${esc(partToken)}\\s*\\)[.:]?\\s*`,
+        'i',
+      );
+      cleaned = cleaned.replace(fullRe, '').trim();
+    }
+    const bareToken = parsed.partLabel.replace(/[()]/g, '');
+    // Also strip leading "(a) " directly on single-line body
+    const directPartRe = new RegExp(`^\\(\\s*${esc(bareToken)}\\s*\\)[.:]?\\s+`, 'i');
+    cleaned = cleaned.replace(directPartRe, '').trim();
+    // Or on a second line after a short stem like "Solve:\n(a) 2+3" -> "Solve: 2+3"
+    const multilinePartRe = new RegExp(`\\n\\s*\\(\\s*${esc(bareToken)}\\s*\\)[.:]?\\s+`, 'i');
+    cleaned = cleaned.replace(multilinePartRe, ' ').trim();
+  } else {
+    const qNumMatch = parsed.parentLabel.match(/^Q(\d+)$/i);
+    if (qNumMatch) {
+      const num = qNumMatch[1];
+      const qRe = new RegExp(`^(?:Q(?:uestion)?\\.?\\s*${esc(num)}[.:]?\\s+|${esc(num)}[.)]\\s+)`, 'i');
+      cleaned = cleaned.replace(qRe, '').trim();
+    }
+  }
+  return cleaned.replace(/\s*\n\s*/g, ' ').replace(/\s{2,}/g, ' ').trim() || raw;
+}
+
+/**
+ * Formats a question in full readable form including its parent number and part label,
+ * e.g. "Q1 (a) 2+3" or "Q2 5+7". Never duplicates an already-present prefix.
+ */
+export function formatFullQuestionText(
+  rawLabel: string | undefined | null,
+  question: string,
+  fallbackIndex = 0,
+): string {
+  const parsed = parseQuestionPartLabel(rawLabel, fallbackIndex);
+  const body = stripLeadingQuestionPartPrefix(rawLabel, question, fallbackIndex);
+  if (!body) return parsed.displayLabel;
+  return `${parsed.displayLabel} ${body}`.trim();
+}
+
 const ROMAN_VALUES: Record<string, number> = {
   i: 1,
   v: 5,

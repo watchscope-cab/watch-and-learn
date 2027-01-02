@@ -10,7 +10,11 @@ import type {
 } from '../types/bookReader.ts';
 import type { MathSolution, SolutionStep } from '../types/math.ts';
 import { formatBookStyleWriting } from './bookStyleFormat.ts';
-import { detectExerciseHeading } from './exerciseHelpers.ts';
+import {
+  detectExerciseHeading,
+  normalizeQuestionPartLabel,
+  stripLeadingQuestionPartPrefix,
+} from './exerciseHelpers.ts';
 import { ensureBilingualSolution } from './bilingualStepNote.ts';
 
 export const UNCLEAR_TEXT_MARKER = '[Text unclear – check original page]';
@@ -1207,16 +1211,20 @@ export function readerQuestionToBoardSolution(
   selectedPart?: ReaderQuestionPart,
 ): MathSolution {
   if (selectedPart) {
-    const prompt = q.statement
-      ? `${q.statement}\n${selectedPart.label} ${selectedPart.text}`
-      : `${selectedPart.label} ${selectedPart.text}`;
+    const normalizedLabel = normalizeQuestionPartLabel(`${q.number} ${selectedPart.label}`);
+    const cleanStem = (q.statement || '').trim();
+    const cleanPart = (selectedPart.text || '').trim();
+    const rawPrompt = cleanStem
+      ? `${cleanStem.replace(/:\s*$/, '')}: ${cleanPart}`
+      : cleanPart;
+    const prompt = stripLeadingQuestionPartPrefix(normalizedLabel, rawPrompt);
     const existingSteps =
       Array.isArray(selectedPart.steps) && selectedPart.steps.length > 0
         ? selectedPart.steps
         : [];
     return ensureBilingualSolution({
       exercise: exerciseTitle,
-      questionNumber: `${q.number} ${selectedPart.label}`,
+      questionNumber: normalizedLabel,
       topic: `Chapter ${chapter.chapterNumber}: ${chapter.title} (Class ${classLevel})`,
       question: prompt,
       steps: existingSteps,
@@ -1236,9 +1244,10 @@ export function readerQuestionToBoardSolution(
       : q.answer
         ? [{ lhs: 'Answer', op: '→', rhs: q.answer, note: 'From extracted book', noteUr: 'کتاب سے لیا گیا جواب' }]
         : [];
+  const normalizedLabel = normalizeQuestionPartLabel(q.number);
   return ensureBilingualSolution({
     exercise: exerciseTitle,
-    questionNumber: q.number,
+    questionNumber: normalizedLabel,
     topic: `Chapter ${chapter.chapterNumber}: ${chapter.title} (Class ${classLevel})`,
     question: lines.filter(Boolean).join('\n'),
     steps: existingSteps,

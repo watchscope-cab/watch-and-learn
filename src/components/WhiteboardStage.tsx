@@ -47,9 +47,11 @@ import {
   type QuestionListFilter,
 } from '../utils/mathEngine';
 import {
+  formatFullQuestionText,
   groupByQuestionParent,
   hasExerciseGroups,
   parseQuestionPartLabel,
+  stripLeadingQuestionPartPrefix,
 } from '../utils/exerciseHelpers';
 import { resolveDisplayedTopicLabel } from '../utils/curriculumFilters';
 import { remapUnsolvedIndicesAfterDelete } from '../utils/inputQuality';
@@ -1911,14 +1913,14 @@ export function WhiteboardStage({
                           className="question-ink w-full text-left flex flex-wrap items-baseline gap-2 leading-loose rounded px-1 -mx-1 hover:bg-rose-500/5 transition-colors cursor-pointer"
                         >
                           <span className="font-bold">
-                            {prob.kind === 'topic' ? 'Easy Example:' : 'Question:'}
+                            {prob.kind === 'topic' ? 'Easy Example:' : parsedCur.displayLabel}
                           </span>
                           <span className="marker-underline font-bold">
                             <MathText
                               text={
                                 prob.kind === 'topic'
                                   ? prob.question.replace(/^(?:for\s+example|example|ex|e\.g\.)\s*[:\-–]?\s*/i, '')
-                                  : prob.question
+                                  : stripLeadingQuestionPartPrefix(prob.questionNumber, prob.question, pIdx)
                               }
                             />
                           </span>
@@ -2351,14 +2353,20 @@ export function WhiteboardStage({
                         }`}
                       >
                         <span className="question-ink font-bold">
-                          {current.kind === 'topic' ? 'Easy Example:' : 'Question:'}
+                          {current.kind === 'topic'
+                            ? 'Easy Example:'
+                            : parseQuestionPartLabel(current.questionNumber, activeProblemIndex).displayLabel}
                         </span>
                         <span className="question-ink marker-underline font-math-book font-semibold flex-1 min-w-[200px]">
                           <MathText
                             text={
                               current.kind === 'topic'
                                 ? current.question.replace(/^(?:for\s+example|example|ex|e\.g\.)\s*[:\-–]?\s*/i, '')
-                                : current.question
+                                : stripLeadingQuestionPartPrefix(
+                                    current.questionNumber,
+                                    current.question,
+                                    activeProblemIndex,
+                                  )
                             }
                           />
                         </span>
@@ -2964,7 +2972,21 @@ export function WhiteboardStage({
                       </div>
                     )}
                     <div className="text-lg font-bold border-b border-dashed border-slate-300 pb-2 leading-loose">
-                      {prob.kind === 'topic' ? 'Example' : 'Question'}: <MathText text={prob.question} />
+                      {prob.kind === 'topic' ? (
+                        <>
+                          Example:{' '}
+                          <MathText
+                            text={prob.question.replace(
+                              /^(?:for\s+example|example|ex|e\.g\.)\s*[:\-–]?\s*/i,
+                              '',
+                            )}
+                          />
+                        </>
+                      ) : (
+                        <MathText
+                          text={formatFullQuestionText(prob.questionNumber, prob.question, pIdx)}
+                        />
+                      )}
                     </div>
                     {(() => {
                       const fig = inferGeometryDiagram(prob);
